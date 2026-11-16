@@ -1,0 +1,542 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { Address, Chain, PublicClient } from "viem";
+import { useAccount, useConnect, useDisconnect, useWalletClient } from "wagmi";
+import { DEFAULT_SLIPPAGE_BPS, LateQuoteRefused, quoteLateClaim, type LateClaimQuote } from "@tools/late-quote-lib.js";
+import type { PageConfig } from "../config";
+import { ERC20_ABI, MIGRATION_ABI, PHASE, PHASES } from "../lib/abi";
+import { amount as fmt, bps, countdown, parseAmount, utc } from "../lib/format";
+import { checkEligibility, chainProblem, verifyMigration, type Eligibility, type Verdict } from "../lib/safety";
+import { readMigration, readWallet, type MigrationState, type WalletState } from "../lib/reads";
+import { sendChecked } from "../lib/send";
+import { explainError } from "../lib/errors";
+
+/** The day-90 warning starts this long before the burn. */
+export const BURN_WARNING_SECONDS = 14n * 86_400n;
+const LATE_DEADLINE_SECONDS = 300n;
+
+interface Props {
+  config: PageConfig;
+  read: PublicClient;
+  chain: Chain;
+}
+
+export function Holder({ config, read, chain }: Props) {
+  const { address, chainId: walletChainId, isConnected } = useAccount();
+  const { connectors, connect, error: connectError } = useConnect();
+  // A wallet on a chain this page doesn't configure can fail to connect at all. Its chain is asked of the wallet only to say so.
+  const [refusedWalletChain, setRefusedWalletChain] = useState<number | null>(null);
+  const { disconnect } = useDisconnect();
+  const { data: wallet } = useWalletClient();
+  const [verdict, setVerdict] = useState<Verdict | null>(null);
+  const [m, setM] = useState<MigrationState | null>(null);
+  const [w, setW] = useState<WalletState | null>(null);
+  const [snapshotText, setSnapshotText] = useState<string | null>(null);
+  const [snapshotError, setSnapshotError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [tick, setTick] = useState(0);
+  const refresh = useCallback(() => setTick((t) => t + 1), []);
+
+  useEffect(() => {
+    let live = true;
+    verifyMigration(read, config.migration, config.deployTx).then((v) => live && setVerdict(v));
+    return () => {
+      live = false;
+    };
+  }, [read, config.migration, config.deployTx, tick]);
+
+  useEffect(() => {
+    const id = setInterval(refresh, 15_000);
+    return () => clearInterval(id);
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!verdict?.ok) return;
+    let live = true;
+    readMigration(read, config.migration)
+      .then(async (state) => {
+        if (!live) return;
+        setM(state);
+        setLoadError(null);
+        if (address) setW(await readWallet(read, config.migration, state, address));
+        else setW(null);
+      })
+      .catch((e) => live && setLoadError(explainError(e)));
+    return () => {
+      live = false;
+    };
+  }, [verdict, read, config.migration, address, tick]);
+
+  useEffect(() => {
+    if (!m || m.phase === PHASE.Created || snapshotText !== null) return;
+    // The snapshot URL is one of the page's two network destinations (PRD v1.9 §9.1). Its contents are checked, never trusted.
+    fetch(config.snapshotUrl, { cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer" })
+      .then(async (r) => {
+        if (!r.ok) throw new Error(`the snapshot file answered ${r.status}`);
+        setSnapshotText(await r.text());
+      })
+      .catch((e) => setSnapshotError(`The snapshot file couldn't be loaded: ${e instanceof Error ? e.message : String(e)}`));
+  }, [m, config.snapshotUrl, snapshotText]);
+
+  const eligibility: Eligibility | null = useMemo(() => {
+    if (!m || !address || snapshotText === null) return null;
+    return checkEligibility(snapshotText, { chainId: m.chainId, merkleRoot: m.merkleRoot, snapshotBlock: m.snapshotBlock, oldToken: m.oldToken }, address);
+  }, [m, address, snapshotText]);
+
+  const wrongChain = m ? chainProblem(isConnected ? walletChainId : (refusedWalletChain ?? undefined), m.chainId) : null;
+
+  return (
+    <main>
+      <header className="bar">
+        <h1>Argus Migrate</h1>
+        <nav>
+          <a href="/">Holder</a> · <a href="/team">Team (read-only)</a>
+        </nav>
+        <div className="wallet">
+          {isConnected && address ? (
+            <>
+              <span data-testid="wallet-address" className="mono">{address}</span>
+              <button onClick={() => disconnect()}>Disconnect</button>
+            </>
+          ) : (
+            connectors.slice(0, 1).map((c) => (
+              <button
+                key={c.uid}
+                data-testid="connect"
+                onClick={() =>
+                  connect(
+                    { connector: c },
+                    {
+                      onError: async () => {
+                        try {
+                          const provider = (await c.getProvider()) as { request: (a: { method: string }) => Promise<string> };
+                          setRefusedWalletChain(Number.parseInt(await provider.request({ method: "eth_chainId" }), 16));
+                        } catch {
+                          setRefusedWalletChain(null);
+                        }
+                      },
+                      onSuccess: () => setRefusedWalletChain(null),
+                    },
+                  )
+                }
+              >
+                Connect wallet
+              </button>
+            ))
+          )}
+        </div>
+      </header>
+
+      {verdict === null && <p>Checking the migration contract…</p>}
+      {verdict && !verdict.ok && (
+        <section className="refused" data-testid="migration-refused">
+          <h2>This page refuses this migration</h2>
+          <p>{verdict.reason}</p>
+          <p>Nothing is offered. The address this page was built with isn't the audited ArgusMigration on Arc's pinned Portal 9 line and owner Safe.</p>
+        </section>
+      )}
+      {loadError && <p className="refused">{loadError}</p>}
+
+      {verdict?.ok && m && (
+        <>
+          <Status m={m} config={config} />
+          {wrongChain ? (
+            <section className="refused" data-testid="wrong-chain">
+              <h2>Wrong network</h2>
+              <p>{wrongChain}</p>
+            </section>
+          ) : !isConnected || !address ? (
+            <section>
+              {connectError && <p className="refused" data-testid="connect-error">{explainError(connectError)}</p>}
+              <p>Connect a wallet to see your snapshot balance and what you can do.</p>
+            </section>
+          ) : (
+            <WalletPanel m={m} w={w} eligibility={eligibility} snapshotError={snapshotError} config={config} read={read} chain={chain} wallet={wallet ?? null} account={address} onDone={refresh} />
+          )}
+          <Warnings m={m} config={config} />
+        </>
+      )}
+    </main>
+  );
+}
+
+function Status({ m, config }: { m: MigrationState; config: PageConfig }) {
+  const staleOpens = m.depositEnd === 0n ? 0n : m.depositEnd + m.cancelGrace;
+  const burnSoon = m.phase === PHASE.Claiming && m.burnAt > m.now && m.burnAt - m.now <= BURN_WARNING_SECONDS;
+  const burnPassed = m.phase === PHASE.Claiming && m.burnAt <= m.now;
+  return (
+    <section>
+      <h2>
+        Phase: <span data-testid="phase">{PHASES[m.phase] ?? `unknown (${m.phase})`}</span>
+      </h2>
+      <p className="muted">
+        Migration <span className="mono">{config.migration}</span> · read at block {m.block.toString()} · chain time {utc(m.now)}
+      </p>
+      <dl className="grid">
+        <dt>Deposit window ends</dt>
+        <dd data-testid="deposit-end">{countdown(m.depositEnd, m.now)}</dd>
+        <dt>Anyone can cancel (cancelStale) from</dt>
+        <dd>{staleOpens === 0n ? "not set" : `${countdown(staleOpens, m.now)}, if the Safe hasn't withdrawn the deposits by then`}</dd>
+        <dt>Claim window / burn</dt>
+        <dd data-testid="burn-at">{m.burnAt === 0n ? `${(Number(m.claimDuration) / 86_400).toFixed(0)} days from when the new token is deposited` : countdown(m.burnAt, m.now)}</dd>
+      </dl>
+      {burnSoon && (
+        <p className="warn" data-testid="burn-warning">
+          The claim window closes {countdown(m.burnAt, m.now)}. After that, anyone can call burnAll() and every unclaimed new token, and every old token still in the contract, goes to the burn address. Claim before then.
+        </p>
+      )}
+      {burnPassed && (
+        <p className="warn" data-testid="burn-passed">
+          The claim window has closed. Nothing can be claimed; anyone can now burn what is left.
+        </p>
+      )}
+    </section>
+  );
+}
+
+function Warnings({ m, config }: { m: MigrationState; config: PageConfig }) {
+  const staleOpens = m.depositEnd === 0n ? null : m.depositEnd + m.cancelGrace;
+  const penalty = bps(m.latePenaltyBps);
+  return (
+    <section data-testid="warnings">
+      <h2>What to know</h2>
+      <ul>
+        <li>Deposits are final. The Portal 9 admin Safe can cancel and refund everyone, but only before it withdraws the deposits.</li>
+        <li>There is no minimum deposit.</li>
+        <li>{config.carryOverText}.</li>
+        <li data-testid="w9">You can deposit up to your snapshot balance.</li>
+        <li>If you don't deposit, you keep far less: a late claim pays your {m.old.symbol}'s market value, swapped into the new token, minus {penalty}.</li>
+        <li>A 2.5% fee is taken from the USDC the sale recovers.</li>
+        <li>Unclaimed new tokens burn {(Number(m.claimDuration) / 86_400).toString()} days after claims open ({m.burnAt === 0n ? "the date is set when the new token is deposited" : utc(m.burnAt)}).</li>
+        <li>From the Safe's withdrawal until it deposits the new token, the Portal 9 admin Safe holds the depositors' value. Nothing on chain forces that deposit (AR-1).</li>
+        <li>If the Safe hasn't withdrawn the deposits by {staleOpens === null ? "44 days after deposits open" : utc(staleOpens)}, anyone can cancel the migration (cancelStale), and every depositor can take a refund.</li>
+        <li data-testid="aa4">
+          Late claims pay {config.lateRangeText}. The {penalty} penalty stays in the contract and burns with everything else; nobody can withdraw it.
+        </li>
+      </ul>
+    </section>
+  );
+}
+
+interface WalletProps {
+  m: MigrationState;
+  w: WalletState | null;
+  eligibility: Eligibility | null;
+  snapshotError: string | null;
+  config: PageConfig;
+  read: PublicClient;
+  chain: Chain;
+  wallet: import("viem").WalletClient | null;
+  account: Address;
+  onDone: () => void;
+}
+
+function WalletPanel(p: WalletProps) {
+  const { m, w, eligibility, snapshotError } = p;
+  if (m.phase === PHASE.Created) return <section><p>Deposits haven't opened yet.</p></section>;
+  if (snapshotError) return <section className="refused" data-testid="snapshot-error"><p>{snapshotError}</p></section>;
+  if (!eligibility || !w) return <section><p>Reading your position…</p></section>;
+  if (eligibility.kind === "refused") {
+    return (
+      <section className="refused" data-testid="snapshot-refused">
+        <h2>Snapshot refused</h2>
+        <p>{eligibility.reason}</p>
+      </section>
+    );
+  }
+  if (eligibility.kind === "not-in-snapshot") {
+    return (
+      <section data-testid="not-eligible">
+        <h2>Not eligible</h2>
+        <p>This wallet isn't in the snapshot taken at block {m.snapshotBlock.toString()}, so it can't deposit or late-claim.</p>
+      </section>
+    );
+  }
+  const snap = eligibility.snapshotBalance;
+  return (
+    <section>
+      <h2>Your position</h2>
+      <dl className="grid">
+        <dt>Snapshot balance</dt>
+        <dd data-testid="snapshot-balance">{fmt(snap, m.old.decimals, m.old.symbol)}</dd>
+        <dt>Deposited</dt>
+        <dd data-testid="deposited">{fmt(w.deposited, m.old.decimals, m.old.symbol)}</dd>
+        {w.lateDeposited > 0n && (
+          <>
+            <dt>Late-deposited</dt>
+            <dd>{fmt(w.lateDeposited, m.old.decimals, m.old.symbol)}</dd>
+          </>
+        )}
+        <dt>In your wallet</dt>
+        <dd>{fmt(w.oldBalance, m.old.decimals, m.old.symbol)}</dd>
+        {m.fresh && (
+          <>
+            <dt>New token in your wallet</dt>
+            <dd data-testid="new-balance">{fmt(w.newBalance, m.fresh.decimals, m.fresh.symbol)}</dd>
+          </>
+        )}
+      </dl>
+      <Action {...p} snapshotBalance={snap} proof={eligibility.proof} />
+    </section>
+  );
+}
+
+function Action(p: WalletProps & { snapshotBalance: bigint; proof: `0x${string}`[] }) {
+  const { m, w } = p;
+  if (!w) return null;
+  if (m.phase === PHASE.Open) {
+    if (m.now >= m.depositEnd + m.cancelGrace) return <CancelStale {...p} />;
+    if (m.now >= m.depositEnd) return <p data-testid="waiting">The deposit window has closed. The Safe now sells the deposits and launches the new token.</p>;
+    return <Deposit {...p} />;
+  }
+  if (m.phase === PHASE.Cancelled) {
+    if (w.deposited === 0n) return <p data-testid="nothing-to-refund">The migration was cancelled. This wallet deposited nothing, so there is nothing to refund.</p>;
+    if (w.refunded) return <p data-testid="refunded">The migration was cancelled and your deposit has been refunded.</p>;
+    return <Simple {...p} label="Refund my deposit" fn="refund" testid="refund" note={`The migration was cancelled. Your ${fmt(w.deposited, m.old.decimals, m.old.symbol)} comes back to this wallet.`} />;
+  }
+  if (m.phase === PHASE.Claiming) {
+    if (m.now >= m.burnAt) return null;
+    return (
+      <>
+        {w.deposited > 0n && !w.claimed && (
+          <Simple {...p} label="Claim my new tokens" fn="claim" testid="claim" note={`You deposited on time. You can claim ${m.fresh ? fmt(w.entitlement, m.fresh.decimals, m.fresh.symbol) : w.entitlement.toString()}.`} />
+        )}
+        {w.claimed && <p data-testid="claimed">You have claimed.</p>}
+        <LateClaim {...p} />
+      </>
+    );
+  }
+  if (m.phase === PHASE.Withdrawn) return <p data-testid="waiting">The Safe has withdrawn the deposits and is selling them and launching the new token. Claims open when it deposits the new token.</p>;
+  if (m.phase === PHASE.Burned) return <p>The migration is over: what was left has been burned.</p>;
+  return null;
+}
+
+function useSend(p: WalletProps) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const send = async (address: Address, abi: import("viem").Abi, functionName: string, args: readonly unknown[]) => {
+    if (!p.wallet) {
+      setMessage("Your wallet isn't ready. Reconnect it.");
+      return false;
+    }
+    // Re-check the contract before every send: the verdict on screen may be minutes old.
+    const v = await verifyMigration(p.read, p.config.migration, p.config.deployTx);
+    if (!v.ok) {
+      setMessage(v.reason);
+      return false;
+    }
+    const r = await sendChecked({ read: p.read, wallet: p.wallet, chain: p.chain, account: p.account, address, abi, functionName, args });
+    if (!r.ok) setMessage(r.message);
+    return r.ok;
+  };
+  return { busy, setBusy, message, setMessage, send };
+}
+
+function Simple(p: WalletProps & { label: string; fn: string; testid: string; note: string }) {
+  const s = useSend(p);
+  return (
+    <div className="action">
+      <p>{p.note}</p>
+      <button
+        data-testid={p.testid}
+        disabled={s.busy}
+        onClick={async () => {
+          s.setBusy(true);
+          s.setMessage(null);
+          const ok = await s.send(p.config.migration, MIGRATION_ABI, p.fn, []);
+          s.setBusy(false);
+          if (ok) {
+            s.setMessage("Done.");
+            p.onDone();
+          }
+        }}
+      >
+        {s.busy ? "Waiting for your wallet…" : p.label}
+      </button>
+      {s.message && <p data-testid={`${p.testid}-message`} className="note">{s.message}</p>}
+    </div>
+  );
+}
+
+function CancelStale(p: WalletProps) {
+  return <Simple {...p} label="Cancel the migration (anyone can, now)" fn="cancelStale" testid="cancel-stale" note="The Safe didn't withdraw the deposits in time. Anyone can now cancel the migration; then every depositor can take a refund." />;
+}
+
+/** Exact-amount approval, never unlimited (PRD v1.9 §9.3). */
+async function approveExact(s: ReturnType<typeof useSend>, p: WalletProps, token: Address, amount: bigint): Promise<boolean> {
+  const allowance = (await p.read.readContract({ address: token, abi: ERC20_ABI, functionName: "allowance", args: [p.account, p.config.migration] })) as bigint;
+  if (allowance === amount) return true;
+  return s.send(token, ERC20_ABI, "approve", [p.config.migration, amount]);
+}
+
+function Deposit(p: WalletProps & { snapshotBalance: bigint; proof: `0x${string}`[] }) {
+  const { m, w } = p;
+  const room = w ? p.snapshotBalance - w.deposited : 0n;
+  const max = w ? (room < w.oldBalance ? room : w.oldBalance) : 0n;
+  const [text, setText] = useState("");
+  const s = useSend(p);
+  const parsed = parseAmount(text, m.old.decimals);
+  const tooMuch = parsed !== null && parsed > max;
+  if (room <= 0n) return <p data-testid="deposit-full">You have deposited your whole snapshot balance.</p>;
+  return (
+    <div className="action">
+      <h3>Deposit</h3>
+      <p>
+        You can deposit up to {fmt(room, m.old.decimals, m.old.symbol)} more. Your wallet will be asked twice: first to approve exactly this amount (never more), then to deposit it.
+      </p>
+      <label>
+        Amount ({m.old.symbol})
+        <input data-testid="deposit-amount" value={text} onChange={(e) => setText(e.target.value)} placeholder={rawMax(max, m.old.decimals)} />
+      </label>
+      <button onClick={() => setText(rawMax(max, m.old.decimals))}>Max</button>
+      {tooMuch && <p className="warn">That's more than you can deposit ({fmt(max, m.old.decimals, m.old.symbol)}).</p>}
+      <button
+        data-testid="deposit"
+        disabled={s.busy || parsed === null || parsed === 0n || tooMuch}
+        onClick={async () => {
+          if (parsed === null) return;
+          s.setBusy(true);
+          s.setMessage(null);
+          const ok = (await approveExact(s, p, m.oldToken, parsed)) && (await s.send(p.config.migration, MIGRATION_ABI, "deposit", [parsed, p.snapshotBalance, p.proof]));
+          s.setBusy(false);
+          if (ok) {
+            s.setMessage("Deposited.");
+            setText("");
+            p.onDone();
+          }
+        }}
+      >
+        {s.busy ? "Waiting for your wallet…" : "Approve exactly and deposit"}
+      </button>
+      {s.message && <p data-testid="deposit-message" className="note">{s.message}</p>}
+    </div>
+  );
+}
+
+const rawMax = (max: bigint, decimals: number) => {
+  const s = max.toString().padStart(decimals + 1, "0");
+  const whole = s.slice(0, s.length - decimals);
+  const frac = s.slice(s.length - decimals).replace(/0+$/, "");
+  return frac ? `${whole}.${frac}` : whole;
+};
+
+function LateClaim(p: WalletProps & { snapshotBalance: bigint; proof: `0x${string}`[] }) {
+  const { m, w } = p;
+  const room = w ? p.snapshotBalance - w.deposited - w.lateDeposited : 0n;
+  const max = w ? (room < w.oldBalance ? room : w.oldBalance) : 0n;
+  const [text, setText] = useState("");
+  const [slippageText, setSlippageText] = useState(String(DEFAULT_SLIPPAGE_BPS));
+  const [quote, setQuote] = useState<LateClaimQuote | null>(null);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
+  const s = useSend(p);
+  const parsed = parseAmount(text, m.old.decimals);
+  const slippage = /^\d+$/.test(slippageText) ? Number(slippageText) : NaN;
+  const slippageOk = Number.isInteger(slippage) && slippage >= 0 && slippage <= 1_000;
+  if (room <= 0n || max === 0n) return null;
+
+  const getQuote = async (): Promise<LateClaimQuote | null> => {
+    if (parsed === null || parsed === 0n || parsed > max || !slippageOk) return null;
+    try {
+      const blockNumber = await p.read.getBlockNumber();
+      return await quoteLateClaim(p.read, { chainId: m.chainId, migration: p.config.migration, amount: parsed, blockNumber, slippageBps: slippage });
+    } catch (e) {
+      setQuoteError(e instanceof LateQuoteRefused ? `No quote: ${e.message}` : explainError(e));
+      return null;
+    }
+  };
+  const fresh = m.fresh ?? { symbol: "new token", decimals: 18 };
+  const lateRateOfOnTime = (q: LateClaimQuote) => (m.rateWad === 0n ? null : (q.payout * 10n ** 18n * 10_000n) / (q.amount * m.rateWad));
+
+  return (
+    <div className="action" data-testid="late-claim">
+      <h3>Late deposit and claim</h3>
+      <p className="warn">
+        You missed the deposit window. A late claim sells your {m.old.symbol} on the old pool for USDC and buys the new token with all of it, in one transaction. You receive{" "}
+        {bps(10_000 - m.latePenaltyBps)} of what that buys: <strong data-testid="late-penalty">the {bps(m.latePenaltyBps)} penalty</strong> stays in the contract and burns. Because the migration drains the old pool, late claims pay {p.config.lateRangeText}.
+      </p>
+      <label>
+        Amount ({m.old.symbol})
+        <input data-testid="late-amount" value={text} onChange={(e) => { setText(e.target.value); setQuote(null); }} placeholder={rawMax(max, m.old.decimals)} />
+      </label>
+      <label>
+        Slippage margin per swap (bps)
+        <input data-testid="late-slippage" value={slippageText} onChange={(e) => { setSlippageText(e.target.value); setQuote(null); }} />
+      </label>
+      {!slippageOk && <p className="warn">The margin must be a whole number from 0 to 1,000 bps.</p>}
+      <p className="muted">The default margin is {DEFAULT_SLIPPAGE_BPS} bps on each swap. Someone can trade ahead of you inside your minimums (AR-11): a wider margin costs more when that happens.</p>
+      <button
+        data-testid="late-quote"
+        disabled={parsed === null || parsed === 0n || parsed > max || !slippageOk}
+        onClick={async () => {
+          setQuoteError(null);
+          setQuote(await getQuote());
+        }}
+      >
+        Get a quote
+      </button>
+      {quoteError && <p className="refused" data-testid="late-quote-error">{quoteError}</p>}
+      {quote && (
+        <dl className="grid" data-testid="late-quote-result">
+          <dt>Quoted at block</dt>
+          <dd data-testid="late-quote-block">{quote.blockNumber.toString()}</dd>
+          <dt>Your {m.old.symbol} sells for</dt>
+          <dd>{fmt(quote.usdcOut, 6, "USDC")}</dd>
+          <dt>Buy tax</dt>
+          <dd>{fmt(quote.tax + quote.surcharge, 6, "USDC")}</dd>
+          <dt>Buys</dt>
+          <dd>{fmt(quote.newGross, fresh.decimals, fresh.symbol)}</dd>
+          <dt>You receive</dt>
+          <dd data-testid="late-payout" data-raw={quote.payout.toString()}>{fmt(quote.payout, fresh.decimals, fresh.symbol)}</dd>
+          <dt>Penalty ({bps(m.latePenaltyBps)}), burned</dt>
+          <dd>{fmt(quote.penalty, fresh.decimals, fresh.symbol)}</dd>
+          <dt>Minimum USDC from the sale</dt>
+          <dd data-testid="late-min-usdc" data-raw={quote.minUsdcOut.toString()}>{fmt(quote.minUsdcOut, 6, "USDC")}</dd>
+          <dt>Minimum new tokens to you</dt>
+          <dd data-testid="late-min-new" data-raw={quote.minNewOut.toString()}>{fmt(quote.minNewOut, fresh.decimals, fresh.symbol)}</dd>
+          {lateRateOfOnTime(quote) !== null && (
+            <>
+              <dt>Per {m.old.symbol}, against depositors' rate</dt>
+              <dd data-testid="late-vs-ontime">{bps(lateRateOfOnTime(quote)!)} of the on-time rate</dd>
+            </>
+          )}
+        </dl>
+      )}
+      {quote && (
+        <button
+          data-testid="late-send"
+          disabled={s.busy}
+          onClick={async () => {
+            s.setBusy(true);
+            s.setMessage(null);
+            const approved = await approveExact(s, p, m.oldToken, quote.amount);
+            // Re-quote right before sending: the minimums are only right at the block they were read.
+            const now = approved ? await getQuote() : null;
+            if (!now) {
+              s.setBusy(false);
+              return;
+            }
+            if (now.payout < quote.payout || now.minNewOut < quote.minNewOut) {
+              setQuote(now);
+              s.setMessage("The price moved since your quote. Read the new quote above, then send again.");
+              s.setBusy(false);
+              return;
+            }
+            const head = await p.read.getBlock();
+            const ok = await s.send(p.config.migration, MIGRATION_ABI, "lateDepositAndClaim", [now.amount, p.snapshotBalance, p.proof, now.minUsdcOut, now.minNewOut, head.timestamp + LATE_DEADLINE_SECONDS]);
+            s.setBusy(false);
+            if (ok) {
+              s.setMessage("Late claim done.");
+              setQuote(null);
+              setText("");
+              p.onDone();
+            }
+          }}
+        >
+          {s.busy ? "Waiting for your wallet…" : "Approve exactly, re-quote, and send"}
+        </button>
+      )}
+      {s.message && <p data-testid="late-message" className="note">{s.message}</p>}
+    </div>
+  );
+}
+
+export const _testing = { rawMax };

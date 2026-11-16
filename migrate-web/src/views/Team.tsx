@@ -1,0 +1,217 @@
+/**
+ * /team, read-only (PRD v1.9 §9.4): every immutable, the phase and totals, the owner Safe and its modules, the source pool, and the
+ * runbook as a checklist read on chain with the next CLI command. It builds no transaction and signs nothing: there is no wallet here.
+ */
+import { useEffect, useState } from "react";
+import { getAddress, type Address, type PublicClient } from "viem";
+import { ARC_OWNER_SAFE, ARC_PORTAL } from "@tools/migration-checks.js";
+import { readPoolState, type PoolState } from "@tools/pool-state.js";
+import { modulesProblem, readModules } from "@tools/safe-modules.js";
+import type { PageConfig } from "../config";
+import { PHASE, PHASES, SAFE_READS } from "../lib/abi";
+import { explainError } from "../lib/errors";
+import { amount as fmt, countdown, days, utc } from "../lib/format";
+import { readMigration, type MigrationState } from "../lib/reads";
+import { verifyMigration, type Verdict } from "../lib/safety";
+import { plainText } from "../lib/text";
+
+interface SafeInfo {
+  threshold: bigint;
+  owners: Address[];
+  nonce: bigint;
+  version: string;
+  modules: Address[];
+}
+
+export type StepStatus = "done" | "next" | "pending" | "skipped" | "manual";
+export interface RunbookStep {
+  id: string;
+  title: string;
+  status: StepStatus;
+  evidence: string;
+}
+
+/** The runbook (PRD v1.9 §5) with each step's status from the chain, and the command for the next one. */
+export function runbook(m: MigrationState, config: PageConfig): { steps: RunbookStep[]; next: string } {
+  const opened = m.phase !== PHASE.Created;
+  const withdrawn = m.phase === PHASE.Withdrawn || m.phase === PHASE.Claiming || m.phase === PHASE.Burned;
+  const claiming = m.phase === PHASE.Claiming || m.phase === PHASE.Burned;
+  const cancelled = m.phase === PHASE.Cancelled;
+  const s = (cond: boolean, nextIf: boolean): StepStatus => (cancelled && !cond ? "skipped" : cond ? "done" : nextIf ? "next" : "pending");
+  const steps: RunbookStep[] = [
+    { id: "1", title: "Re-measure the pool at the snapshot block and re-run §4", status: opened ? "done" : "manual", evidence: opened ? "deposits are open, so the snapshot was taken" : "off chain: tools/migrate-checks g2-recovery" },
+    { id: "2", title: "Snapshot with tools/migrate-snapshot (--other-lp include, O13)", status: opened ? "done" : "manual", evidence: opened ? `root ${m.merkleRoot} at block ${m.snapshotBlock}` : "off chain" },
+    { id: "3", title: "Deploy through the script; preflight; open-check; the Safe calls openDeposits", status: s(opened, !opened), evidence: opened ? `phase ${PHASES[m.phase]}, depositEnd ${utc(m.depositEnd)}, URI ${m.snapshotUri}` : "the migration is deployed and pinned; deposits not open" },
+    { id: "4", title: "Announce", status: opened ? "done" : "pending", evidence: "off chain" },
+    { id: "5-6", title: "Day 14 or later: the bundled withdrawDeposits + sale (bundle-sell), or cancel()", status: cancelled ? "done" : s(withdrawn, m.phase === PHASE.Open), evidence: cancelled ? "cancelled" : withdrawn ? `withdrawn ${fmt(m.withdrawnAmount, m.old.decimals, m.old.symbol)}` : m.phase === PHASE.Open ? `deposit window ${countdown(m.depositEnd, m.now)}` : "" },
+    { id: "7", title: "2.5% to the fee wallet (check-launch --step7)", status: claiming ? "done" : cancelled ? "skipped" : withdrawn ? "next" : "pending", evidence: claiming ? "claims are open, so step 9 ran after it" : "not readable from the migration alone: check-launch reads it from plan.json's feeTx" },
+    { id: "8", title: "Portal 9 launch from the Safe (check-launch --tx)", status: claiming ? "done" : cancelled ? "skipped" : "pending", evidence: claiming ? `new token ${m.newToken}` : "not readable from the migration alone until step 9" },
+    { id: "9", title: "Approve and depositNewToken (plan-step10)", status: s(claiming, withdrawn), evidence: claiming ? `rateWad ${m.rateWad}, outstanding ${m.outstanding}` : "" },
+    { id: "10", title: "Claims and late claims for 90 days, then anyone calls burnAll()", status: m.phase === PHASE.Burned ? "done" : claiming ? "next" : cancelled ? "skipped" : "pending", evidence: claiming ? `burnAt ${countdown(m.burnAt, m.now)}` : "" },
+  ];
+  const base = `--migration ${config.migration} --safe ${ARC_OWNER_SAFE} --portal ${ARC_PORTAL} --migration-deploy-tx ${config.deployTx ?? "<step 3 hash>"}`;
+  let next: string;
+  if (m.phase === PHASE.Created) next = `npx tsx src/plan-step10.ts --preflight ${base}\nnpx tsx src/open-check.ts ${base} --snapshot proofs.json --uri <exact URI> --plan plan.json --tx proposed.json`;
+  else if (m.phase === PHASE.Open && m.now < m.depositEnd) next = `# deposits close ${utc(m.depositEnd)}. Then:\nnpx tsx src/plan-step10.ts --preflight ${base}\nnpx tsx src/bundle-sell.ts ${base} --plan plan.json --builder-json batch.json --json batch-full.json`;
+  else if (m.phase === PHASE.Open) next = `npx tsx src/plan-step10.ts --preflight ${base}\nnpx tsx src/bundle-sell.ts ${base} --plan plan.json --builder-json batch.json --json batch-full.json\n# each other signer: npx tsx src/bundle-sell.ts ${base} --plan plan.json --verify-tx proposed.json\n# must execute before cancelStale opens: ${utc(m.depositEnd + m.cancelGrace)}`;
+  else if (m.phase === PHASE.Withdrawn) next = `npx tsx src/check-launch.ts --fee-expected --plan plan.json --json fee.json\nnpx tsx src/check-launch.ts --step7 fee.json --plan plan.json\nnpx tsx src/check-launch.ts --tx launch.json --plan plan.json\nnpx tsx src/plan-step10.ts ${base} --new-token <addr> --new-tokens-held <raw> --sale-tx <hash> --launch-tx <hash> --plan plan.json --json plan9.json`;
+  else if (m.phase === PHASE.Claiming && m.now < m.burnAt) next = `# claims are open until ${utc(m.burnAt)}. Late-claim quotes:\nnpx tsx src/late-quote.ts --migration ${config.migration} --amount <raw>`;
+  else if (m.phase === PHASE.Claiming) next = `# anyone: burnAll() on ${config.migration}`;
+  else next = "# nothing: the migration is over";
+  return { steps, next };
+}
+
+export function Team({ config, read }: { config: PageConfig; read: PublicClient }) {
+  const [verdict, setVerdict] = useState<Verdict | null>(null);
+  const [m, setM] = useState<MigrationState | null>(null);
+  const [safe, setSafe] = useState<SafeInfo | null>(null);
+  const [pool, setPool] = useState<PoolState | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      try {
+        const v = await verifyMigration(read, config.migration, config.deployTx);
+        if (!live) return;
+        setVerdict(v);
+        const state = await readMigration(read, config.migration);
+        if (!live) return;
+        setM(state);
+        const owner = state.owner;
+        const r = <T,>(functionName: string) => read.readContract({ address: owner, abi: SAFE_READS, functionName: functionName as never, blockNumber: state.block }) as Promise<T>;
+        const [threshold, owners, nonce, version, modules] = await Promise.all([r<bigint>("getThreshold"), r<Address[]>("getOwners"), r<bigint>("nonce"), r<string>("VERSION"), readModules(read, owner, state.block)]);
+        if (!live) return;
+        setSafe({ threshold, owners: owners.map((o) => getAddress(o)), nonce, version: plainText(version, 12), modules });
+        const p = await readPoolState(read, state.sourcePool, state.block);
+        if (live) setPool(p);
+      } catch (e) {
+        if (live) setError(explainError(e));
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [read, config.migration, config.deployTx]);
+
+  const stated = config.allowedModules;
+  const moduleIssue = safe ? (stated === null ? (safe.modules.length > 0 ? "no allowedModules list was stated for this page, so every module is flagged" : null) : modulesProblem(safe.modules, stated)) : null;
+  const plan = m ? runbook(m, config) : null;
+
+  return (
+    <main>
+      <header className="bar">
+        <h1>Argus Migrate · team</h1>
+        <nav>
+          <a href="/">Holder</a> · <a href="/team">Team (read-only)</a>
+        </nav>
+        <p className="muted">Read-only. This page builds no transaction and signs nothing.</p>
+      </header>
+      {verdict && !verdict.ok && (
+        <section className="refused" data-testid="team-refused">
+          <h2>Pin check failed</h2>
+          <p>{verdict.reason}</p>
+        </section>
+      )}
+      {error && <p className="refused">{error}</p>}
+      {m && (
+        <>
+          <section>
+            <h2>
+              Phase: <span data-testid="team-phase">{PHASES[m.phase]}</span>
+            </h2>
+            <p className="muted">Read at block {m.block.toString()}, chain time {utc(m.now)}</p>
+            <h3>Immutables</h3>
+            <dl className="grid">
+              <dt>Migration</dt><dd className="mono">{config.migration}</dd>
+              <dt>owner</dt><dd className="mono">{m.owner} {m.owner === ARC_OWNER_SAFE ? "(the pinned Safe)" : "(NOT the pinned Safe)"}</dd>
+              <dt>portal</dt><dd className="mono">{m.portal} {m.portal === ARC_PORTAL ? "(the pinned Portal)" : "(NOT the pinned Portal)"}</dd>
+              <dt>oldToken</dt><dd className="mono">{m.oldToken} ({m.old.symbol})</dd>
+              <dt>quoteToken</dt><dd className="mono">{m.quoteToken}</dd>
+              <dt>sourcePool</dt><dd className="mono">{m.sourcePool}</dd>
+              <dt>poolManager</dt><dd className="mono">{m.poolManager}</dd>
+              <dt>depositDuration</dt><dd>{days(m.depositDuration)}</dd>
+              <dt>claimDuration</dt><dd>{days(m.claimDuration)}</dd>
+              <dt>cancelGrace</dt><dd>{days(m.cancelGrace)}</dd>
+              <dt>latePenaltyBps</dt><dd>{m.latePenaltyBps}</dd>
+            </dl>
+            <h3>State and totals</h3>
+            <dl className="grid">
+              <dt>merkleRoot</dt><dd className="mono">{m.merkleRoot}</dd>
+              <dt>snapshotBlock</dt><dd>{m.snapshotBlock.toString()}</dd>
+              <dt>snapshotUri</dt><dd className="mono">{m.snapshotUri || "(none)"}</dd>
+              <dt>depositEnd</dt><dd>{utc(m.depositEnd)}</dd>
+              <dt>cancelStale opens</dt><dd>{m.depositEnd === 0n ? "not set" : utc(m.depositEnd + m.cancelGrace)}</dd>
+              <dt>claimStart / burnAt</dt><dd>{utc(m.claimStart)} / {utc(m.burnAt)}</dd>
+              <dt>totalDeposited</dt><dd data-testid="team-total-deposited">{fmt(m.totalDeposited, m.old.decimals, m.old.symbol)}</dd>
+              <dt>withdrawnAmount</dt><dd>{fmt(m.withdrawnAmount, m.old.decimals, m.old.symbol)}</dd>
+              <dt>totalRefunded</dt><dd>{fmt(m.totalRefunded, m.old.decimals, m.old.symbol)}</dd>
+              <dt>newToken</dt><dd className="mono">{m.fresh ? `${m.newToken} (${m.fresh.symbol})` : "(none yet)"}</dd>
+              <dt>rateWad</dt><dd>{m.rateWad.toString()}</dd>
+              <dt>newTokenDeposited / outstanding</dt><dd>{m.newTokenDeposited.toString()} / {m.outstanding.toString()}</dd>
+              <dt>totalClaimed</dt><dd>{m.totalClaimed.toString()}</dd>
+              <dt>late: deposited / paid / penalty held</dt><dd>{m.totalLateDeposited.toString()} / {m.totalLatePaid.toString()} / {m.totalPenaltyHeld.toString()}</dd>
+            </dl>
+          </section>
+          <section data-testid="team-safe">
+            <h2>Owner Safe</h2>
+            {safe ? (
+              <dl className="grid">
+                <dt>Address</dt><dd className="mono">{m.owner}</dd>
+                <dt>Version</dt><dd>{safe.version}</dd>
+                <dt>Threshold</dt><dd data-testid="team-threshold">{safe.threshold.toString()} of {safe.owners.length}</dd>
+                <dt>Nonce</dt><dd>{safe.nonce.toString()}</dd>
+                <dt>Modules</dt>
+                <dd data-testid="team-modules">
+                  {safe.modules.length === 0 ? "none" : (
+                    <ul>
+                      {safe.modules.map((mod) => (
+                        <li key={mod} className="mono">
+                          {mod} {stated !== null && stated.includes(mod) ? "(stated)" : <strong className="flag">NOT STATED</strong>}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </dd>
+              </dl>
+            ) : (
+              <p>Reading the Safe…</p>
+            )}
+            {moduleIssue && <p className="warn" data-testid="team-modules-flag">{moduleIssue}</p>}
+          </section>
+          <section>
+            <h2>Source pool</h2>
+            {pool ? (
+              <dl className="grid">
+                <dt>Pool</dt><dd className="mono">{pool.pool}</dd>
+                <dt>token0 / token1</dt><dd className="mono">{pool.token0} / {pool.token1}</dd>
+                <dt>fee</dt><dd>{pool.feePips} pips</dd>
+                <dt>tick / sqrtPriceX96</dt><dd>{pool.tick} / {pool.sqrtPriceX96.toString()}</dd>
+                <dt>liquidity</dt><dd>{pool.liquidity.toString()}</dd>
+                <dt>initialized ticks below</dt><dd>{pool.initialized.length}</dd>
+              </dl>
+            ) : (
+              <p>Reading the pool…</p>
+            )}
+          </section>
+          {plan && (
+            <section data-testid="team-runbook">
+              <h2>Runbook (PRD v1.9 §5)</h2>
+              <ol className="runbook">
+                {plan.steps.map((st) => (
+                  <li key={st.id} data-status={st.status}>
+                    <span className={`badge ${st.status}`}>{st.status}</span> <strong>{st.id}.</strong> {st.title}
+                    {st.evidence && <div className="muted">{st.evidence}</div>}
+                  </li>
+                ))}
+              </ol>
+              <h3>Next command (machine: the operator's Mac, in tools/migrate-checks, with ARC_RPC_URL set)</h3>
+              <pre data-testid="team-next">{plan.next}</pre>
+              <p className="muted">Every Safe-transaction tool needs --plan plan.json, whose allowedModules must state the owner Safe's modules exactly (PRD v1.9 DD3).</p>
+            </section>
+          )}
+        </>
+      )}
+    </main>
+  );
+}

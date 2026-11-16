@@ -1,0 +1,32 @@
+{
+  "name": "migrate-web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Argus Migrate holder and team page v1 (PRD v1.9 DD5): a reference implementation for Potato to port into arguspad.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "e2e": "playwright test"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "5.107.1",
+    "react": "19.1.10",
+    "react-dom": "19.1.10",
+    "viem": "2.57.13",
+    "wagmi": "3.7.11"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.0",
+    "@types/node": "26.6.6",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.2.1",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2",
+    "vite": "8.3.6",
+    "vitest": "5.1.0"
+  }
+}

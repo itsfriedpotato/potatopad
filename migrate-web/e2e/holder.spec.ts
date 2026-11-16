@@ -1,0 +1,159 @@
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { expect, test } from "@playwright/test";
+import { connect, scenario, servers, serveSnapshot, shot, state, useTestWallet } from "./helpers";
+
+const TOOLS = resolve(import.meta.dirname, "../../tools/migrate-checks");
+
+test("Open: the snapshot holder sees their balance and deposits with an exact approval", async ({ page }) => {
+  const sc = scenario("open");
+  const who = sc.holders.depositor;
+  await useTestWallet(page, { account: who });
+  await serveSnapshot(page, sc.snapshot);
+  await page.goto(servers().open);
+  await connect(page);
+  await expect(page.getByTestId("phase")).toHaveText("Open");
+  await expect(page.getByTestId("snapshot-balance")).toBeVisible();
+  await expect(page.getByTestId("w9")).toHaveText("You can deposit up to your snapshot balance.");
+  await expect(page.getByTestId("aa4")).toContainText("Late claims pay");
+  await shot(page, "01-holder-open-before-deposit");
+  await page.getByTestId("deposit-amount").fill("1000");
+  await page.getByTestId("deposit").click();
+  await expect(page.getByTestId("deposit-message")).toHaveText("Deposited.", { timeout: 120_000 });
+  await expect(page.getByTestId("deposited")).toContainText("1,000 ", { timeout: 60_000 });
+  await shot(page, "02-holder-open-after-deposit");
+});
+
+test("Open: a wallet that isn't in the snapshot is shown as not eligible", async ({ page }) => {
+  const sc = scenario("open");
+  await useTestWallet(page, { account: state().stranger });
+  await serveSnapshot(page, sc.snapshot);
+  await page.goto(servers().open);
+  await connect(page);
+  await expect(page.getByTestId("not-eligible")).toBeVisible();
+  await expect(page.getByTestId("deposit")).toHaveCount(0);
+  await shot(page, "03-holder-not-eligible");
+});
+
+test("Open: a tampered proofs.json is refused, and no deposit is offered", async ({ page }) => {
+  const sc = scenario("open");
+  const who = sc.holders.depositor;
+  const o = JSON.parse(sc.snapshot!);
+  const h = o.holders.find((x: { address: string }) => x.address === who);
+  h.balance = (BigInt(h.balance) * 1000n).toString();
+  await useTestWallet(page, { account: who });
+  await serveSnapshot(page, JSON.stringify(o));
+  await page.goto(servers().open);
+  await connect(page);
+  await expect(page.getByTestId("snapshot-refused")).toContainText("don't verify against the migration's on-chain root");
+  await expect(page.getByTestId("deposit")).toHaveCount(0);
+  await shot(page, "04-holder-tampered-snapshot-refused");
+});
+
+test("Open: a wallet on the wrong chain is refused", async ({ page }) => {
+  const sc = scenario("open");
+  await useTestWallet(page, { account: sc.holders.depositor, chainId: 1 });
+  await serveSnapshot(page, sc.snapshot);
+  await page.goto(servers().open);
+  await expect(page.getByTestId("phase")).toHaveText("Open");
+  // wagmi may refuse the connection outright (chain 1 isn't configured) or connect on chain 1: either way the page must refuse.
+  await page.getByTestId("connect").click();
+  await expect(page.getByTestId("wrong-chain")).toContainText("chain 1");
+  await expect(page.getByTestId("deposit")).toHaveCount(0);
+  await shot(page, "05-holder-wrong-chain");
+});
+
+test("A migration that isn't owned by the pinned Safe is refused before anything is offered", async ({ page }) => {
+  const sc = scenario("wrong-owner");
+  await useTestWallet(page, { account: sc.holders.depositor });
+  await serveSnapshot(page, sc.snapshot);
+  await page.goto(servers()["wrong-owner"]);
+  await expect(page.getByTestId("migration-refused")).toContainText("SAFE_NOT_PINNED");
+  await expect(page.getByTestId("connect")).toBeVisible();
+  await expect(page.getByTestId("deposit")).toHaveCount(0);
+  await shot(page, "06-holder-wrong-migration-refused");
+});
+
+test("Cancelled: the depositor takes a refund", async ({ page }) => {
+  const sc = scenario("cancelled");
+  await useTestWallet(page, { account: sc.holders.depositor });
+  await serveSnapshot(page, sc.snapshot);
+  await page.goto(servers().cancelled);
+  await connect(page);
+  await expect(page.getByTestId("phase")).toHaveText("Cancelled");
+  await shot(page, "07-holder-cancelled-before-refund");
+  await page.getByTestId("refund").click();
+  // On success the panel re-reads the chain and shows the refunded state in place of the button.
+  await expect(page.getByTestId("refunded")).toBeVisible({ timeout: 120_000 });
+  await expect(page.getByTestId("refund")).toHaveCount(0);
+  await shot(page, "08-holder-cancelled-refunded");
+});
+
+test("Claiming: the depositor claims, and the burn warning shows", async ({ page }) => {
+  const sc = scenario("claiming");
+  await useTestWallet(page, { account: sc.holders.depositor });
+  await serveSnapshot(page, sc.snapshot);
+  await page.goto(servers().claiming);
+  await connect(page);
+  await expect(page.getByTestId("phase")).toHaveText("Claiming");
+  await expect(page.getByTestId("burn-warning")).toBeVisible();
+  await shot(page, "09-holder-claiming-before-claim");
+  await page.getByTestId("claim").click();
+  await expect(page.getByTestId("claimed")).toBeVisible({ timeout: 120_000 });
+  await expect(page.getByTestId("new-balance")).not.toHaveText(/^0 /);
+  await shot(page, "10-holder-claimed");
+});
+
+/** Parity: the page's quote equals `late-quote`'s output to the raw unit, at the same block, at three sizes. */
+test("Claiming: late quote parity with late-quote at 3 sizes, then a late claim with minOut", async ({ page }) => {
+  const sc = scenario("claiming");
+  const who = sc.holders.late;
+  await useTestWallet(page, { account: who });
+  await serveSnapshot(page, sc.snapshot);
+  await page.goto(servers().claiming);
+  await connect(page);
+  await expect(page.getByTestId("late-claim")).toBeVisible();
+  const snap = JSON.parse(sc.snapshot!).holders.find((h: { address: string }) => h.address === who);
+  const whole = BigInt(snap.balance) / 10n ** 18n;
+  const sizes = [whole / 100n, whole / 10n, whole / 3n].map((n) => (n === 0n ? 1n : n));
+  const tmp = mkdtempSync(join(tmpdir(), "parity-"));
+  const results: string[] = [];
+  for (const [i, size] of sizes.entries()) {
+    await page.getByTestId("late-amount").fill(size.toString());
+    await page.getByTestId("late-quote").click();
+    await expect(page.getByTestId("late-quote-result")).toBeVisible();
+    const block = await page.getByTestId("late-quote-block").innerText();
+    const pageNums = { payout: await page.getByTestId("late-payout").getAttribute("data-raw"), minUsdcOut: await page.getByTestId("late-min-usdc").getAttribute("data-raw"), minNewOut: await page.getByTestId("late-min-new").getAttribute("data-raw") };
+    const out = join(tmp, `q${i}.json`);
+    const cli = spawnSync(process.execPath, ["--import", "tsx", "src/late-quote.ts", "--migration", sc.migration, "--amount", (size * 10n ** 18n).toString(), "--block", block, "--slippage-bps", "100", "--json", out], { cwd: TOOLS, env: { ...process.env, ARC_RPC_URL: state().rpcUrl }, encoding: "utf8" });
+    expect(cli.status, cli.stderr + cli.stdout).toBe(0);
+    const j = JSON.parse(readFileSync(out, "utf8"));
+    expect(j.block).toBe(block);
+    expect(pageNums).toEqual({ payout: j.payout, minUsdcOut: j.minUsdcOut, minNewOut: j.minNewOut });
+    results.push(`size ${size} KAIRO at block ${block}: payout ${j.payout}, minUsdcOut ${j.minUsdcOut}, minNewOut ${j.minNewOut} (page = CLI)`);
+  }
+  console.log(`PARITY\n${results.join("\n")}`);
+  await shot(page, "11-holder-late-quote");
+  // The late claim itself, at the middle size, with the minimums the page computed.
+  await page.getByTestId("late-amount").fill(sizes[1].toString());
+  await page.getByTestId("late-quote").click();
+  const minNew = BigInt((await page.getByTestId("late-min-new").getAttribute("data-raw"))!);
+  await page.getByTestId("late-send").click();
+  await expect(page.getByTestId("late-message")).toHaveText("Late claim done.", { timeout: 180_000 });
+  const newBal = await page.getByTestId("new-balance").innerText();
+  expect(newBal).not.toMatch(/^0 /);
+  expect(minNew).toBeGreaterThan(0n);
+  await shot(page, "12-holder-late-claimed");
+});
+
+test("Burned: the holder view says the migration is over", async ({ page }) => {
+  const sc = scenario("burned");
+  await useTestWallet(page, { account: sc.holders.depositor });
+  await serveSnapshot(page, sc.snapshot);
+  await page.goto(servers().burned);
+  await connect(page);
+  await expect(page.getByTestId("phase")).toHaveText("Burned");
+  await shot(page, "13-holder-burned");
+});
