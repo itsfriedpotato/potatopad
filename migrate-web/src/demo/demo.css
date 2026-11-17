@@ -1,5 +1,5 @@
 /* The DEMO banner (M1.9, EE2). Loud on purpose, on every screen, and above the page's own sticky header. */
-.demo-banner { position: sticky; top: 0; z-index: 50; background: repeating-linear-gradient(135deg, #fcbb00 0 18px, #ffd34d 18px 36px); color: #201300; border-bottom: 4px solid #201300; padding: var(--space-3) var(--page-inline); }
+.demo-banner { --demo-only: "ARGUS-MIGRATE-DEMO-ONLY-a91f3c"; position: sticky; top: 0; z-index: 50; background: repeating-linear-gradient(135deg, #fcbb00 0 18px, #ffd34d 18px 36px); color: #201300; border-bottom: 4px solid #201300; padding: var(--space-3) var(--page-inline); }
 .demo-banner-title { margin: 0; font-size: 1.75rem; font-weight: 900; letter-spacing: 0.02em; }
 .demo-banner-text { margin: var(--space-1) 0 0; max-width: 60rem; font-weight: 600; }
 .demo-controls { display: flex; flex-wrap: wrap; gap: var(--space-4); align-items: end; margin-top: var(--space-2); }

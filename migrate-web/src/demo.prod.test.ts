@@ -51,6 +51,28 @@ test("a build whose output carries the demo marker fails, wherever the code came
   await expect(build({ root, configFile, mode: "production", logLevel: "silent", build: { outDir: join(dir, "out"), emptyOutDir: true, rollupOptions: { input: probe } } })).rejects.toThrow(/contains the demo marker/);
 }, 180_000);
 
+const probeBuild = (dir: string, input: string) => build({ root, configFile, mode: "production", logLevel: "silent", build: { outDir: join(dir, "out"), emptyOutDir: true, rollupOptions: { input } } });
+
+test("page audit M1.9 round 2, M-1: demo code inside a Web Worker fails the build", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "migrate-web-probe-"));
+  writeFileSync(join(dir, "wk.ts"), `import { loopbackRpc, chooseAccount } from ${JSON.stringify(join(root, "src/demo/wallet.ts"))};\nself.onmessage = (e) => { if (loopbackRpc(String(e.data))) chooseAccount("x"); };\n`);
+  writeFileSync(join(dir, "probe.ts"), `new Worker(new URL("./wk.ts", import.meta.url), { type: "module" });\n`);
+  await expect(probeBuild(dir, join(dir, "probe.ts"))).rejects.toThrow(/demo code reached a production build/i);
+}, 180_000);
+
+test("page audit M1.9 round 2, M-2: a CSS @import of the demo stylesheet fails the build", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "migrate-web-probe-"));
+  writeFileSync(join(dir, "x.css"), `@import ${JSON.stringify(join(root, "src/demo/demo.css"))};\nbody { color: red; }\n`);
+  writeFileSync(join(dir, "probe.ts"), `import "./x.css";\nconsole.log(1);\n`);
+  await expect(probeBuild(dir, join(dir, "probe.ts"))).rejects.toThrow(/demo code reached a production build/i);
+}, 180_000);
+
+test("page audit M1.9 round 2, M-2: a demo file emitted as an asset (new URL) fails the build", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "migrate-web-probe-"));
+  writeFileSync(join(dir, "probe.ts"), `console.log(new URL(${JSON.stringify(join(root, "src/demo/wallet.ts"))}, import.meta.url).href);\n`);
+  await expect(probeBuild(dir, join(dir, "probe.ts"))).rejects.toThrow(/demo code reached a production build/i);
+}, 180_000);
+
 test("a --mode demo build is refused: the demo is only ever served by npm run demo", async () => {
   const dir = mkdtempSync(join(tmpdir(), "migrate-web-probe-"));
   await expect(build({ root, configFile, mode: "demo", logLevel: "silent", build: { outDir: join(dir, "out"), emptyOutDir: true } })).rejects.toThrow(/the demo is never built/);

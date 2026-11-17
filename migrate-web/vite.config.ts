@@ -1,4 +1,5 @@
 import { readFileSync, realpathSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
@@ -37,29 +38,39 @@ export function isDemoModule(id: string): boolean {
   return p === dir || p.startsWith(`${dir}/`);
 }
 
-export function demoGuard(): Plugin {
-  let building = false;
+/**
+ * `worker`: the instance Vite runs inside a Web Worker's own sub-build (page audit M1.9 round 2, M-1). Worker plugins only run when a
+ * build bundles a worker, so that instance always guards.
+ */
+export function demoGuard(o: { worker?: boolean } = {}): Plugin {
+  let building = o.worker === true;
+  const refuse = (ctx: { error: (m: string) => never }, what: string): never => ctx.error(`demoGuard: demo code reached a production build: ${what}`);
   return {
     name: "argus-migrate-demo-guard",
     enforce: "pre",
     config(_config, env) {
-      building = env.command === "build";
-      if (building && env.mode === "demo") throw new Error("demoGuard: the demo is never built. Run it with npm run demo; build production with npm run build.");
+      building = o.worker === true || env.command === "build";
+      if (env.command === "build" && env.mode.toLowerCase() === "demo") throw new Error("demoGuard: the demo is never built. Run it with npm run demo; build production with npm run build.");
     },
     async resolveId(source, importer, options) {
       if (!building) return null;
       const r = await this.resolve(source, importer, { ...options, skipSelf: true });
-      if (r && isDemoModule(r.id)) this.error(`demoGuard: demo code reached a production build: ${r.id}`);
+      if (r && isDemoModule(r.id)) refuse(this, r.id);
       return null;
     },
     load(id) {
-      if (building && isDemoModule(id)) this.error(`demoGuard: demo code reached a production build: ${id}`);
+      if (building && isDemoModule(id)) refuse(this, id);
       return null;
     },
     generateBundle(_options, bundle) {
       for (const [name, item] of Object.entries(bundle)) {
         const text = item.type === "chunk" ? item.code : typeof item.source === "string" ? item.source : Buffer.from(item.source).toString("latin1");
-        if (DEMO_MARKER.test(text)) this.error(`demoGuard: demo code reached a production build: ${name} contains the demo marker`);
+        if (DEMO_MARKER.test(text)) refuse(this, `${name} contains the demo marker`);
+        // Page audit M1.9 round 2: whatever path brought it in (a worker, a CSS @import or url(), new URL(…, import.meta.url)), a chunk
+        // built from a demo module, or an asset copied from one, refuses the build.
+        const sources = item.type === "chunk" ? item.moduleIds : [...((item as { originalFileNames?: string[] }).originalFileNames ?? [])];
+        const demo = sources.find((m) => isDemoModule(m.startsWith("/") ? m : join(here, m)));
+        if (demo) refuse(this, `${name} was built from ${demo}`);
       }
     },
   };
@@ -92,6 +103,8 @@ function demoServe(): Plugin {
 // import "viem" themselves, so viem is deduped to this package's copy: one viem, one set of types and classes.
 export default defineConfig({
   plugins: [demoGuard(), demoServe(), react()],
+  // Page audit M1.9 round 2, M-1: a Web Worker is bundled in its own sub-build, which runs only these plugins.
+  worker: { plugins: () => [demoGuard({ worker: true })] },
   resolve: {
     alias: { "@tools": tools, "@contracts-out": contracts },
     dedupe: ["viem"],
