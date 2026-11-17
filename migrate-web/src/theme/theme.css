@@ -30,6 +30,7 @@
   --muted-foreground: #5f5b68;
   --destructive: #d60015;
   --destructive-bg: #fdecee;
+  --danger-foreground: #ffffff;
   --success: #007742;
   --success-bg: #e3f3ea;
   --warning: #995600;
@@ -83,6 +84,8 @@
     --muted-foreground: #a09ca9;
     --destructive: #ff6367;
     --destructive-bg: #2a0d10;
+    /* page audit M1.9 round 3, L-3: white on #ff6367 is about 2.9:1; near-black on it passes AA */
+    --danger-foreground: #1a0204;
     --success: #00d379;
     --success-bg: #0b2418;
     --warning: #fcbb00;

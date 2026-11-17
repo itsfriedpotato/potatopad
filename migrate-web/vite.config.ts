@@ -111,7 +111,8 @@ export default defineConfig({
   },
   server: { fs: { allow: [here, tools, contracts] }, host: "127.0.0.1" },
   preview: { host: "127.0.0.1" },
-  build: { sourcemap: false, target: "es2022" },
+  // Page audit M1.9 round 3, L-1: a demo file is never inlined as a data: URL, so it is emitted as an asset and demoGuard sees it.
+  build: { sourcemap: false, target: "es2022", assetsInlineLimit: (file: string) => (isDemoModule(file) ? false : undefined) },
   // M1.9: e2e and the demo start one dev server per scenario at once. Each gets its own dependency cache (MIGRATE_WEB_CACHE_DIR,
   // set by e2e/servers.ts; no VITE_ prefix, so it never reaches the page), so they don't race on one node_modules/.vite.
   ...(process.env.MIGRATE_WEB_CACHE_DIR ? { cacheDir: process.env.MIGRATE_WEB_CACHE_DIR } : {}),

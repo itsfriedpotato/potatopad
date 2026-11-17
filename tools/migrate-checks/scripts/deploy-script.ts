@@ -4,7 +4,9 @@
  *
  * The owner is the pinned Safe and the Portal the pinned Portal (DD2): the script itself refuses anything else on 5042. A fork run's
  * broadcast record goes to a temporary folder (FOUNDRY_BROADCAST), never to contracts-migrate/broadcast/, where the real deploy's
- * record lives (tools audit round 1, L-4).
+ * record lives (tools audit round 1, L-4). Not covered (page audit M1.9 round 3, L-2): forge still writes the run's sensitive half to
+ * contracts-migrate/cache/DeployArgusMigration.s.sol/5042/, as it did before M1.9. After a real deploy, copy that folder aside before any
+ * fork run (rehearse:live, npm run demo) if you will need `forge script --resume` or its cache.
  *
  * The RPC passed here must be a local fork (a loopback URL): this refuses anything else, since --broadcast sends what it simulates.
  */
@@ -44,7 +46,7 @@ export interface ScriptDeployment {
   deployTx: Hex;
   /** forge's own output, for a caller that checks the script's pass line. */
   output: SpawnSyncReturns<string>;
-  /** forge's run-latest.json for the fork, read before the real record was put back. */
+  /** forge's run-latest.json for the fork, read from the temporary broadcast folder. */
   run: { transactions: Array<{ contractAddress: string; hash: string }> };
 }
 

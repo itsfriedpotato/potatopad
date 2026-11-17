@@ -73,6 +73,20 @@ test("page audit M1.9 round 2, M-2: a demo file emitted as an asset (new URL) fa
   await expect(probeBuild(dir, join(dir, "probe.ts"))).rejects.toThrow(/demo code reached a production build/i);
 }, 180_000);
 
+test("page audit M1.9 round 3, L-1: a demo file small enough to inline as a data: URL fails the build", async () => {
+  for (const make of [
+    (dir: string) => writeFileSync(join(dir, "probe.ts"), `console.log(new URL(${JSON.stringify(join(root, "src/demo/marker.ts"))}, import.meta.url).href);\n`),
+    (dir: string) => {
+      writeFileSync(join(dir, "x.css"), `body { background: url(${JSON.stringify(join(root, "src/demo/DemoBanner.tsx"))}); }\n`);
+      writeFileSync(join(dir, "probe.ts"), `import "./x.css";\nconsole.log(1);\n`);
+    },
+  ]) {
+    const dir = mkdtempSync(join(tmpdir(), "migrate-web-probe-"));
+    make(dir);
+    await expect(probeBuild(dir, join(dir, "probe.ts"))).rejects.toThrow(/demo code reached a production build/i);
+  }
+}, 180_000);
+
 test("a --mode demo build is refused: the demo is only ever served by npm run demo", async () => {
   const dir = mkdtempSync(join(tmpdir(), "migrate-web-probe-"));
   await expect(build({ root, configFile, mode: "demo", logLevel: "silent", build: { outDir: join(dir, "out"), emptyOutDir: true } })).rejects.toThrow(/the demo is never built/);
