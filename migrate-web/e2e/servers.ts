@@ -48,7 +48,10 @@ export async function startFixture(statePath: string, args: string[] = [], o: { 
 /** One Vite dev server on a free port, with `env` as its build-time environment. */
 export async function startVite(env: NodeJS.ProcessEnv, o: { mode?: string; port?: number } = {}): Promise<{ url: string; child: ChildProcess }> {
   const port = o.port ?? (await freePort());
-  const child = spawn(process.execPath, [join(ROOT, "node_modules/vite/bin/vite.js"), "--port", String(port), "--strictPort", "--host", "127.0.0.1", ...(o.mode ? ["--mode", o.mode] : [])], { cwd: ROOT, env, stdio: "ignore" });
+  // One dependency cache per server (vite.config.ts reads MIGRATE_WEB_CACHE_DIR): concurrent servers sharing node_modules/.vite can
+  // serve a blank page on a cold cache (M1.8b's first e2e run).
+  const cacheDir = join(ROOT, "node_modules/.vite-servers", String(port));
+  const child = spawn(process.execPath, [join(ROOT, "node_modules/vite/bin/vite.js"), "--port", String(port), "--strictPort", "--host", "127.0.0.1", ...(o.mode ? ["--mode", o.mode] : [])], { cwd: ROOT, env: { ...env, MIGRATE_WEB_CACHE_DIR: cacheDir }, stdio: "ignore" });
   return { url: `http://127.0.0.1:${port}`, child };
 }
 

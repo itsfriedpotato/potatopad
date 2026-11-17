@@ -35,7 +35,9 @@ test("M1.9: burnAll is offered in Claiming from burnAt on, refused with a senten
   expect(burnAllGate({ phase: PHASE_CLAIMING, now: 2_000n, burnAt: 1_000n })).toEqual({ kind: "open" });
   expect(burnAllGate({ phase: PHASE_CLAIMING, now: 999n, burnAt: 1_000n })).toEqual({ kind: "early", burnAt: 1_000n });
   for (const phase of [0, PHASE_OPEN, 2, 4, PHASE_CANCELLED]) expect(burnAllGate({ phase, now: 2_000n, burnAt: 1_000n })).toBeNull();
-  const s = burnAllEarlySentence("in 1d 0h 0m (2026-12-01 00:00:00 UTC)");
-  expect(s).toMatch(/^Nothing can be burned yet: the claim window is open until in 1d 0h 0m \(2026-12-01 00:00:00 UTC\)/);
-  expect(s).toContain("Nothing was sent.");
+  const s = burnAllEarlySentence("2026-12-01 00:00:00 UTC");
+  expect(s).toMatch(/^Nothing can be burned yet: the claim window is open until 2026-12-01 00:00:00 UTC, /);
+  // Page audit M1.9 round 1, L-1: "Nothing was sent." only after a click.
+  expect(s).not.toContain("Nothing was sent.");
+  expect(burnAllEarlySentence("2026-12-01 00:00:00 UTC", true)).toMatch(/Nothing was sent\.$/);
 });

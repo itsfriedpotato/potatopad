@@ -45,7 +45,10 @@ export function burnAllGate(m: { phase: number; now: bigint; burnAt: bigint }): 
   return m.now >= m.burnAt ? { kind: "open" } : { kind: "early", burnAt: m.burnAt };
 }
 
-/** The refusal before burnAt, in a plain sentence. `when` is burnAt already formatted (UTC and countdown). */
-export function burnAllEarlySentence(when: string): string {
-  return `Nothing can be burned yet: the claim window is open until ${when}, and depositors and late claimers can still claim. After that, anyone can burn what is left. Nothing was sent.`;
+/**
+ * The refusal before burnAt, in a plain sentence. `whenUtc` is burnAt formatted as UTC. "Nothing was sent." only follows a click
+ * (page audit M1.9 round 1, L-1): shown beside the claim button with no click, it would read as if the claim had failed.
+ */
+export function burnAllEarlySentence(whenUtc: string, afterClick = false): string {
+  return `Nothing can be burned yet: the claim window is open until ${whenUtc}, and depositors and late claimers can still claim. After that, anyone can burn what is left.${afterClick ? " Nothing was sent." : ""}`;
 }

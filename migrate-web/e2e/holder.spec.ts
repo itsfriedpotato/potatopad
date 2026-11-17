@@ -205,7 +205,7 @@ test("Claiming, before burnAt: Burn what's left is refused with a sentence, and 
   await connect(page);
   await expect(page.getByTestId("phase")).toHaveText("Claiming");
   await expect(page.getByTestId("burn-all-early")).toContainText("Nothing can be burned yet: the claim window is open until");
-  await expect(page.getByTestId("burn-all-early")).toContainText("Nothing was sent.");
+  await expect(page.getByTestId("burn-all-early")).not.toContainText("Nothing was sent.");
   await expect(page.getByTestId("burn-all-send")).toHaveCount(0);
   await shot(page, "16-holder-burn-refused-before-burnAt");
 });
@@ -228,6 +228,9 @@ test("Past burnAt: a wallet that isn't in the snapshot burns what's left with bu
   await expect(page.getByTestId("burn-passed")).toBeVisible();
   await expect(page.getByTestId("not-eligible")).toBeVisible();
   await expect(page.getByTestId("burn-all-send")).toBeVisible();
+  // Page audit M1.9 round 1, L-3: the button waits for a deliberate tick.
+  await expect(page.getByTestId("burn-all-send")).toBeDisabled();
+  await page.getByTestId("burn-all-confirm").check();
   await shot(page, "17-holder-past-burnAt-burn-offered");
   await page.getByTestId("burn-all-send").click();
   await expect(page.getByTestId("phase")).toHaveText("Burned", { timeout: 120_000 });

@@ -153,7 +153,7 @@ export function Holder({ config, read, chain }: Props) {
         <section className="refused" data-testid="owner-warning">
           <h2>Warning: this migration's ownership is moving away from the pinned Safe</h2>
           <p>{verdict.reason}</p>
-          <p>The contract is still the audited ArgusMigration. Deposits and late claims are not offered. You can still claim, take a refund, or cancel a stale migration: none of those gives the owner anything.</p>
+          <p>The contract is still the audited ArgusMigration. Deposits and late claims are not offered. You can still claim, take a refund, cancel a stale migration, or burn what's left after the claim window: none of those gives the owner anything.</p>
         </section>
       )}
       {verdict && !verdict.ok && !verdict.ownerOnly && (
@@ -361,6 +361,9 @@ function Action(p: WalletProps & { snapshotBalance: bigint; proof: `0x${string}`
  */
 const pendingByAccount = new Set<Address>();
 
+/** The only sends an owner-only warning still allows: none takes a proof, and none gives the owner anything. */
+const OWNER_ONLY_ALLOWED = new Set(["claim", "refund", "cancelStale", "burnAll"]);
+
 function useSend(p: WalletProps) {
   const [busyState, setBusyState] = useState(false);
   const [, setLockTick] = useState(0);
@@ -379,8 +382,9 @@ function useSend(p: WalletProps) {
     }
     // Re-check the contract before every send: the verdict on screen may be minutes old.
     const v = await verifyMigration(p.read, p.config.migration, p.config.deployTx);
-    // Round 3, M-1: an owner-only refusal still allows claim, refund and cancelStale; never deposit or a late claim.
-    if (!v.ok && !(v.ownerOnly && o.proofFree)) {
+    // Round 3, M-1: an owner-only refusal still allows claim, refund and cancelStale; never deposit or a late claim. Page audit M1.9
+    // round 1, L-2: the caller's flag alone isn't enough; the function must be one of the fixed set that gives the owner nothing.
+    if (!v.ok && !(v.ownerOnly && o.proofFree && OWNER_ONLY_ALLOWED.has(functionName))) {
       setMessage(v.reason);
       return false;
     }
@@ -441,12 +445,15 @@ function CancelStale(p: WalletProps) {
 function BurnAll(p: WalletProps) {
   const gate = burnAllGate(p.m);
   const s = useSend(p);
+  const [confirmed, setConfirmed] = useState(false);
   if (!gate) return null;
   if (gate.kind === "early") {
     return (
       <section data-testid="burn-all-early">
         <h2>Burn what's left</h2>
-        <p>{burnAllEarlySentence(countdown(gate.burnAt, p.m.now))}</p>
+        <p>
+          {burnAllEarlySentence(utc(gate.burnAt))} That is {countdown(gate.burnAt, p.m.now)}.
+        </p>
       </section>
     );
   }
@@ -456,15 +463,21 @@ function BurnAll(p: WalletProps) {
       <p>
         The claim window closed {utc(p.m.burnAt)}. Anyone can now call burnAll(): every new token and every old token still in the migration goes to the burn address. Nobody receives anything, it can't be undone, and you pay the gas.
       </p>
+      {/* Page audit M1.9 round 1, L-3: an irreversible action that pays nobody is styled as one, and asks for a deliberate tick. */}
+      <label className="confirm">
+        <input type="checkbox" data-testid="burn-all-confirm" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+        I understand: burning sends everything left to the burn address, nobody receives anything, and it can't be undone.
+      </label>
       <button
+        className="danger"
         data-testid="burn-all-send"
-        disabled={s.busy}
+        disabled={s.busy || !confirmed}
         onClick={s.guarded(async () => {
           // Refused before burnAt with a sentence, read from the chain's clock at the head, not the visitor's.
           const head = await p.read.getBlock();
           const now = burnAllGate({ phase: p.m.phase, now: head.timestamp, burnAt: p.m.burnAt });
           if (now?.kind === "early") {
-            s.setMessage(burnAllEarlySentence(countdown(now.burnAt, head.timestamp)));
+            s.setMessage(burnAllEarlySentence(utc(now.burnAt), true));
             return;
           }
           const ok = await s.send(p.config.migration, MIGRATION_ABI, "burnAll", [], { proofFree: true });

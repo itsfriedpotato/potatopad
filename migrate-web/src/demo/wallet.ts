@@ -85,13 +85,15 @@ export function installDemoWallet(env: Record<string, string | undefined>): Demo
     if (j.error) throw Object.assign(new Error(j.error.message), { code: j.error.code, data: j.error.data });
     return j.result;
   };
-  // Checked once, before anything is sent: the node must say it is anvil. A real endpoint never does.
-  const isAnvil = call("web3_clientVersion").then((v) => typeof v === "string" && /anvil/i.test(v));
+  // Checked before anything is sent: the node must say it is anvil. A real endpoint never does. A failed check (the fork not up yet) is
+  // asked again on the next request instead of sticking (page audit M1.9 round 1, L-6); a "no" sticks.
+  let anvilCheck: Promise<boolean> | null = null;
+  const isAnvilNow = () => (anvilCheck ??= call("web3_clientVersion").then((v) => typeof v === "string" && /anvil/i.test(v)).catch(() => { anvilCheck = null; return false; }));
   const listeners: Record<string, Array<(x: unknown) => void>> = {};
   const provider = {
     isArgusMigrateDemo: DEMO_MARKER,
     async request({ method, params }: { method: string; params?: unknown[] }) {
-      if (!(await isAnvil)) throw Object.assign(new Error("The demo wallet only talks to a local anvil fork, and this RPC isn't one. Nothing was sent."), { code: 4100 });
+      if (!(await isAnvilNow())) throw Object.assign(new Error("The demo wallet only talks to a local anvil fork, and this RPC isn't one. Nothing was sent."), { code: 4100 });
       if (method === "eth_requestAccounts" || method === "eth_accounts") return [account.address];
       if (method === "eth_chainId") return call("eth_chainId");
       if (method === "wallet_switchEthereumChain" || method === "wallet_addEthereumChain") throw Object.assign(new Error("the demo wallet doesn't switch chains"), { code: 4902 });

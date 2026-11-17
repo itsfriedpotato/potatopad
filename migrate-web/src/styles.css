@@ -48,6 +48,10 @@ input:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid 
 button { padding: var(--space-2) var(--space-4); font: inherit; font-weight: 600; font-size: var(--text-small); cursor: pointer; margin: var(--space-1) var(--space-1) var(--space-1) 0; color: var(--primary-foreground); background: var(--primary); border: 1px solid var(--primary-edge); border-radius: var(--radius-sm); box-shadow: var(--button-shadow); }
 button:hover:not(:disabled) { background: var(--primary-hover); }
 button:disabled { cursor: not-allowed; opacity: 0.5; }
+button.danger { background: var(--destructive); border-color: var(--destructive); color: #fff; }
+button.danger:hover:not(:disabled) { background: var(--destructive); filter: brightness(1.1); }
+label.confirm { display: flex; gap: var(--space-2); align-items: flex-start; font-weight: 400; }
+label.confirm input { width: auto; margin-top: 0.3em; }
 pre { background: var(--code-bg); color: var(--code-fg); padding: var(--space-3); border-radius: var(--radius-sm); overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--text-small); }
 .runbook li { margin: var(--space-2) 0; }
 .badge { display: inline-block; min-width: 64px; text-align: center; border-radius: 999px; font-size: var(--text-caption); font-weight: 600; padding: 1px var(--space-2); background: var(--muted); color: var(--muted-foreground); }
