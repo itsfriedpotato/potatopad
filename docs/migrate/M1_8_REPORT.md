@@ -327,7 +327,20 @@ Each round went to a fresh, independent subagent that was given the code and the
 
 ## 10. Verdict
 
-**NOT READY.** Four of the five criteria hold:
+**Updated after round 5 (M1.8b, section 11): still NOT READY, for one reason.**
+- **Round 5 found no High and no Medium:** 1 Low and 2 Info, logged, not fixed. All three unreviewed changes now have an independent review: tools round 4, page rounds 3 and 4, and the snapshot's receipt retries. Each closes the finding it names.
+- **What blocks it:** the Playwright e2e suite is not green. One test, "Claiming: late quote parity … then a late claim with minOut" (`migrate-web/e2e/holder.spec.ts:185-186`), failed on both runs.
+  - The cause is a race in the test, not in the page. The test reads `new-balance` once, with no retry, right after "Late claim done.". The page sets that message and then refreshes asynchronously (`src/views/Holder.tsx:589-592`).
+  - One failure snapshot shows the refresh already done: 42,111 KAIRO late-deposited and 2,058,732.017234 KAIRON2 in the wallet. The other was caught before the refresh.
+  - The test was not changed: this round's scope allowed fixes only for High or Medium findings.
+  - The likely fix is a retrying assertion, `await expect(page.getByTestId("new-balance")).not.toHaveText(/^0 /)`. That is for M to authorise.
+- **Everything else is green, with 0 skipped:**
+  - unit tests: 172, 28, 29
+  - tsc: clean in all three packages
+  - prove:open-check: 61 of 61
+  - rehearse:live: passed at block 31,633,549
+
+**The verdict before round 5, kept as written: NOT READY.** Four of the five criteria hold:
 - **The contract is unchanged:** sha256 `d2aa158d…fcbb` at the start and the end, and no diff against origin/arc-chain.
 - **The rehearsal ran end to end** at block 31,612,399, with every pass line and every refusal as expected, and nothing stated by hand.
 - **Every suite is green with 0 skipped:** forge 218/0/0 with the fork lane; unit 172 + 28 + 29; e2e 17/17; every proof.
@@ -339,3 +352,147 @@ Each round went to a fresh, independent subagent that was given the code and the
 - `7f7df218`, the snapshot's receipt retries, also came after the last round.
 
 **Before launch, apart from the audit:** the two leaked-key modules on the owner Safe (Q1 for M) should be decided before any deposit, whatever the audit outcome.
+
+## 11. Round 5 (M1.8b, 2026-11-16)
+
+This is one narrow round, with a stop rule: a High is fixed and the verdict is NOT READY; a Medium is fixed and listed for review; a Low is logged and not fixed; there is no round 6.
+- **Start:** HEAD `96e2d811`, tree clean, `contracts-migrate/src` sha256 `d2aa158d6c7da35866b72187517a701406c856e6221bcf7b875c75110947fcbb`.
+- **End:** the same sha256. No code changed in this round.
+
+### 11.1 The audit
+
+**The auditor:** one fresh subagent that had seen no earlier session, report or reasoning.
+
+**What it was given:**
+- PRD v1.9;
+- the diffs of `a691c611`, `dc7453d7` and `7f7df218`, without the PNGs;
+- the full current source of the 14 text files those diffs touch;
+- the ArgusMigration ABI, 111 entries, from `contracts-migrate/out`.
+
+**What it was allowed:** read other source files under `tools/`, `migrate-web/` and `contracts-migrate/src` for imported definitions. It was barred from `docs/`, reports, session logs and other commits' messages. It ran `open-check-lp-account.test.ts`: 5 passed.
+
+**The three findings:**
+
+| Finding | Closed? | The auditor's grounds (lines checked at `96e2d811` where noted) |
+|---|---|---|
+| Tools round 4, M-1: a forged `proofs.json` lists the LP pool as a leaf and drops holders worth the credits | **Yes** | Checked lines: `open-check-lib.ts:280-281`. Every address in the file is checksummed by `getAddress` in `parseSnapshot`, so another casing can't slip past. A duplicate leaf, a duplicate exclusion and an address that is both leaf and excluded were already refused. Under `include`, the pool is tied to the migration's `sourcePool()`, which `arcImmutablesProblem` pins on Arc. So the listed `balanceOf` values must add up to `totalSupply`, and no holder can be dropped. |
+| Page round 4, M-1: the migration's state wasn't loaded when the only problem was the owner | **Yes** | Checked lines: `safety.ts:59-71`, `Holder.tsx:57-75`. Wrong chain, `contractProblem` and the initial owner stay hard refusals. Only owner-type reasons (`OWNER_NOT_SAFE`, `PENDING_OWNER`, `LINE_SAFE_NOT_PINNED`, `OWNER_NOT_LINE_SAFE`) reach `ownerOnly`. State is loaded only after `contractProblem` has passed. `send()` lets only claim, refund and `cancelStale` through under `ownerOnly`; approve, deposit and the late claim are refused. Page round 3, M-1 is closed by the same code. |
+| `7f7df218`: the snapshot's receipt retries must never let a run continue without a receipt | **Yes** | `withRetry(…, 8, 1_000)` either returns viem's receipt or throws after 8 attempts, which is 127 s of backoff. viem throws `TransactionReceiptNotFoundError` rather than returning null. A timeout or any other error is retried, then thrown. `inBatches` uses `Promise.all`, so one rejection stops the run. `tokenIdsForMints` throws again on a missing receipt or a Mint with no IncreaseLiquidity. |
+
+Also closed:
+- Tools round 4, L-1, repeated JSON keys: `repeatedJsonKey` runs on the whole builder file and on each leg.
+- Tools round 4, L-2, the wording: fine.
+
+**Round 5's findings: no High, no Medium.** Under the stop rule, none of these is fixed.
+
+| ID | Severity | Where | What |
+|---|---|---|---|
+| R5 L-a | Low | `migrate-web/src/views/Holder.tsx:45` | **A regression in the new owner-only mode.** The rule that keeps the verdict on screen through a transient read failure (page round 2, L-1) checks only `prev?.ok`. A page in owner-only mode, showing the claim, that hits one failed RPC read on a 15 s refresh drops to "This page refuses this migration" until the next good read. The claim button disappears and returns, and an in-flight message is lost. The module-level lock `pendingByAccount` prevents a double send. No value is lost or misdirected. Fix: also keep `prev` when `prev.ownerOnly && v.transient`. Confirmed by reading line 45. |
+| R5 I-a | Info | `safety.ts:70` with `migration-checks.ts:72-73` | `migrationProblem` reads the deployment again. A lagging backend that misses it on that second read is shown as owner-only, not transient. Benign: `contractProblem` passed at the same block, and owner-only offers only the proof-free actions. |
+| R5 I-b | Info | `Holder.tsx:153` | The warning heading always reads "ownership is moving away from the pinned Safe". That is wrong for `OWNER_NOT_SAFE`, where ownership has already moved, and for `LINE_SAFE_NOT_PINNED`. The reason text under it is correct. Cosmetic. |
+
+**For Potato and Andrew's review and the external audit list:**
+- Round 5 adds no fix, because it found nothing above Low.
+- R5 L-a is a small change Potato can make while porting.
+- The unreviewed fixes from earlier rounds are now reviewed: tools round 4 M-1, L-1 and L-2; page rounds 3 and 4 M-1; `7f7df218`.
+
+### 11.2 The owner Safe's two modules (read-only)
+
+**What was read:** the Safe `0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB`, at Arc head block **31,629,713**.
+- `isModuleEnabled` is true for both modules.
+- `getModulesPaginated(SENTINEL, 50)` returns exactly `[0xb4f1…204b, 0x09F3…d7Ca]`, and next is the sentinel, so there is no third module.
+- Owners and threshold are unchanged: 3 owners, 2 of 3. The nonce is 23.
+
+| | Identity attest `0xb4f1f596EBa7014634dE2CD2581175D46f28204b` | Quote admission `0x09F375Ce35614bF91cA89541a3FebBDd4209d7Ca` |
+|---|---|---|
+| Runtime | 6,257 bytes; code hash `0xe1ae07d1…888e`, which equals round 10's pin | 24,176 bytes; code hash `0x455e0058…96bc`, which equals round 10's pin |
+| Source | `origin/arc-chain:portal8-baseline/ArgusIdentityAttestModule/ArgusIdentityAttestModule.std.json`, `src/ArgusIdentityAttestModule.sol` (346 lines) | **Not on `origin/arc-chain`**: the repo there only names it. Found in this repo's history at `32c14368:contracts-ark/src/ArgusQuoteAdmissionModule.sol` (1,432 lines), which is on `origin/feat/admission-portal7`, `origin/codex/retrospective-admission` and `origin/fix/pr64-blockers`. |
+| CBOR match | Rebuilt with solc 0.8.24 from the std-json: the 53-byte CBOR tail is identical (ipfs `d9ba7a20…`) and the length is equal. The 519 bytes that differ are immutables; `match.json` masks 928. | Rebuilt all 4 historical versions with solc 0.8.24 (optimizer 200, cancun, forge's auto remappings). Only `32c14368` matches: CBOR ipfs `e9250daa…`, length 24,176. `b27746f5`, `5374034b` and `db69f4a4` don't match. |
+| Opcodes in the runtime (outside push data and CBOR) | CALL 3, STATICCALL 9, DELEGATECALL 0, CALLCODE 0, CREATE/CREATE2 0, SELFDESTRUCT 0 | CALL 1, STATICCALL 8, DELEGATECALL 0, CALLCODE 0, CREATE/CREATE2 0, SELFDESTRUCT 0 |
+| Live state | `safe` = the owner Safe. `identityEscrow` = `0x10634798…e97d`, Portal 8's ArgusV5IdentityEscrow, whose `attestor()` is this Safe. `signMessageLib` = `0xd53cd0aB…12c9`, code hash `0x525c754a…7528`, which equals `SIGN_MESSAGE_LIB_CODEHASH`. **`signer` = `0xC5050347…2968`, the key recorded as leaked. `paused` = false.** | `SAFE` = the owner Safe. `PORTAL` = `0xA5628A11…49d6`, **ARK Portal #6** (`ark-web/lib/arc.ts:248`), not Portal 9. **`keeper` = `0x4e2afb33…2053`, the key recorded as leaked. `halted` = false.** |
+
+**The attest module: what can its key make the Safe do?**
+- **Paths into the Safe.** Exactly two `execTransactionFromModule` calls, both inside `attest` (lines 218-245, through `_attestThroughSafe` at 266-290):
+  1. `SAFE.execTransactionFromModule(signMessageLib, 0, signMessage(abi.encode(escrowDigest)), 1)`, lines 272-277: a **DELEGATECALL** into SignMessageLib 1.4.1. It sets one entry, `signedMessages[messageHash] = 1`.
+  2. `SAFE.execTransactionFromModule(self, 0, clearSignedMessage(messageHash), 1)`, lines 285-287: a **DELEGATECALL** into the module's own `clearSignedMessage` (298-304). It writes zero to one slot, `keccak256(messageHash, 7)`, the same `signedMessages` entry, and reverts unless it runs inside the Safe on the module's own call.
+- **The checks:**
+  - Both targets are immutable.
+  - `signMessageLib`'s code hash was checked at construction (line 201).
+  - Value is 0 and the selectors are fixed.
+  - `escrowDigest` is the escrow's own `attestationDigest(provider, subject, payout)` (line 267). That is an EIP-712 hash in the escrow's domain: `ArgusV5IdentityEscrow.sol:289-305`.
+  - Both return values are checked, and `signedMessages` is read back after each call (lines 279 and 288).
+  - The only other outbound CALL is `identityEscrow.attestPayout(…, "")` (line 282). That is a call from the module, not the Safe. The escrow's `attestPayout` (`ArgusV5IdentityEscrow.sol:324-338`) staticcalls the Safe's `isValidSignature` and writes its own storage. Nothing outside the Safe and the escrow runs while the temporary signature exists.
+- **What the leaked signer key can do** (lines 99-109 state the same):
+  - It can sign `Attest(provider, subject, payout, deadline)`.
+  - Anyone can then submit it.
+  - So it can make the Safe attest an attacker's payout for any **unbound** GitHub or X identity on Portal 8's identity escrow. That diverts the fees escrowed for those identities, which is value outside the Safe.
+- **What the key can't do:**
+  - It cannot move any Safe asset.
+  - It cannot change owners, threshold, modules, guard or fallback handler.
+  - It cannot sign any message other than that escrow digest.
+  - It cannot leave a signature standing.
+- **Who can stop it:** only the Safe, through `setSigner`, `setPaused` (337-345) or `disableModule`.
+
+**The admission module: what can its key make the Safe do?**
+- **Paths into the Safe.** Exactly one: `SAFE.execTransactionFromModule(PORTAL, 0, abi.encodeWithSelector(0xa8f24a5f /* approveQuote(address) */, token), 0)`, at `32c14368:contracts-ark/src/ArgusQuoteAdmissionModule.sol:612-614`, inside `admit` (574-618).
+  - It is a plain **CALL**.
+  - `PORTAL` is immutable (316), set at construction (424-453).
+  - Value is 0, and the selector and operation are literals.
+  - The return value is checked, and `quoteApproved(token)` is read back.
+- **Every other outbound call is a STATICCALL** (`_read` and `_readUpTo`, 1334-1371).
+- **What the module has no way to do:** no owner, no proxy, no generic exec, no DELEGATECALL.
+- **What `admit` needs:**
+  - the module not halted;
+  - a nomination whose 6-hour window has passed;
+  - no lapse;
+  - not already approved;
+  - and an on-chain evaluation that passes.
+- **What the leaked keeper key can do:**
+  - `sample` and `cancel`: it chooses when samples are taken, and it can cancel nominations.
+  - It cannot assert a value: the module reads chain state itself.
+  - With nominations anyone can open, the worst it can do is help get an on-chain-qualifying token approved as a quote on **Portal #6**, or block admissions.
+- **What the key can't do:**
+  - It cannot move any Safe asset.
+  - It cannot change owners, threshold, modules, guard or fallback handler.
+  - It cannot touch Portal 9 or the migration.
+- **The Safe-only setters** (`setKeeper`, `setHalted`, templates, lockers, sources, deny and undeny, 641-725) are gated by `onlySafe` (458-461).
+
+**The answer, per module:**
+- **Attest `0xb4f1…204b`: no.** Its key can't move USDC, KAIRO, a new Portal 9 token or anything else out of the Safe. It can't change the Safe's owners, threshold, modules, guard or fallback handler. It can divert unbound identities' fees on Portal 8's escrow, which is outside the Safe.
+- **Admission `0x09F3…d7Ca`: no.** Its key can't move any asset out of the Safe or change its configuration. It can only influence `approveQuote(token)` on ARK Portal #6.
+
+**What this does not cover:**
+- **The Safe's own ERC-20 approvals to third parties.** No module path creates one, and they were not enumerated.
+- **The leaked keys' real-world harm outside the Safe.** That is Q1 for M, which still stands: these are leaked keys on live modules, and neither module is paused or halted.
+
+### 11.3 Tests (Step 3, from clean)
+
+`npm ci` ran in all three packages, and `forge build` ran in `contracts-migrate`.
+
+| Check | Result |
+|---|---|
+| migrate-checks `tsc --noEmit` / unit | clean / **172 of 172**, 0 skipped |
+| migrate-snapshot `tsc --noEmit` / unit | clean / **28 of 28**, 0 skipped |
+| migrate-web `tsc --noEmit` / build / unit | clean / OK / **29 of 29** (5 files), 0 skipped |
+| migrate-web Playwright e2e, run 1 (cold vite cache after `npm ci`) | **11 passed, 6 failed**, 0 skipped. 5 failures: every test on the `open` scenario's vite server (holder Open ×4, team Open), which served a blank page. 1 failure: the late-claim race below. |
+| migrate-web Playwright e2e, run 2 (re-run, nothing else running) | **16 passed, 1 failed**, 0 skipped. The 5 Open tests passed. The late-claim test failed again on the same line. |
+| prove:open-check (code changed in `a691c611`) | **61 of 61**, PROOF PASSED |
+| rehearse:live (code changed in `a691c611`, and it exercises `7f7df218`) | **PASSED** at Arc block 31,633,549, exit 0. 17 pass lines and 18 refusals, all as expected, 0 skipped. 1,341 holders, root `0xca7e90f0…2769`. Money reconciled to the raw unit. 7 Safe transactions, nonce 23 to 30, with the Safe's configuration unchanged. Log: the session scratchpad, not committed. |
+| forge test | not re-run: no Solidity changed in this round, and the contract sha256 is unchanged |
+
+**The two e2e failures:**
+- **The blank `open` server in run 1.** It did not recur in run 2. The likely cause is vite's dependency-optimizer cache, cold after `npm ci`, with 7 dev servers starting at once on one `node_modules`. That is a hypothesis: the browser console wasn't captured.
+- **The late-claim test** (`e2e/holder.spec.ts:185-186`). It reads `new-balance` with `innerText()`, with no retry, right after "Late claim done.". `Holder.tsx:589-592` sets that message, then calls `onDone()`, and the re-read is asynchronous.
+  - Run 2's failure snapshot is mid-refresh: the wallet still holds 421,112.094583 KAIRO and nothing is late-deposited.
+  - Run 1's snapshot, taken later, shows the claim landed: 42,111 KAIRO late-deposited and 2,058,732.017234 KAIRON2 in the wallet.
+  - The test is wrong, not the page. It was **not** changed, because the round's scope allowed fixes only for High or Medium findings. So the e2e suite is not green.
+- The screenshots the e2e runs rewrote were restored to HEAD.
+
+### 11.4 Verdict
+
+**NOT READY.**
+- Round 5 found no High and no Medium, so the audit no longer blocks.
+- **The only blocker:** the Playwright e2e suite, 16 of 17 on the last run.
+  - The failing test is the late-claim test, and the cause is the race above.
+  - **To clear it:** M authorises a one-line change at `e2e/holder.spec.ts:185-186` to a retrying assertion, `await expect(page.getByTestId("new-balance")).not.toHaveText(/^0 /)`, then the e2e suite is run again until it passes 17 of 17.
+- **Not blockers for push, but before any deposit:** Q1. Both modules are live with their leaked keys, and neither is paused or halted. Neither key can take Safe assets, but the attest key can still divert Portal 8 identity fees.
