@@ -506,3 +506,67 @@ Also closed:
   - The failing test is the late-claim test, and the cause is the race above.
   - **To clear it:** M authorises a one-line change at `e2e/holder.spec.ts:185-186` to a retrying assertion, `await expect(page.getByTestId("new-balance")).not.toHaveText(/^0 /)`, then the e2e suite is run again until it passes 17 of 17.
 - **Not blockers for push, but before any deposit:** Q1. Both modules are live with their leaked keys, and neither is paused or halted. Neither key can take Safe assets, but the attest key can still divert Portal 8 identity fees.
+
+## 12. M1.9 (2026-11-17): the Argus look, Burn what's left, the demo
+
+On `feat/argus-migrate-m18`, from `b9313275` (PR #158's head; `git ls-remote` read `refs/pull/158/head` = `b9313275` and `arc-chain` = `3e8d060c` at the start). M's rulings of 2026-11-17: **EE1** the page is an Argus-branded add-on outside the Argus site, linked from it, with Argus's look copied from the live site for now; **EE2** Potato runs the tools and the Safe on launch day, the KAIRO team tries it after him, and a try before launch is on a local fork only; **EE3** the fee wallet stays a run-time choice in the plan file; **EE4** a full hand-off for Potato.
+
+### 12.1 Hashes
+
+- `contracts-migrate/src` sha256 `d2aa158d6c7da35866b72187517a701406c856e6221bcf7b875c75110947fcbb` at the start and at the end. No Solidity changed.
+- `tools/` changed only for Step 3 (the deploy script's 5042 path as a shared helper): `tools/migrate-checks/scripts/deploy-script.ts` (new) and `tools/migrate-checks/scripts/rehearse-live.ts` (uses it). Nothing in `tools/*/src` changed.
+
+### 12.2 Branding (EE1)
+
+- **The live site:** `ARGUS_INTEGRATION.md:5` names `https://arguspad.io`, which answered `307` to `https://argus.world`. Its colours (light `:root` and `.dark`), font (Inter for everything) and spacing (radius `.75rem`, gutter `clamp(1rem, 4vw, 2.5rem)`) were read from its stylesheets. `ark-web/` was cross-checked and is **not** what the live site runs (different tokens and three faces); the live site was followed. Full record: `migrate-web/src/theme/SOURCE.md`.
+- **One theme module:** `migrate-web/src/theme/theme.css` holds every colour, font and spacing token; `src/styles.css` only consumes them. Dark follows the system setting with the live `.dark` values.
+- **Copied files, no CDN at run time:** the Argus mark `src/theme/brand/argus-mark.svg` from `https://argus.world/icon.svg` (sha256 `96b2f988…79fd`, checked for scripts and links first); Inter `src/theme/fonts/inter-variable.woff2` (345,588 bytes, sha256 `8af7bd5b…abc0`) with `OFL.txt`.
+- **Header and footer:** `src/ui/Shell.tsx`: the mark, "Argus", "Migrate", and **Back to Argus** (`VITE_ARGUS_SITE_URL`, default `https://argus.world`, https or loopback only, `src/ui/site.ts`).
+- **No logic change in the restyle.** `git diff b9313275..HEAD -- migrate-web/src/lib migrate-web/src/views migrate-web/src/App.tsx migrate-web/src/config.ts migrate-web/src/main.tsx` is 110 added and 6 removed lines in 4 files; `App.tsx` and `config.ts` are unchanged. Every one of those lines is listed in 12.3, except `main.tsx`'s three: the `Shell` import, a comment, and `<App />` wrapped in `<Shell>`.
+
+### 12.3 Burn what's left
+
+`burnAll()` is permissionless once `block.timestamp >= burnAt` in Claiming, and pays nobody. The page's lines, all of them:
+- `src/lib/gating.ts:35-54` (new): `burnAllGate({phase, now, burnAt})`: null outside Claiming, `open` at or after `burnAt`, `early` before it; `burnAllEarlySentence(whenUtc, afterClick)`: "Nothing can be burned yet: the claim window is open until …, and claims can still be made. After that, anyone can burn what is left.", plus " Nothing was sent." only after a click.
+- `src/views/Holder.tsx`: the import (`:12`); the owner-only warning's wording now names burning (`:156`); `<BurnAll/>` after `WalletPanel` for any connected wallet, in the snapshot or not (`:182-186`); `OWNER_ONLY_ALLOWED = claim, refund, cancelStale, burnAll`, now required in `useSend` besides the caller's `proofFree` flag (`:364-365`, `:385-387`; round 1 L-2, a hardening: before it, the flag alone let a send through an owner-only refusal); the `BurnAll` component (`:441-498`): the early sentence and no button before `burnAt`; after it, a destructive button behind a tick (cleared per wallet and per attempt), which re-reads the head's timestamp, refuses with the sentence if it is still early, and otherwise sends through `useSend`, so it is re-verified and simulated like every send.
+- Tests: `src/lib/gating.test.ts` (the gate at, before and after `burnAt`, outside Claiming, and both sentences); e2e `holder.spec.ts` "Claiming, before burnAt …" (the sentence, no button, no "Nothing was sent.") and "Past burnAt: a wallet that isn't in the snapshot burns …" (ticks, sends, and checks both burn-address balances and phase Burned).
+
+### 12.4 The demo (EE2) and why it can't ship
+
+- `npm run demo` in `migrate-web` (`demo/run.ts`): forks Arc at the head less 5 with `arc-anvil --auto-impersonate` behind the tools' read-only relay; deploys four migrations through `DeployArgusMigration.s.sol`'s 5042 path with the pinned Portal and Safe (`deploy-script.ts`, the same helper `rehearse:live` uses); builds them into Open (one deposit), Withdrawn, Claiming and Past burnAt with the e2e suite's own fork kit (`e2e/fork-kit.ts`, moved out of `e2e/fixture.ts`, not copied); and serves one dev server per migration in `--mode demo` with a sticky DEMO banner on every screen and a demo wallet (`src/demo/wallet.ts`) that sends as a picked snapshot holder, the owner Safe or a stranger by impersonation. No key exists. The wallet refuses a non-loopback RPC and any node that doesn't say it is anvil. Ctrl-C stops every process (measured: 0 left). Fork runs write forge's broadcast record to a temporary folder (`FOUNDRY_BROADCAST`), so `contracts-migrate/broadcast/` is never touched. Guide: `migrate-web/DEMO.md`.
+- **The production build refuses demo code** (`vite.config.ts` `demoGuard`): any module resolved or loaded from `src/demo/` (real, case-folded paths), in the main build and in Web Worker sub-builds; any chunk or asset built from a demo module; any output carrying the marker `ARGUS-MIGRATE-DEMO-ONLY-a91f3c`; demo files are never inlined as `data:` URLs; and a `--mode demo` build. Proven by `src/demo.prod.test.ts`, 9 tests: the real build contains none of it, and eight probes (an import, a miscased import, the marker, a worker, a CSS `@import`, a `new URL` asset, an inlined small file, `--mode demo`) each fail the build. With the guard removed, the original probes failed as they should; each audit fix's probe failed before its fix.
+
+### 12.5 Page audit rounds (Step 5)
+
+Fresh subagents, given the diff, the touched files and the PRD.
+
+| Round | High | Medium | Lows / Infos | Done |
+|---|---|---|---|---|
+| 1 | 0 | 1: M-1, `demoGuard` matched `src/demo` case-sensitively; a miscased import got through on macOS | L-1 to L-6 | M-1 fixed with a test that failed before and passes after (`c0b7f05d`). L-1 the early sentence said "Nothing was sent." with no click; L-2 owner-only sends limited to a fixed set; L-3 a destructive button behind a tick; L-4, L-5 the tools' broadcast-record handling; L-6 the demo wallet's failed anvil check stuck. All fixed (`95cc90e3`, `b1ba267b`). |
+| 2 | 0 | 2: M-1, demo code in a Web Worker escaped the guard; M-2, a CSS `@import`, CSS `url()` or `new URL` asset escaped it | L-1 to L-5 | M-1, M-2 fixed; three probes failed before and pass after (`8abaf29c`). L-1 to L-3 (the broadcast move-aside's races) closed by replacing it with `FOUNDRY_BROADCAST` (`9ca84cab`); L-4 the tick per wallet and attempt; L-5 the early sentence no longer promised late claims (`5ca897ee`). |
+| 3 | 0 | 0 | L-1 to L-3, 3 Infos | Fixed after the last round, **so unreviewed** (`22aebef3`): L-1 a small demo file inlined as a `data:` URL escaped the guard (a test failed before, passes after); L-3 the dark-mode burn button's contrast. L-2, forge's `cache/…/5042/run-latest.json` is still overwritten by fork runs (gitignored, read by nothing): documented in `deploy-script.ts`, not fixed. Infos, logged: `burnAll` on the page isn't in PRD §9.3 and should be recorded as M's ruling; the owner-only mode's burn button has no e2e case; the "mono" font is Inter, as on the live site. |
+
+### 12.6 Tests (Step 4, from clean)
+
+| Check | Result |
+|---|---|
+| migrate-web unit (`vitest`) | **42 of 42** (8 files), 0 skipped |
+| migrate-web `tsc --noEmit` / `npm run build` | clean / OK; `dist/` holds no demo string |
+| migrate-web Playwright e2e, run 1 and run 2 at `22aebef3` | **19 of 19** each, 0 skipped |
+| e2e run 3 (the deliberate screenshot regeneration) and run 4 on the final code | **19 of 19** each, 0 skipped |
+| `npm run demo` on the final code | `DEMO READY` at fork block 31,758,476; Ctrl-C left 0 processes. An earlier run (block 31,755,741) burned as the stranger through the demo wallet; the banner showed on `/team`. |
+| migrate-checks `tsc --noEmit` / unit | clean / **172 of 172**, 0 skipped |
+| `rehearse:live` on the final code | **REHEARSAL PASSED** at Arc block 31,760,497, exit 0; deploys through `deploy-script.ts`; the Safe executed 7 transactions (nonce 23 to 30) and its configuration was unchanged; 418 included holders have code |
+
+The screenshots the e2e runs rewrite were restored after runs 1, 2 and 4. `docs/migrate/ui/` was regenerated once, deliberately, from run 3 (`8b582698`). New: `16-holder-burn-refused-before-burnAt.png`, `17-holder-past-burnAt-burn-offered.png`, `18-holder-burned-by-page.png`.
+
+### 12.7 The hand-off (Step 6)
+
+`~/Desktop/Agent Mac/outputs/argus/ARGUS_MIGRATE_HANDOFF_2026-11-17.md`, not committed. Its sections 1 to 12 follow the M1.9 prompt. Two doc-audit rounds were run, each by a fresh subagent given only the document and read access to the repo:
+- **Round 1** (about 175 claims checked): 1 High, 6 Medium, 6 Low. **H:** step 7's proposer command lacked `--ack-usdc-left` and would be refused. **M:** M1.9 report citations before this section existed; the forge `cache/…/5042` record and `--resume` (now an instruction in steps 3 and 8); relative `cd` lines that broke in sequence; open-check's `--snapshot` path; two deploy-script line numbers; an incomplete KAIRO-specific list. **L:** citation drift and wording. All fixed.
+- **Round 2** (about 210 claims checked): 1 High, 3 Medium, 8 Low. **H:** with the Safe's own 30 USDC present, step 8's approval and `openingBuyQuote` must exclude it (the PRD's "whole balance" would leave a standing 30 USDC allowance; the rehearsal and `check-launch` already do it right). **M:** blocks without their own `cd`; no submodule step before `forge build`; the page build needs `contracts-migrate/out/`. **L:** `--ack-safe-supply-bps`, citations, the carry-over's source, `bundle-sell`'s header usage, two missing test files in the KAIRO list, Route B's `operation 1` marked unverified, and `/team`'s Withdrawn commands omitting `--ack-usdc-left` (`Team.tsx:57`; it fails safe, and is logged as a page Low, not fixed). All fixed in the document. **The round 2 fixes were not re-audited.**
+- Found in the sources, not changed: `M1_8_REPORT.md:308` says 417 holders have code where `:116` says 418.
+
+### 12.8 Verdict
+
+**READY TO PUSH.** The contract is unchanged (`d2aa158d…fcbb`). Outside burnAll, the restyle changed no logic; the one other logic line, the `OWNER_ONLY_ALLOWED` hardening, is an audit fix. The production build provably excludes demo code (9 tests). Every suite is green with 0 skipped. The last page audit round (3) found no High or Medium. Not reviewed: the round 3 Low fixes (`22aebef3`), the two demo commits after them (`6154eecf`, `20cac10b`), and the hand-off's round 2 fixes. Still before any deposit: Q1 (the leaked-key modules), Q11, O3, O4 and O12.

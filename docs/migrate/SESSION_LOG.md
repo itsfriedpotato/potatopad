@@ -141,3 +141,18 @@ One authorised change on `feat/argus-migrate-m18`, from `14c108cf`. Report: `doc
 - The old line, run alone, failed with `"0 KAIRON2"`. With the change, the full e2e suite passed 17 of 17 twice in a row, with 0 skipped. migrate-web tsc is clean and its unit tests pass 29 of 29.
 - Contract sha256 `d2aa158d…fcbb` at the start and the end. Screenshots restored. Q1 (the leaked-key modules) still stands before any deposit.
 - Nothing deployed, broadcast or pushed. No key used.
+## 2026-11-17: Argus Migrate M1.9 (the Argus look, Burn what's left, the demo, the hand-off)
+
+On `feat/argus-migrate-m18`, from `b9313275`. Report: `docs/migrate/M1_8_REPORT.md` section 12. M's rulings EE1 to EE4.
+
+- **READY TO PUSH.** Contract sha256 `d2aa158d…fcbb` at the start and the end. Nothing pushed.
+- **Branding (EE1):** one theme module from the live Argus site (`argus.world`, reached from `ARGUS_INTEGRATION.md:5`), with Inter and the Argus mark bundled, and a header linking back to the site. No logic change.
+- **Burn what's left:** `burnAll()` after `burnAt` for any connected wallet, behind a tick, simulated first. Before `burnAt` the page refuses with a sentence. Unit and e2e tests.
+- **`npm run demo` (EE2):** a fork, the deploy script's 5042 path, and four scenarios, built on the e2e fork kit. A DEMO banner and an impersonating wallet. `demoGuard` makes the production build refuse demo code, proven by 9 tests.
+- **Page audit:** round 1 found 1 Medium; round 2 found 2 Mediums. All were fixed with tests that failed before and pass after. Round 3 found 0 High and 0 Medium; its Lows were fixed afterwards and are unreviewed.
+- **Tests:** unit 42 and 172. e2e 19 of 19 in all four runs, 0 skipped. The demo reached DEMO READY at block 31,758,476. rehearse:live PASSED at block 31,760,497, with 418 holder contracts. Screenshots were regenerated once (`8b582698`).
+- **Hand-off** for Potato, outside the repo, at `outputs/argus/ARGUS_MIGRATE_HANDOFF_2026-11-17.md`.
+  - Doc audit round 1: 1 High, 6 Medium, 6 Low.
+  - Round 2: 1 High (step 8's approval while the Safe holds its own 30 USDC), 3 Medium, 8 Low.
+  - All fixed; the round 2 fixes are not re-audited.
+- Nothing deployed or broadcast to a real chain. No key used.
