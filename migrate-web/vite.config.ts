@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
@@ -16,6 +16,27 @@ const DEMO_MARKER = /ARGUS-MIGRATE-DEMO-ONLY-a91f3c/;
  * - Any output chunk or asset containing the demo marker (src/demo/marker.ts) fails the build.
  * src/demo.prod.test.ts proves all three.
  */
+/**
+ * Page audit M1.9 round 1, M-1: is this module id inside src/demo/? Compared by real path (symlinks resolved), with any ?query dropped,
+ * and case-folded where the file system ignores case (macOS, Windows), so `src/Demo/wallet.ts` can't slip past.
+ */
+export function isDemoModule(id: string): boolean {
+  const fold = (p: string) => {
+    let real = p;
+    try {
+      real = realpathSync.native(p);
+    } catch {
+      // not a file (a virtual id): compare the path as given
+    }
+    real = real.replace(/\\/g, "/");
+    return process.platform === "darwin" || process.platform === "win32" ? real.toLowerCase() : real;
+  };
+  const path = id.replace(/^\0/, "").split("?")[0];
+  const dir = fold(demoDir.replace(/\/$/, ""));
+  const p = fold(path);
+  return p === dir || p.startsWith(`${dir}/`);
+}
+
 export function demoGuard(): Plugin {
   let building = false;
   return {
@@ -25,8 +46,14 @@ export function demoGuard(): Plugin {
       building = env.command === "build";
       if (building && env.mode === "demo") throw new Error("demoGuard: the demo is never built. Run it with npm run demo; build production with npm run build.");
     },
+    async resolveId(source, importer, options) {
+      if (!building) return null;
+      const r = await this.resolve(source, importer, { ...options, skipSelf: true });
+      if (r && isDemoModule(r.id)) this.error(`demoGuard: demo code reached a production build: ${r.id}`);
+      return null;
+    },
     load(id) {
-      if (building && id.replace(/\\/g, "/").startsWith(demoDir.replace(/\\/g, "/"))) this.error(`demoGuard: demo code reached a production build: ${id}`);
+      if (building && isDemoModule(id)) this.error(`demoGuard: demo code reached a production build: ${id}`);
       return null;
     },
     generateBundle(_options, bundle) {
@@ -72,4 +99,7 @@ export default defineConfig({
   server: { fs: { allow: [here, tools, contracts] }, host: "127.0.0.1" },
   preview: { host: "127.0.0.1" },
   build: { sourcemap: false, target: "es2022" },
+  // M1.9: e2e and the demo start one dev server per scenario at once. Each gets its own dependency cache (MIGRATE_WEB_CACHE_DIR,
+  // set by e2e/servers.ts; no VITE_ prefix, so it never reaches the page), so they don't race on one node_modules/.vite.
+  ...(process.env.MIGRATE_WEB_CACHE_DIR ? { cacheDir: process.env.MIGRATE_WEB_CACHE_DIR } : {}),
 });

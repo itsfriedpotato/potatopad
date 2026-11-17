@@ -36,6 +36,14 @@ test("a build that imports anything from src/demo/ fails", async () => {
   await expect(build({ root, configFile, mode: "production", logLevel: "silent", build: { outDir: join(dir, "out"), emptyOutDir: true, rollupOptions: { input: probe } } })).rejects.toThrow(/demo code reached a production build: .*src\/demo\/marker\.ts/);
 }, 180_000);
 
+test("page audit M1.9 round 1, M-1: a build that reaches src/demo/ through a path in another letter case fails too", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "migrate-web-probe-"));
+  const probe = join(dir, "probe.ts");
+  // One helper only, so the marker is tree-shaken away and only the load check can catch it. macOS file names ignore case.
+  writeFileSync(probe, `import { loopbackRpc } from ${JSON.stringify(join(root, "src/Demo/wallet.ts"))};\nconsole.log(loopbackRpc("http://127.0.0.1:1"));\n`);
+  await expect(build({ root, configFile, mode: "production", logLevel: "silent", build: { outDir: join(dir, "out"), emptyOutDir: true, rollupOptions: { input: probe } } })).rejects.toThrow(/demo code reached a production build/i);
+}, 180_000);
+
 test("a build whose output carries the demo marker fails, wherever the code came from", async () => {
   const dir = mkdtempSync(join(tmpdir(), "migrate-web-probe-"));
   const probe = join(dir, "probe.ts");
