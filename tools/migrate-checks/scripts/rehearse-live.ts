@@ -43,6 +43,7 @@ import { GUARD_SLOT, HANDLER_SLOT, MODULE_GUARD_SLOT, readModules } from "../src
 import { plainCall, SAFE_ABI, type SafeCall } from "../src/safe-tx.js";
 import { scrubbedEnv } from "../src/rpc-relay.js";
 import { exitAfterStopping, startArcFork } from "./arc-fork-node.js";
+import { deployThroughScript, forgeScript, scriptEnv as sharedScriptEnv } from "./deploy-script.js";
 import { TSX_NODE } from "./children.js";
 import { LIVE_HOOK_FACTORY, PORTAL, TEAM } from "./portal9-line.js";
 
@@ -349,25 +350,16 @@ async function main() {
 
   // ================================================================ step 3: deploy through the script, preflight, open-check, openDeposits
   head("runbook step 3: deploy through script/DeployArgusMigration.s.sol's chain-5042 path (forge script, broadcast to the LOCAL fork only)");
-  const scriptEnv = (o: Record<string, string> = {}) => ({ ...scrubbedEnv(), MIGRATE_OLD_TOKEN: KAIRO, MIGRATE_OWNER: SAFE, MIGRATE_OWNER_SAFE: SAFE, MIGRATE_QUOTE_TOKEN: USDC, MIGRATE_SOURCE_POOL: KAIRO_POOL, MIGRATE_PORTAL: ARC_PORTAL, MIGRATE_DEPOSIT_DURATION: "1209600", MIGRATE_CLAIM_DURATION: "7776000", MIGRATE_LATE_PENALTY_BPS: "2500", MIGRATE_CANCEL_GRACE: "2592000", MIGRATE_DEPLOYER: DEPLOYER, ...o });
-  const forgeScript = (env: Record<string, string>, broadcast: boolean) => spawnSync("forge", ["script", "script/DeployArgusMigration.s.sol:DeployArgusMigration", "--rpc-url", rpcUrl, "--sender", DEPLOYER, ...(broadcast ? ["--broadcast", "--unlocked", "--slow"] : [])], { cwd: contracts, env, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  // M1.9: the deploy path is shared with migrate-web's demo (scripts/deploy-script.ts), so both run the same script the same way.
+  const scriptEnv = (o: Record<string, string> = {}) => sharedScriptEnv(o);
   const other = getAddress("0x29fcB43b46531BcA003ddC8FCB67FFE91900C762");
-  refused(forgeScript(scriptEnv({ MIGRATE_OWNER: other, MIGRATE_OWNER_SAFE: other }), false), /OwnerSafeNotPinned/, "the deploy script with another Safe as MIGRATE_OWNER_SAFE (simulated, nothing sent)");
-  // Tools audit round 1, L-4: forge writes the fork's broadcast where the real deploy's record lives (chain 5042). Move any real record
-  // aside first, read the fork's, then put the real one back, so a launch-day rehearsal never overwrites it.
-  const broadcastDir = join(contracts, "broadcast/DeployArgusMigration.s.sol/5042");
-  const kept = `${broadcastDir}.kept-by-rehearsal-${process.pid}`;
-  if (existsSync(broadcastDir)) renameSync(broadcastDir, kept);
-  let run: { transactions: Array<{ contractAddress: string; hash: string }> };
-  try {
-    const deployed = forgeScript(scriptEnv(), true);
-    passes(deployed, /simulated deployment at/, "the deploy script's chain-5042 path");
-    run = JSON.parse(readFileSync(join(broadcastDir, "run-latest.json"), "utf8"));
-    writeFileSync(join(out, "fork-broadcast-run-latest.json"), JSON.stringify(run, null, 2));
-  } finally {
-    rmSync(broadcastDir, { recursive: true, force: true });
-    if (existsSync(kept)) renameSync(kept, broadcastDir);
-  }
+  refused(forgeScript(rpcUrl, scriptEnv({ MIGRATE_OWNER: other, MIGRATE_OWNER_SAFE: other }), false), /OwnerSafeNotPinned/, "the deploy script with another Safe as MIGRATE_OWNER_SAFE (simulated, nothing sent)");
+  // Tools audit round 1, L-4: deployThroughScript moves any real 5042 broadcast record aside and puts it back, so a launch-day
+  // rehearsal never overwrites it.
+  const deployment = deployThroughScript(rpcUrl, scriptEnv());
+  passes(deployment.output, /simulated deployment at/, "the deploy script's chain-5042 path");
+  const run = deployment.run;
+  writeFileSync(join(out, "fork-broadcast-run-latest.json"), JSON.stringify(run, null, 2));
   const mig = getAddress(run.transactions[0].contractAddress);
   const deployTx = run.transactions[0].hash as Hex;
   const deployReceipt = await client.getTransactionReceipt({ hash: deployTx });
