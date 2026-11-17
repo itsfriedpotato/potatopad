@@ -133,3 +133,11 @@ This round reviewed the three changes no one had reviewed, on `feat/argus-migrat
   Neither key can move Safe assets or change owners, threshold, modules, guard or handler. The attest key can divert unbound identities' fees on Portal 8's escrow. The admission key can only influence `approveQuote` on ARK Portal #6. Both leaked keys are still live; neither module is paused or halted (Q1 stands).
 - **Tests from clean:** unit 172, 28 and 29; tsc clean in all three. e2e: run 1 11 of 17 (cold vite cache; the Open server served a blank page), run 2 16 of 17. prove:open-check 61 of 61. rehearse:live passed at block 31,633,549. 0 skipped anywhere. Contract sha256 `d2aa158d…fcbb` at the start and the end.
 - **Nothing deployed, broadcast or pushed.** No key used. No code changed.
+## 2026-11-16: Argus Migrate M1.8c (the late-claim race)
+
+One authorised change on `feat/argus-migrate-m18`, from `14c108cf`. Report: `docs/migrate/M1_8_REPORT.md` section 10, "M1.8c".
+
+- **READY TO PUSH.** `683bbb4b` swaps the one-time read of `new-balance` in `e2e/holder.spec.ts:185-186` for the retrying `not.toHaveText(/^0 /)` assertion. Nothing else changed.
+- The old line, run alone, failed with `"0 KAIRON2"`. With the change, the full e2e suite passed 17 of 17 twice in a row, with 0 skipped. migrate-web tsc is clean and its unit tests pass 29 of 29.
+- Contract sha256 `d2aa158d…fcbb` at the start and the end. Screenshots restored. Q1 (the leaked-key modules) still stands before any deposit.
+- Nothing deployed, broadcast or pushed. No key used.

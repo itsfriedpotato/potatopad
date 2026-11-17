@@ -353,6 +353,16 @@ Each round went to a fresh, independent subagent that was given the code and the
 
 **Before launch, apart from the audit:** the two leaked-key modules on the owner Safe (Q1 for M) should be decided before any deposit, whatever the audit outcome.
 
+### M1.8c (2026-11-16): the late-claim race fixed. READY TO PUSH.
+
+- **The change, authorised by M, `683bbb4b`:** `migrate-web/e2e/holder.spec.ts:185-186` read `new-balance` once with `innerText()`. It is now one line, `await expect(page.getByTestId("new-balance")).not.toHaveText(/^0 /)`, the same form line 145 already uses. The `minNew` check after it is unchanged. Nothing else changed: no page, tool, contract or other test.
+- **The old line, run alone first** (`-g "late claim with minOut"`, HEAD's file put back temporarily, then restored): **failed**, `Received string: "0 KAIRON2"` at line 186. That is the race as described in 11.3.
+- **The full e2e suite, twice in a row from the same install:** run 1 **17 of 17**, 0 failed, 0 skipped (4.8 min). Run 2 **17 of 17**, 0 failed, 0 skipped (4.9 min). The `open` scenario served normally in both runs; the blank page from M1.8b's first run did not recur.
+- **migrate-web:** `tsc --noEmit` clean; unit **29 of 29** (5 files), 0 skipped.
+- **Contract:** `contracts-migrate/src` sha256 `d2aa158d…fcbb` at the start and the end.
+- The screenshots the e2e runs rewrote were restored to HEAD.
+- **Verdict: READY TO PUSH.** The e2e suite, the only blocker after round 5, is green. Q1 (the two leaked-key modules) is still open. It does not block the push, but it must be decided before any deposit.
+
 ## 11. Round 5 (M1.8b, 2026-11-16)
 
 This is one narrow round, with a stop rule: a High is fixed and the verdict is NOT READY; a Medium is fixed and listed for review; a Low is logged and not fixed; there is no round 6.
