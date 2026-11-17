@@ -446,6 +446,8 @@ function BurnAll(p: WalletProps) {
   const gate = burnAllGate(p.m);
   const s = useSend(p);
   const [confirmed, setConfirmed] = useState(false);
+  // Page audit M1.9 round 2, L-4: a tick is for one wallet and one attempt.
+  useEffect(() => setConfirmed(false), [p.account]);
   if (!gate) return null;
   if (gate.kind === "early") {
     return (
@@ -480,6 +482,7 @@ function BurnAll(p: WalletProps) {
             s.setMessage(burnAllEarlySentence(utc(now.burnAt), true));
             return;
           }
+          setConfirmed(false);
           const ok = await s.send(p.config.migration, MIGRATION_ABI, "burnAll", [], { proofFree: true });
           if (ok) {
             s.setMessage("Burned.");

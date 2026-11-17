@@ -12,7 +12,7 @@ h3 { font-size: var(--text-body); margin: var(--space-3) 0 var(--space-2); }
 
 /* the Argus frame (src/ui/Shell.tsx) */
 .shell { min-height: 100vh; display: flex; flex-direction: column; }
-.site-header { position: sticky; top: 0; z-index: 30; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--background) 85%, transparent); backdrop-filter: blur(8px); }
+.site-header { position: sticky; top: 0; z-index: 30; border-bottom: 1px solid var(--border); background: var(--background); background: color-mix(in srgb, var(--background) 85%, transparent); backdrop-filter: blur(8px); }
 .site-header-inner, .site-footer-inner { max-width: var(--page-max); margin: 0 auto; padding: var(--space-3) var(--page-inline); display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
 .brand { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--foreground); text-decoration: none; font-weight: 700; font-size: var(--text-title); }
 .brand:hover { color: var(--foreground); }

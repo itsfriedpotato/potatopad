@@ -50,5 +50,5 @@ export function burnAllGate(m: { phase: number; now: bigint; burnAt: bigint }): 
  * (page audit M1.9 round 1, L-1): shown beside the claim button with no click, it would read as if the claim had failed.
  */
 export function burnAllEarlySentence(whenUtc: string, afterClick = false): string {
-  return `Nothing can be burned yet: the claim window is open until ${whenUtc}, and depositors and late claimers can still claim. After that, anyone can burn what is left.${afterClick ? " Nothing was sent." : ""}`;
+  return `Nothing can be burned yet: the claim window is open until ${whenUtc}, and claims can still be made. After that, anyone can burn what is left.${afterClick ? " Nothing was sent." : ""}`;
 }
