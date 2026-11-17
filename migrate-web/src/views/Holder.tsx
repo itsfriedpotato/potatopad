@@ -9,6 +9,7 @@ import { checkEligibility, chainProblem, verifyMigration, type Eligibility, type
 import { readMigration, readWallet, type MigrationState, type WalletState } from "../lib/reads";
 import { sendChecked } from "../lib/send";
 import { holderPanel } from "./panel";
+import { burnAllEarlySentence, burnAllGate } from "../lib/gating";
 import { explainError } from "../lib/errors";
 
 /** The day-90 warning starts this long before the burn. */
@@ -178,7 +179,11 @@ export function Holder({ config, read, chain }: Props) {
               <p>Connect a wallet to see your snapshot balance and what you can do.</p>
             </section>
           ) : (
-            <WalletPanel m={m} w={w} eligibility={eligibility} snapshotError={snapshotError} ownerProblem={verdict && !verdict.ok ? verdict.reason : null} config={config} read={read} chain={chain} wallet={wallet ?? null} account={address} onDone={refresh} />
+            <>
+              <WalletPanel m={m} w={w} eligibility={eligibility} snapshotError={snapshotError} ownerProblem={verdict && !verdict.ok ? verdict.reason : null} config={config} read={read} chain={chain} wallet={wallet ?? null} account={address} onDone={refresh} />
+              {/* M1.9: burnAll() needs no snapshot entry, so any connected wallet sees it, whatever the snapshot file says. */}
+              <BurnAll m={m} w={w} eligibility={eligibility} snapshotError={snapshotError} ownerProblem={verdict && !verdict.ok ? verdict.reason : null} config={config} read={read} chain={chain} wallet={wallet ?? null} account={address} onDone={refresh} />
+            </>
           )}
           <Warnings m={m} config={config} />
         </>
@@ -427,6 +432,53 @@ function Simple(p: WalletProps & { label: string; fn: string; testid: string; no
 
 function CancelStale(p: WalletProps) {
   return <Simple {...p} label="Cancel the migration (anyone can, now)" fn="cancelStale" testid="cancel-stale" note="The Safe didn't withdraw the deposits in time. Anyone can now cancel the migration; then every depositor can take a refund." />;
+}
+
+/**
+ * M1.9: "Burn what's left". burnAll() is permissionless after burnAt (PRD §1 step 8, R-8): any connected wallet may send it, and it pays
+ * nobody. Before burnAt it is refused with a sentence, not offered. Like every send, it is re-checked and simulated first (useSend).
+ */
+function BurnAll(p: WalletProps) {
+  const gate = burnAllGate(p.m);
+  const s = useSend(p);
+  if (!gate) return null;
+  if (gate.kind === "early") {
+    return (
+      <section data-testid="burn-all-early">
+        <h2>Burn what's left</h2>
+        <p>{burnAllEarlySentence(countdown(gate.burnAt, p.m.now))}</p>
+      </section>
+    );
+  }
+  return (
+    <section data-testid="burn-all">
+      <h2>Burn what's left</h2>
+      <p>
+        The claim window closed {utc(p.m.burnAt)}. Anyone can now call burnAll(): every new token and every old token still in the migration goes to the burn address. Nobody receives anything, it can't be undone, and you pay the gas.
+      </p>
+      <button
+        data-testid="burn-all-send"
+        disabled={s.busy}
+        onClick={s.guarded(async () => {
+          // Refused before burnAt with a sentence, read from the chain's clock at the head, not the visitor's.
+          const head = await p.read.getBlock();
+          const now = burnAllGate({ phase: p.m.phase, now: head.timestamp, burnAt: p.m.burnAt });
+          if (now?.kind === "early") {
+            s.setMessage(burnAllEarlySentence(countdown(now.burnAt, head.timestamp)));
+            return;
+          }
+          const ok = await s.send(p.config.migration, MIGRATION_ABI, "burnAll", [], { proofFree: true });
+          if (ok) {
+            s.setMessage("Burned.");
+            p.onDone();
+          }
+        })}
+      >
+        {s.busy ? "Waiting for your wallet…" : "Burn what's left"}
+      </button>
+      {s.message && <p data-testid="burn-all-message" className="note">{s.message}</p>}
+    </section>
+  );
 }
 
 /** Exact-amount approval, never unlimited (PRD v1.9 §9.3). */

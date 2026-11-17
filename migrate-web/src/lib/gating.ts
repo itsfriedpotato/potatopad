@@ -32,3 +32,20 @@ export function proofFreeAction(m: GateMigration, w: GateWallet | null): ProofFr
   if (m.phase === PHASE_CLAIMING && m.now < m.burnAt && w.deposited > 0n && !w.claimed) return "claim";
   return null;
 }
+
+/**
+ * M1.9: burnAll() (ArgusMigration.sol: burnAll) is open to anyone, in Claiming, once block.timestamp >= burnAt. It takes no proof
+ * and gives nobody anything: every old and new token left in the contract goes to the burn address. Before burnAt the page refuses
+ * it with a sentence instead of offering a button.
+ */
+export type BurnAllGate = { kind: "open" } | { kind: "early"; burnAt: bigint } | null;
+
+export function burnAllGate(m: { phase: number; now: bigint; burnAt: bigint }): BurnAllGate {
+  if (m.phase !== PHASE_CLAIMING) return null;
+  return m.now >= m.burnAt ? { kind: "open" } : { kind: "early", burnAt: m.burnAt };
+}
+
+/** The refusal before burnAt, in a plain sentence. `when` is burnAt already formatted (UTC and countdown). */
+export function burnAllEarlySentence(when: string): string {
+  return `Nothing can be burned yet: the claim window is open until ${when}, and depositors and late claimers can still claim. After that, anyone can burn what is left. Nothing was sent.`;
+}
