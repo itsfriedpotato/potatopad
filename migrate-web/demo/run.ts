@@ -33,7 +33,8 @@ async function main() {
   const fixture = await startFixture(STATE, ["--demo"]);
   const children = [fixture];
   const stop = () => {
-    for (const c of children.slice(1)) c.kill("SIGTERM");
+    // The dev servers hold nothing worth a clean shutdown, and a SIGTERM'd Vite can outlive its parent: SIGKILL them.
+    for (const c of children.slice(1)) c.kill("SIGKILL");
     fixture.stdin!.end();
     fixture.kill("SIGTERM");
   };

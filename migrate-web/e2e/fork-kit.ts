@@ -149,6 +149,8 @@ export async function startKit(a: { upstream: string; block: bigint; deployWith:
   const deploy = async (o: DeployOptions = {}): Promise<{ migration: Address; deployTx: Hex }> => {
     if (a.deployWith === "script") {
       if (o.owner && o.owner !== SAFE) throw new Error("the deploy script deploys for the pinned Safe only");
+      // The script's deployer is unlocked on the fork (--unlocked); it needs gas there, as rehearse:live gives it.
+      await raw("anvil_setBalance", [DEPLOYER, FUEL]);
       const d = deployThroughScript(rpcUrl, scriptEnv({ MIGRATE_DEPOSIT_DURATION: String(o.deposit ?? 14n * 86_400n), MIGRATE_CLAIM_DURATION: String(o.claim ?? 90n * 86_400n), MIGRATE_CANCEL_GRACE: String(o.grace ?? 30n * 86_400n) }));
       const receipt = await client.getTransactionReceipt({ hash: d.deployTx });
       if (receipt.status !== "success" || getAddress(receipt.contractAddress!) !== d.migration) throw new Error("the deploy script's deployment receipt doesn't match");
