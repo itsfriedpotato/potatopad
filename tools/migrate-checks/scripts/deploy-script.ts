@@ -2,14 +2,15 @@
  * Deploys ArgusMigration through script/DeployArgusMigration.s.sol's chain-5042 path (forge script), broadcast to a LOCAL fork only.
  * Shared by rehearse:live (DD4) and migrate-web's demo (M1.9, EE2), so both run the one deploy path launch day uses.
  *
- * The owner is the pinned Safe and the Portal the pinned Portal (DD2): the script itself refuses anything else on 5042. Forge writes the
- * broadcast where the real deploy's record lives (contracts-migrate/broadcast/DeployArgusMigration.s.sol/5042). Any real record is moved
- * aside first and put back after (tools audit round 1, L-4), so a fork run never overwrites it.
+ * The owner is the pinned Safe and the Portal the pinned Portal (DD2): the script itself refuses anything else on 5042. A fork run's
+ * broadcast record goes to a temporary folder (FOUNDRY_BROADCAST), never to contracts-migrate/broadcast/, where the real deploy's
+ * record lives (tools audit round 1, L-4).
  *
  * The RPC passed here must be a local fork (a loopback URL): this refuses anything else, since --broadcast sends what it simulates.
  */
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { closeSync, existsSync, openSync, readFileSync, renameSync, rmSync, unlinkSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getAddress, type Address, type Hex } from "viem";
@@ -47,56 +48,29 @@ export interface ScriptDeployment {
   run: { transactions: Array<{ contractAddress: string; hash: string }> };
 }
 
-export const BROADCAST_DIR = join(CONTRACTS, "broadcast/DeployArgusMigration.s.sol/5042");
-
 /**
- * Runs `fn` with any real 5042 broadcast record moved aside, and puts it back after, however `fn` ends (tools audit round 1, L-4).
- * M1.9 page audit round 1, L-4: an exclusive lock refuses a second run at once (two runs could each remove a record the other restored),
- * and SIGINT/SIGTERM during the run are held until the record is back, then re-raised: Ctrl-C kills forge, spawnSync returns, `finally`
- * restores the record, and only then does the process stop.
+ * Runs `fn` with forge's broadcast directory pointed at a fresh temporary folder (FOUNDRY_BROADCAST), and returns the fork run's record
+ * from there. The real record in contracts-migrate/broadcast/ is never moved, renamed or deleted (page audit M1.9 round 2, L-1 to L-3:
+ * moving it aside broke on a fresh clone, couldn't survive every signal, and could delete a real deploy's record written meanwhile).
  */
-export function withBroadcastRecordAside<T>(fn: () => T): T {
-  const lock = `${BROADCAST_DIR}.fork-run.lock`;
-  let fd: number;
+export function withForkBroadcast<T>(fn: (env: NodeJS.ProcessEnv, record: () => ScriptDeployment["run"]) => T, env: NodeJS.ProcessEnv = scriptEnv()): T {
+  const dir = mkdtempSync(join(tmpdir(), "argus-migrate-fork-broadcast-"));
   try {
-    fd = openSync(lock, "wx");
-  } catch {
-    throw new Error(`another fork run holds ${lock}. Wait for it, or remove the lock if no run is going (check that ${BROADCAST_DIR} holds the real record first)`);
-  }
-  const kept = `${BROADCAST_DIR}.kept-by-fork-run-${process.pid}`;
-  const held: NodeJS.Signals[] = [];
-  const hold = (sig: NodeJS.Signals) => () => void held.push(sig);
-  const onInt = hold("SIGINT");
-  const onTerm = hold("SIGTERM");
-  process.on("SIGINT", onInt);
-  process.on("SIGTERM", onTerm);
-  try {
-    if (existsSync(BROADCAST_DIR)) renameSync(BROADCAST_DIR, kept);
-    return fn();
+    const record = () => JSON.parse(readFileSync(join(dir, "DeployArgusMigration.s.sol/5042/run-latest.json"), "utf8")) as ScriptDeployment["run"];
+    return fn({ ...env, FOUNDRY_BROADCAST: dir }, record);
   } finally {
-    rmSync(BROADCAST_DIR, { recursive: true, force: true });
-    if (existsSync(kept)) renameSync(kept, BROADCAST_DIR);
-    closeSync(fd);
-    unlinkSync(lock);
-    process.off("SIGINT", onInt);
-    process.off("SIGTERM", onTerm);
-    if (held.length > 0) process.kill(process.pid, held[0]);
+    rmSync(dir, { recursive: true, force: true });
   }
 }
 
-/** Reads the fork run's record. Call inside withBroadcastRecordAside, after the broadcast. */
-export function forkRunRecord(): ScriptDeployment["run"] {
-  return JSON.parse(readFileSync(join(BROADCAST_DIR, "run-latest.json"), "utf8")) as ScriptDeployment["run"];
-}
-
-/** Broadcasts the script to the local fork, keeping any real 5042 broadcast record untouched. Throws if the script didn't deploy. */
+/** Broadcasts the script to the local fork; the real broadcast record is untouched. Throws if the script didn't deploy. */
 export function deployThroughScript(rpcUrl: string, env: NodeJS.ProcessEnv = scriptEnv()): ScriptDeployment {
-  return withBroadcastRecordAside(() => {
-    const output = forgeScript(rpcUrl, env, true);
+  return withForkBroadcast((forkEnv, record) => {
+    const output = forgeScript(rpcUrl, forkEnv, true);
     if (output.status !== 0 || !/simulated deployment at/.test(output.stdout)) {
       throw new Error(`the deploy script didn't deploy (exit ${output.status}):\n${(output.stdout + output.stderr).replace(/https?:\/\/(?!127\.0\.0\.1)\S+/g, "<url>").slice(-4000)}`);
     }
-    const run = forkRunRecord();
+    const run = record();
     return { migration: getAddress(run.transactions[0].contractAddress), deployTx: run.transactions[0].hash as Hex, output, run };
-  });
+  }, env);
 }

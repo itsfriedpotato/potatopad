@@ -43,7 +43,7 @@ import { GUARD_SLOT, HANDLER_SLOT, MODULE_GUARD_SLOT, readModules } from "../src
 import { plainCall, SAFE_ABI, type SafeCall } from "../src/safe-tx.js";
 import { scrubbedEnv } from "../src/rpc-relay.js";
 import { exitAfterStopping, startArcFork } from "./arc-fork-node.js";
-import { forgeScript, forkRunRecord, scriptEnv as sharedScriptEnv, withBroadcastRecordAside } from "./deploy-script.js";
+import { forgeScript, scriptEnv as sharedScriptEnv, withForkBroadcast } from "./deploy-script.js";
 import { TSX_NODE } from "./children.js";
 import { LIVE_HOOK_FACTORY, PORTAL, TEAM } from "./portal9-line.js";
 
@@ -354,13 +354,13 @@ async function main() {
   const scriptEnv = (o: Record<string, string> = {}) => sharedScriptEnv(o);
   const other = getAddress("0x29fcB43b46531BcA003ddC8FCB67FFE91900C762");
   refused(forgeScript(rpcUrl, scriptEnv({ MIGRATE_OWNER: other, MIGRATE_OWNER_SAFE: other }), false), /OwnerSafeNotPinned/, "the deploy script with another Safe as MIGRATE_OWNER_SAFE (simulated, nothing sent)");
-  // Tools audit round 1, L-4: the real 5042 broadcast record is moved aside and put back (withBroadcastRecordAside), so a launch-day
-  // rehearsal never overwrites it. A failed deploy goes through passes(), as before M1.9.
-  const run = withBroadcastRecordAside(() => {
-    const deployed = forgeScript(rpcUrl, scriptEnv(), true);
+  // Tools audit round 1, L-4: the fork's broadcast record goes to a temporary folder (withForkBroadcast), so a launch-day rehearsal
+  // never touches the real one. A failed deploy goes through passes(), as before M1.9.
+  const run = withForkBroadcast((env, record) => {
+    const deployed = forgeScript(rpcUrl, env, true);
     passes(deployed, /simulated deployment at/, "the deploy script's chain-5042 path");
-    return forkRunRecord();
-  });
+    return record();
+  }, scriptEnv());
   writeFileSync(join(out, "fork-broadcast-run-latest.json"), JSON.stringify(run, null, 2));
   const mig = getAddress(run.transactions[0].contractAddress);
   const deployTx = run.transactions[0].hash as Hex;
