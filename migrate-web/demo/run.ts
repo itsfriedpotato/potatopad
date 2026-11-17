@@ -8,6 +8,7 @@
  * It reuses the e2e suite's own code (e2e/fork-kit.ts, e2e/fixture.ts, e2e/servers.ts), and never builds: the page is served by Vite's
  * dev server in demo mode, which a production build refuses (vite.config.ts, demoGuard).
  */
+import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,22 +33,30 @@ async function main() {
   console.log("DEMO: starting a local fork of Arc and building the scenarios (this takes a few minutes)…");
   const fixture = await startFixture(STATE, ["--demo"]);
   const children = [fixture];
+  // The fork's port, from the state file: the exit hook stops that arc-anvil itself, synchronously, in case the fixture's own stop
+  // doesn't get to run (measured in M1.9: under tsx, Ctrl-C could leave the fork running).
+  let forkPort: string | null = null;
   const stop = () => {
     // The dev servers hold nothing worth a clean shutdown, and a SIGTERM'd Vite can outlive its parent: SIGKILL them.
     for (const c of children.slice(1)) c.kill("SIGKILL");
     fixture.stdin!.end();
     fixture.kill("SIGTERM");
+    if (forkPort) spawnSync("pkill", ["-f", `arc-anvil .*--port ${forkPort} `]);
   };
-  process.on("SIGINT", () => {
+  // Whatever ends this process (Ctrl-C through tsx, an error, a plain exit), the dev servers and the fork go with it: an exit handler
+  // runs on every path but SIGKILL, and kill() is synchronous.
+  process.on("exit", stop);
+  // On Ctrl-C, wait for the fixture to stop its fork (up to 15 s) before exiting: exiting first breaks its output pipes mid-stop.
+  const stopAndExit = async () => {
     stop();
+    if (fixture.exitCode === null && fixture.signalCode === null) await Promise.race([new Promise((r) => fixture.once("exit", r)), new Promise((r) => setTimeout(r, 15_000))]);
     process.exit(0);
-  });
-  process.on("SIGTERM", () => {
-    stop();
-    process.exit(0);
-  });
+  };
+  process.on("SIGINT", stopAndExit);
+  process.on("SIGTERM", stopAndExit);
   try {
     const state = JSON.parse(readFileSync(STATE, "utf8"));
+    forkPort = /^http:\/\/127\.0\.0\.1:(\d+)$/.exec(state.rpcUrl)?.[1] ?? null;
     const h = state.holders as Record<"H1" | "H2" | "H3" | "H4", string>;
     const accounts = [
       { label: "Holder 1, a real KAIRO snapshot holder", address: h.H1 },

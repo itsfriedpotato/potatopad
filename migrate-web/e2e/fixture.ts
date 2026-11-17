@@ -108,10 +108,17 @@ async function main() {
   const { H1, H2, H3, H4 } = k.H;
   writeFileSync(statePath, JSON.stringify({ rpcUrl: k.rpcUrl, forkBlock: k.forkBlock.toString(), headAfterSetup: head.toString(), holders: { H1: H1.address, H2: H2.address, H3: H3.address, H4: H4.address }, holderBalances: Object.fromEntries(k.holders.map((h) => [h.address, h.balance.toString()])), stranger: STRANGER, scenarios: k.scenarios }, null, 2));
   console.log(`READY ${statePath}`);
-  const stop = async () => {
-    await stopArcFork();
-    process.exit(0);
-  };
+  // SIGTERM and stdin closing often arrive together. One stop, shared: a second call would see the fork already marked stopped and
+  // exit at once, cutting short the first one's wait for arc-anvil (and its SIGKILL fallback).
+  let stopping: Promise<never> | null = null;
+  const stop = () =>
+    (stopping ??= (async () => {
+      await stopArcFork();
+      process.exit(0);
+    })());
+  // A parent that has already exited leaves these pipes broken: an EPIPE must not end the process before the fork is stopped.
+  process.stdout.on("error", () => undefined);
+  process.stderr.on("error", () => undefined);
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);
   process.stdin.on("end", stop);
