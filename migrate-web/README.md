@@ -2,7 +2,10 @@
 
 PRD v1.9 §9 (ruling DD5, M, 2026-11-15). A **reference implementation** for Potato to port into `arguspad`. This repo does not deploy it.
 
+**M1.9 (rulings EE1 to EE4, M, 2026-11-17):** the page is an Argus-branded add-on that lives outside the Argus site and links back to it. Potato owns the subdomain, hosting, RPC, Safe, fee wallet and branding. The look is copied from the live Argus site for now (`src/theme/SOURCE.md`). `npm run demo` runs it on a local fork with no real funds (`DEMO.md`).
+
 - **Holder view** (`/`): the phase and its countdowns, your snapshot balance and deposit, and the one action that fits the phase: deposit, refund, claim, or a late deposit-and-claim with minimums.
+- **Burn what's left** (M1.9): after `burnAt`, any connected wallet can send the permissionless `burnAll()`. Before `burnAt` the page refuses it with a sentence.
 - **Team view** (`/team`), read-only: every immutable, phase and totals, the owner Safe (threshold, owners, modules), the source pool, and the runbook (PRD §5) as a checklist read on chain, with the next CLI command. It has no wallet, builds no transaction and signs nothing.
 
 ## Run it
@@ -17,18 +20,20 @@ npm run dev                   # http://127.0.0.1:5173 (Vite picks another port i
 npm run build                 # typecheck, then a static build in dist/
 ```
 
-Configuration is **build time only** (`.env.example` lists it): `VITE_ARC_RPC_URL`, `VITE_MIGRATION_ADDRESS`, `VITE_SNAPSHOT_URL` (where `proofs.json` is published, Q11), `VITE_MIGRATION_DEPLOY_TX` (runbook step 3's hash: required, because the runtime code alone can't prove the contract's storage), `VITE_LATE_RANGE_TEXT` and `VITE_CARRY_OVER_TEXT` (the re-measured AA4 range and carry-over, from `npm run rehearse:live` on launch day: required, with no default), and optionally `VITE_ALLOWED_MODULES` (the plan file's `allowedModules`, for the team view). No URL is written in any file. A missing or malformed value stops the page with the reason.
+Configuration is **build time only** (`.env.example` lists it): `VITE_ARC_RPC_URL`, `VITE_MIGRATION_ADDRESS`, `VITE_SNAPSHOT_URL` (where `proofs.json` is published, Q11), `VITE_MIGRATION_DEPLOY_TX` (runbook step 3's hash: required, because the runtime code alone can't prove the contract's storage), `VITE_LATE_RANGE_TEXT` and `VITE_CARRY_OVER_TEXT` (the re-measured AA4 range and carry-over, from `npm run rehearse:live` on launch day: required, with no default), and optionally `VITE_ALLOWED_MODULES` (the plan file's `allowedModules`, for the team view) and `VITE_ARGUS_SITE_URL` (the header's link back to Argus: an https URL; the default is the live site, `https://argus.world`, which `arguspad.io` redirects to). No RPC or snapshot URL is written in any file. A missing or malformed value stops the page with the reason.
 
-**Network:** the page talks to exactly two places, the RPC and the snapshot URL. No analytics, no fonts or CDNs, no WalletConnect relay (wagmi's injected connector only), and viem's CCIP-read is off so a revert can't make it fetch a URL a contract names.
+**Network:** the page talks to exactly two places, the RPC and the snapshot URL. The link back to Argus is a link a visitor clicks, never a request. No analytics, no CDN (the Inter font and the Argus mark are bundled, `src/theme/`), no WalletConnect relay (wagmi's injected connector only), and viem's CCIP-read is off so a revert can't make it fetch a URL a contract names.
 
 ## Tests
 
 ```
-npm test            # unit tests (vitest): proof verification, the safety checks, every error's sentence, config, the runbook
+npm test            # unit tests (vitest): proof verification, the safety checks, every error's sentence, config, the runbook,
+                    # the burnAll gate, and a real production build proving no demo code reaches it
 npm run e2e         # Playwright against a local arc-anvil fork of Arc; needs ARC_RPC_URL in the shell and Google Chrome
+npm run demo        # the demo (DEMO.md): a local fork, four migrations, the page with a demo wallet. Needs ARC_RPC_URL, forge, arc-anvil
 ```
 
-The e2e suite starts `e2e/fixture.ts`: arc-anvil (`~/.arc-foundry/v0.8.0-2/bin/arc-anvil`, or `ARC_ANVIL`) forked at block 31,489,000, reaching `ARC_RPC_URL` only through the tools' read-only relay (`tools/migrate-checks/scripts/arc-fork-node.ts`). On it, one ArgusMigration per state, each the build's own bytecode owned by the **pinned admin Safe** on the **live Portal 9 line**, with real KAIRO and its real pool. The Safe's calls go through its real `execTransaction` (`tools/migrate-checks/src/fork-sim.ts`: owners impersonated, `approveHash`, no key); the holders are real KAIRO holders found in recent Transfer logs, impersonated by the fork. The browser wallet is an injected EIP-1193 provider that sends to the fork (`e2e/helpers.ts`). No private key exists anywhere. One Vite dev server per state, on free ports. The quote parity case runs `late-quote` itself and compares raw units. Screenshots go to `docs/migrate/ui/`.
+The e2e suite starts `e2e/fixture.ts` (the fork and its helpers are `e2e/fork-kit.ts`, shared with the demo): arc-anvil (`~/.arc-foundry/v0.8.0-2/bin/arc-anvil`, or `ARC_ANVIL`) forked at block 31,489,000, reaching `ARC_RPC_URL` only through the tools' read-only relay (`tools/migrate-checks/scripts/arc-fork-node.ts`). On it, one ArgusMigration per state, each the build's own bytecode owned by the **pinned admin Safe** on the **live Portal 9 line**, with real KAIRO and its real pool. The Safe's calls go through its real `execTransaction` (`tools/migrate-checks/src/fork-sim.ts`: owners impersonated, `approveHash`, no key); the holders are real KAIRO holders found in recent Transfer logs, impersonated by the fork. The browser wallet is an injected EIP-1193 provider that sends to the fork (`e2e/helpers.ts`). No private key exists anywhere. One Vite dev server per state, on free ports. The quote parity case runs `late-quote` itself and compares raw units. Screenshots go to `docs/migrate/ui/`.
 
 ## What the page checks before it offers anything (PRD §9.2)
 
@@ -50,6 +55,16 @@ Every send is simulated first against the configured RPC (`src/lib/send.ts`), so
 
 **Late claims** take their quote from `tools/migrate-checks/src/late-quote-lib.ts` `quoteLateClaim`, the same function the `late-quote` CLI runs. `minUsdcOut` and `minNewOut` use a visible, editable slippage margin (100 bps per swap by default, 1,000 at most). The page re-quotes at the head right before sending; if the payout or the minimum fell, it shows the new quote and asks again. The deadline is the head's time plus 5 minutes. The 25% penalty (read from `latePenaltyBps`) and the AA4 range are shown with the quote, and the quote is also shown as a share of depositors' rate.
 
+## Burn what's left (M1.9)
+
+`burnAll()` (PRD R-8) is open to anyone once the claim window is over, takes no proof and pays nobody: every old and new token left in the migration goes to `0x…dEaD`. The page offers it to **any connected wallet**, whatever the snapshot says, in Claiming once the chain's clock reaches `burnAt` (`src/lib/gating.ts` `burnAllGate`). Before `burnAt` it shows a sentence instead of a button (`burnAllEarlySentence`), and the click handler checks the head's time again before sending. Like every send it is re-checked (`verifyMigration`) and simulated first. Under an owner-only warning it stays available, as claim and refund do, because it gives the owner nothing.
+
+## The demo, and why it can't reach production
+
+`npm run demo` (`DEMO.md`) serves the page through Vite's dev server in `demo` mode, which swaps the entry to `src/demo/main.tsx`: the production page, unchanged, under a DEMO banner, with a demo wallet that sends by impersonation to the local fork. Everything demo lives in `src/demo/` and `demo/`.
+
+`vite.config.ts` `demoGuard` fails any build that loads a module from `src/demo/`, any build whose output contains the demo marker (`src/demo/marker.ts`), and any `--mode demo` build. `src/demo.prod.test.ts` runs a real production build and checks it holds no demo code, then proves each refusal. With the guard removed, three of its four tests fail. The production entry, `src/main.tsx`, never imports `src/demo/`. The demo wallet also refuses an RPC that isn't a loopback address answered by anvil.
+
 ## Errors
 
 Every revert the holder's calls can meet is decoded to a sentence (`src/lib/errors.ts`). Sources: all 44 custom errors in ArgusMigration's build ABI (a unit test fails if one lacks a sentence or a sentence is stale); Portal 9 at `da459cd1`, the code a late claim's buy runs through (`src/interfaces/IArgusV6TaxHook.sol`, `src/libraries/ArgusV6SwapCases.sol`, `ArgusV6SwapHandshake.sol`, `ArgusV6FeeMath.sol`, `src/ArgusV6Token.sol`); the Uniswap v4-core PoolManager errors a swap can raise, at the commit Portal 9 pins (`59d3ecf5`), with `WrappedError` unwrapped (round 8 T16: Arc USDC's `Error("Blocked address")` arrives inside it, `0x90bfb865`); OpenZeppelin v5's ERC-20 errors; and the string reverts of Uniswap V3 and Arc USDC. The hand-off pack's own error list is outside git, so this list is built from those sources; check it against the pack when porting.
@@ -67,11 +82,16 @@ The "What to know" panel shows every item of §5 step 4: deposits are final but 
 5. **Reads through the configured RPC**, never through the wallet's provider, and no network destination beyond the RPC and the snapshot URL.
 6. **Plain-text rendering** of anything a token contract returns.
 
-Free to change: layout, styling, routing, the wallet connectors (if a connector adds network calls, list them), and copy, as long as every warning above is still shown.
+Free to change: layout, styling, routing, the wallet connectors (if a connector adds network calls, list them), and copy, as long as every warning above is still shown. Do not port `src/demo/`: it is a local-fork tool, not part of the page.
 
 ## Layout
 
 ```
+src/main.tsx          the production entry: the page inside the Argus frame
+src/ui/Shell.tsx      the Argus header (mark, link back to Argus) and footer; markup only
+src/theme/            the theme module (theme.css: colours, font, spacing), the bundled Inter font and Argus mark, SOURCE.md
+src/demo/             demo only, never in a production build: the demo wallet, the DEMO banner, the demo entry
+demo/                 npm run demo: the demo's scenarios and launcher
 src/config.ts         build-time config, validated
 src/lib/arc.ts        chain 5042, the read client (CCIP-read off)
 src/lib/safety.ts     the checks above
@@ -80,5 +100,5 @@ src/lib/send.ts       simulate, chain check, send, receipt
 src/lib/errors.ts     revert decoding
 src/views/Holder.tsx  the holder view
 src/views/Team.tsx    the read-only team view and the runbook
-e2e/                  the fork fixture, the test wallet, the specs
+e2e/                  the fork (fork-kit.ts), the fixture, the servers, the test wallet, the specs
 ```
