@@ -182,8 +182,7 @@ test("Claiming: late quote parity with late-quote at 3 sizes, then a late claim 
   const minNew = BigInt((await page.getByTestId("late-min-new").getAttribute("data-raw"))!);
   await page.getByTestId("late-send").click();
   await expect(page.getByTestId("late-message")).toHaveText("Late claim done.", { timeout: 180_000 });
-  const newBal = await page.getByTestId("new-balance").innerText();
-  expect(newBal).not.toMatch(/^0 /);
+  await expect(page.getByTestId("new-balance")).not.toHaveText(/^0 /);
   expect(minNew).toBeGreaterThan(0n);
   await shot(page, "12-holder-late-claimed");
 });
