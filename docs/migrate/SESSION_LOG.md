@@ -117,3 +117,19 @@ Built M's rulings of 2026-11-15 (DD1 to DD5) on `feat/argus-migrate-m18`, from `
 - Re-measured late-claim range: 0.82% to 7.39% of the on-time rate (PRD §4 said about 0.4 to 3.9%).
 - Tests: forge 218 passed, 0 failed, 0 skipped, fork lane on. Unit 172 and 28; page unit 29 and e2e 17. Proofs: step10 34, sell-floor 39, late-quote 13, own-launch 50, check-launch 59, bundle-sell 19, audit-fixes 20, fee 25, open-check 61, local pass; measure:z3 pass.
 - Nothing deployed, broadcast or pushed. No key used.
+## 2026-11-16: Argus Migrate M1.8b (round 5 and the modules)
+
+This round reviewed the three changes no one had reviewed, on `feat/argus-migrate-m18`, from `96e2d811`. Report: `docs/migrate/M1_8_REPORT.md` sections 10 and 11.
+
+- **NOT READY.** Round 5 found no High and no Medium. What blocks it is the Playwright e2e suite, 16 of 17. The late-claim test reads the new balance before the page's asynchronous refresh (`e2e/holder.spec.ts:185-186`). The fix is a one-line retrying assertion, which needs M's go-ahead.
+- **Round 5** was one fresh subagent given only the PRD, the three diffs, the touched files and the ABI. Tools round 4 M-1, page round 4 M-1 (with round 3 M-1) and `7f7df218` all close their findings. Logged, not fixed:
+  - L-a: owner-only mode drops to a full refusal on one transient read (`Holder.tsx:45`);
+  - I-a: a lagging backend shows as owner-only;
+  - I-b: the warning heading's wording.
+- **The modules**, read at block 31,629,713: both still enabled, and the only two. Both match their source by CBOR:
+  - attest: the `portal8-baseline` std-json on arc-chain;
+  - admission: `32c14368`, which is **not on arc-chain**.
+
+  Neither key can move Safe assets or change owners, threshold, modules, guard or handler. The attest key can divert unbound identities' fees on Portal 8's escrow. The admission key can only influence `approveQuote` on ARK Portal #6. Both leaked keys are still live; neither module is paused or halted (Q1 stands).
+- **Tests from clean:** unit 172, 28 and 29; tsc clean in all three. e2e: run 1 11 of 17 (cold vite cache; the Open server served a blank page), run 2 16 of 17. prove:open-check 61 of 61. rehearse:live passed at block 31,633,549. 0 skipped anywhere. Contract sha256 `d2aa158d…fcbb` at the start and the end.
+- **Nothing deployed, broadcast or pushed.** No key used. No code changed.
