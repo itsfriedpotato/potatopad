@@ -16,5 +16,5 @@
       "viem": ["./node_modules/viem"]
     }
   },
-  "include": ["src", "e2e", "tests-fork", "vite.config.ts", "vitest.fork.config.ts", "playwright.config.ts"]
+  "include": ["src", "e2e", "demo", "tests-fork", "vite.config.ts", "vitest.fork.config.ts", "playwright.config.ts"]
 }

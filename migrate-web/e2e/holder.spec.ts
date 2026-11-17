@@ -196,3 +196,47 @@ test("Burned: the holder view says the migration is over", async ({ page }) => {
   await expect(page.getByTestId("phase")).toHaveText("Burned");
   await shot(page, "13-holder-burned");
 });
+
+test("Claiming, before burnAt: Burn what's left is refused with a sentence, and no burn is offered (M1.9)", async ({ page }) => {
+  const sc = scenario("claiming");
+  await useTestWallet(page, { account: state().stranger });
+  await serveSnapshot(page, sc.snapshot);
+  await page.goto(servers().claiming);
+  await connect(page);
+  await expect(page.getByTestId("phase")).toHaveText("Claiming");
+  await expect(page.getByTestId("burn-all-early")).toContainText("Nothing can be burned yet: the claim window is open until");
+  await expect(page.getByTestId("burn-all-early")).toContainText("Nothing was sent.");
+  await expect(page.getByTestId("burn-all-send")).toHaveCount(0);
+  await shot(page, "16-holder-burn-refused-before-burnAt");
+});
+
+test("Past burnAt: a wallet that isn't in the snapshot burns what's left with burnAll (M1.9)", async ({ page }) => {
+  const sc = scenario("expired");
+  const client = createPublicClient({ transport: http(state().rpcUrl) }) as PublicClient;
+  const DEAD = "0x000000000000000000000000000000000000dEaD" as Address;
+  const M = parseAbi(["function oldToken() view returns (address)", "function newToken() view returns (address)", "function phase() view returns (uint8)"]);
+  const E = parseAbi(["function balanceOf(address) view returns (uint256)"]);
+  const [oldT, newT] = await Promise.all([client.readContract({ address: sc.migration as Address, abi: M, functionName: "oldToken" }), client.readContract({ address: sc.migration as Address, abi: M, functionName: "newToken" })]);
+  const held = await client.readContract({ address: newT, abi: E, functionName: "balanceOf", args: [sc.migration as Address] });
+  const deadBefore = await client.readContract({ address: newT, abi: E, functionName: "balanceOf", args: [DEAD] });
+  expect(held).toBeGreaterThan(0n);
+  await useTestWallet(page, { account: state().stranger });
+  await serveSnapshot(page, sc.snapshot);
+  await page.goto(servers().expired);
+  await connect(page);
+  await expect(page.getByTestId("phase")).toHaveText("Claiming");
+  await expect(page.getByTestId("burn-passed")).toBeVisible();
+  await expect(page.getByTestId("not-eligible")).toBeVisible();
+  await expect(page.getByTestId("burn-all-send")).toBeVisible();
+  await shot(page, "17-holder-past-burnAt-burn-offered");
+  await page.getByTestId("burn-all-send").click();
+  await expect(page.getByTestId("phase")).toHaveText("Burned", { timeout: 120_000 });
+  await expect(page.getByTestId("burn-all-send")).toHaveCount(0);
+  // Everything the migration held went to the burn address, and nothing to the sender.
+  expect(await client.readContract({ address: sc.migration as Address, abi: M, functionName: "phase" })).toBe(4);
+  expect(await client.readContract({ address: newT, abi: E, functionName: "balanceOf", args: [sc.migration as Address] })).toBe(0n);
+  expect(await client.readContract({ address: oldT, abi: E, functionName: "balanceOf", args: [sc.migration as Address] })).toBe(0n);
+  expect((await client.readContract({ address: newT, abi: E, functionName: "balanceOf", args: [DEAD] })) - deadBefore).toBe(held);
+  expect(await client.readContract({ address: newT, abi: E, functionName: "balanceOf", args: [state().stranger as Address] })).toBe(0n);
+  await shot(page, "18-holder-burned-by-page");
+});
