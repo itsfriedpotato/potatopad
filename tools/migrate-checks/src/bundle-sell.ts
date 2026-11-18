@@ -269,7 +269,7 @@ main()
       return 1;
     },
   )
-  .then((code) => {
-    stopFork();
+  .then(async (code) => {
+    await stopFork();
     process.exit(code);
   });

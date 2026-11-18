@@ -244,7 +244,7 @@ async function main(): Promise<number> {
     checkSafeTxGas(safeTxGas, execution.receipt.gasUsed);
     checkSaleEnd({ safeKairoBefore: held, safeKairoAfter: await fbal(KAIRO, safe), amount, safeUsdcGain: (await fbal(USDC, safe)) - usdcBefore, minOut, expectedOut: floor.sell.amountOut, allowanceLeft: await f.readContract({ address: KAIRO, abi: ERC20, functionName: "allowance", args: [safe, SWAP_ROUTER_02] }) });
     const paid = checkBundleIsSale({ hash: execution.receipt.transactionHash, blockNumber: execution.receipt.blockNumber, logs: execution.receipt.logs.map((l) => ({ address: l.address, topics: l.topics, data: l.data, logIndex: l.logIndex })), safe, pool, kairo: KAIRO, usdc: USDC, poolToken0: state.token0, amount, deposited: totalDeposited, phase: PHASE_WITHDRAWN });
-    stopFork();
+    await stopFork();
     const safeTxHash = await readSafeTxHash(client, safe, call, nonce, blockNumber);
     const builder = txBuilderJson({ chainId, safe, name: "Argus Migrate step 6 (sell-floor)", description: `approve and sell ${amount} raw KAIRO, minOut ${minOut} raw USDC, read at block ${blockNumber}. SET safeTxGas ${safeTxGas} BEFORE SIGNING`, legs, createdAt: Number(headBlock.timestamp) * 1000 });
     const flat = `${JSON.stringify({ to: named, value: "0", data: call.data, operation: 1, nonce: nonce.toString(), safeTxGas: safeTxGas.toString() }, null, 2)}\n`;
@@ -355,7 +355,7 @@ main()
       return 1;
     },
   )
-  .then((code) => {
-    stopFork();
+  .then(async (code) => {
+    await stopFork();
     process.exit(code);
   });
