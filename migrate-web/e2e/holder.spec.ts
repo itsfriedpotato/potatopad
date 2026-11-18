@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
-import { createPublicClient, encodeFunctionData, http, parseAbi, type Address, type PublicClient } from "viem";
+import { createPublicClient, encodeFunctionData, http, parseAbi, type Address, type Hex, type PublicClient } from "viem";
 import { execThroughSafe } from "../../tools/migrate-checks/src/fork-sim.js";
 import { plainCall } from "../../tools/migrate-checks/src/safe-tx.js";
 import { connect, scenario, servers, serveSnapshot, shot, state, useTestWallet } from "./helpers";
@@ -242,4 +242,81 @@ test("Past burnAt: a wallet that isn't in the snapshot burns what's left with bu
   expect((await client.readContract({ address: newT, abi: E, functionName: "balanceOf", args: [DEAD] })) - deadBefore).toBe(held);
   expect(await client.readContract({ address: newT, abi: E, functionName: "balanceOf", args: [state().stranger as Address] })).toBe(0n);
   await shot(page, "18-holder-burned-by-page");
+});
+
+/**
+ * R9-18: the page's RPC load, counted on the wire. Every JSON-RPC call the page sends to the configured RPC is counted (a batched
+ * HTTP body counts each call in it), over 120 s of an idle Claiming page with a depositor connected: 8 ticks of 15 s.
+ */
+test("RPC load: JSON-RPC calls per 15 s tick on an idle page, counted on the wire (R9-18)", async ({ page }) => {
+  const sc = scenario("claiming");
+  const rpc = state().rpcUrl.replace(/\/+$/, "");
+  const seen = { requests: 0, calls: 0, methods: {} as Record<string, number> };
+  await page.route(
+    (u) => u.href.replace(/\/+$/, "").startsWith(rpc),
+    async (route) => {
+      const body = route.request().postDataJSON() as { method: string } | Array<{ method: string }> | null;
+      const list = body === null ? [] : Array.isArray(body) ? body : [body];
+      seen.requests++;
+      seen.calls += list.length;
+      for (const c of list) seen.methods[c.method] = (seen.methods[c.method] ?? 0) + 1;
+      await route.continue();
+    },
+  );
+  await useTestWallet(page, { account: sc.holders.depositor });
+  await serveSnapshot(page, sc.snapshot);
+  await page.goto(servers().claiming);
+  await connect(page);
+  await expect(page.getByTestId("new-balance")).toBeVisible();
+  // R9-18: the page reads through Multicall3; it has code on the Arc fork (the live chain's state at the fork block).
+  const forkClient = createPublicClient({ transport: http(state().rpcUrl) }) as PublicClient;
+  const mc3 = await forkClient.getCode({ address: "0xcA11bde05977b3631167028862bE2a173976CA11" });
+  console.log(`MULTICALL3 on the Arc fork: ${mc3 ? (mc3.length - 2) / 2 : 0} bytes of code`);
+  expect((mc3?.length ?? 0) > 2).toBe(true);
+  await page.waitForTimeout(5_000);
+  seen.requests = 0;
+  seen.calls = 0;
+  seen.methods = {};
+  const TICKS = 8;
+  await page.waitForTimeout(TICKS * 15_000);
+  const perTick = seen.calls / TICKS;
+  console.log(`RPC_LOAD over ${TICKS} ticks: ${seen.calls} JSON-RPC calls in ${seen.requests} HTTP requests, ${perTick.toFixed(1)} calls per tick; by method ${JSON.stringify(seen.methods)}`);
+  expect(perTick).toBeLessThanOrEqual(12);
+});
+
+/**
+ * R9-16: the read-only panel for a contract holder. The visitor types a snapshot holder's address; the panel shows its leaf, proof and the
+ * exact approve and deposit calls; the test then submits exactly those two calls from that address on the fork, and the migration credits
+ * it. The page itself sends nothing: no wallet is connected.
+ */
+test("Open: the contract-holder panel's approve and deposit calldata, submitted as shown, deposits (R9-16)", async ({ page }) => {
+  const sc = scenario("open");
+  const holder = state().holders.H2 as Address;
+  const client = createPublicClient({ transport: http(state().rpcUrl) }) as PublicClient;
+  const raw = (method: string, params: unknown[]) => client.request({ method: method as never, params: params as never }) as Promise<unknown>;
+  const M = parseAbi(["function deposited(address) view returns (uint256)"]);
+  const before = await client.readContract({ address: sc.migration as Address, abi: M, functionName: "deposited", args: [holder] });
+  await serveSnapshot(page, sc.snapshot);
+  await page.goto(servers().open);
+  await expect(page.getByTestId("phase")).toHaveText("Open");
+  await expect(page.getByTestId("contract-holders")).toContainText("key-held address");
+  await page.getByTestId("contract-holder-address").fill(holder.toLowerCase());
+  await page.getByTestId("contract-holder-show").click();
+  await expect(page.getByTestId("contract-holder-kind")).toContainText("key-held");
+  await expect(page.getByTestId("contract-holder-leaf")).toHaveText(/^0x[0-9a-f]{64}$/);
+  await page.getByTestId("contract-holder-amount").fill("1000");
+  const to1 = (await page.getByTestId("ch-approve-to").innerText()) as Address;
+  const data1 = (await page.getByTestId("ch-approve-data").innerText()) as Hex;
+  const to2 = (await page.getByTestId("ch-deposit-to").innerText()) as Address;
+  const data2 = (await page.getByTestId("ch-deposit-data").innerText()) as Hex;
+  expect(await page.getByTestId("ch-approve-value").innerText()).toBe("0");
+  expect(await page.getByTestId("ch-deposit-value").innerText()).toBe("0");
+  expect(to2).toBe(sc.migration);
+  await raw("anvil_setBalance", [holder, "0x56BC75E2D63100000"]);
+  for (const [to, data] of [[to1, data1], [to2, data2]] as const) {
+    const hash = (await raw("eth_sendTransaction", [{ from: holder, to, data, value: "0x0" }])) as Hex;
+    expect((await client.waitForTransactionReceipt({ hash })).status).toBe("success");
+  }
+  const after = await client.readContract({ address: sc.migration as Address, abi: M, functionName: "deposited", args: [holder] });
+  expect(after - before).toBe(1000n * 10n ** 18n);
 });

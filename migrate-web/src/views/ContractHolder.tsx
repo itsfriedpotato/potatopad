@@ -1,0 +1,177 @@
+/**
+ * R9-16: the read-only panel for a holder the page can't send for: a Safe, an ERC-4337 account or any other contract (an address with
+ * code that isn't an EIP-7702 delegated EOA), connected or typed in. It shows the leaf, the proof, and the exact approve and deposit calls
+ * (to, value 0, data) to submit through the contract's own wallet. It builds no transaction, asks no wallet and signs nothing: its only
+ * network use is reads through the configured RPC.
+ */
+import { useEffect, useMemo, useState } from "react";
+import { getAddress, isAddress, type Address, type Hex, type PublicClient } from "viem";
+import type { PageConfig } from "../config";
+import { ERC20_ABI, MIGRATION_ABI, PHASE } from "../lib/abi";
+import { CONTRACT_HOLDER_WARNING, contractHolderCalls, holderKind, type ContractHolderCalls, type HolderKind } from "../lib/contract-holder";
+import { explainError } from "../lib/errors";
+import { amount as fmt, parseAmount } from "../lib/format";
+import type { MigrationState } from "../lib/reads";
+import { checkEligibility } from "../lib/safety";
+import { standardLeaf } from "@tools/open-check-lib.js";
+
+interface Props {
+  m: MigrationState;
+  config: PageConfig;
+  read: PublicClient;
+  snapshotText: string | null;
+  snapshotError: string | null;
+  /** A connected wallet that is itself a contract: the panel opens on it. */
+  connected?: Address | null;
+}
+
+interface Looked {
+  holder: Address;
+  kind: HolderKind;
+  deposited: bigint;
+  balance: bigint;
+}
+
+const KIND_TEXT: Record<HolderKind, string> = {
+  contract: "a contract (a Safe, a smart account or another contract): this page can't send for it",
+  "eip-7702": "an EIP-7702 delegated account: it still has a key, so it can use this page's buttons",
+  "key-held": "a key-held address: it can use this page's buttons",
+};
+
+export function ContractHolder({ m, config, read, snapshotText, snapshotError, connected }: Props) {
+  const [text, setText] = useState(connected ?? "");
+  const [looked, setLooked] = useState<Looked | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [amountText, setAmountText] = useState("");
+  useEffect(() => {
+    if (connected) setText(connected);
+  }, [connected]);
+
+  const lookUp = async (raw: string) => {
+    setError(null);
+    setLooked(null);
+    const t = raw.trim();
+    if (!isAddress(t, { strict: false })) return setError("That isn't an address.");
+    let holder: Address;
+    try {
+      holder = getAddress(t);
+    } catch {
+      return setError("That address has a wrong checksum: copy it again, or type it all in lower case.");
+    }
+    try {
+      const [code, deposited, balance] = await Promise.all([
+        read.getCode({ address: holder }),
+        read.readContract({ address: config.migration, abi: MIGRATION_ABI, functionName: "deposited", args: [holder] }) as Promise<bigint>,
+        read.readContract({ address: m.oldToken, abi: ERC20_ABI, functionName: "balanceOf", args: [holder] }),
+      ]);
+      setLooked({ holder, kind: holderKind(code), deposited, balance });
+      setAmountText("");
+    } catch (e) {
+      setError(explainError(e));
+    }
+  };
+  useEffect(() => {
+    if (connected) void lookUp(connected);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connected]);
+
+  const eligibility = useMemo(() => (looked && snapshotText !== null ? checkEligibility(snapshotText, { chainId: m.chainId, merkleRoot: m.merkleRoot, snapshotBlock: m.snapshotBlock, oldToken: m.oldToken }, looked.holder) : null), [looked, snapshotText, m.chainId, m.merkleRoot, m.snapshotBlock, m.oldToken]);
+  const depositOpen = m.phase === PHASE.Open && m.now < m.depositEnd;
+
+  let calls: ContractHolderCalls | null = null;
+  let amountProblem: string | null = null;
+  if (looked && eligibility?.kind === "eligible") {
+    const room = eligibility.snapshotBalance - looked.deposited;
+    const parsed = amountText.trim() === "" ? room : parseAmount(amountText, m.old.decimals);
+    if (room <= 0n) amountProblem = "This address has deposited its whole snapshot balance.";
+    else if (parsed === null) amountProblem = "That isn't an amount.";
+    else {
+      try {
+        calls = contractHolderCalls({ migration: config.migration, oldToken: m.oldToken, holder: looked.holder, snapshotBalance: eligibility.snapshotBalance, proof: eligibility.proof, amount: parsed, alreadyDeposited: looked.deposited });
+      } catch (e) {
+        amountProblem = `No calls: ${e instanceof Error ? e.message : String(e)}.`;
+      }
+    }
+  }
+
+  return (
+    <section data-testid="contract-holder">
+      <h2>Holding {m.old.symbol} in a Safe or a smart account?</h2>
+      <p className="warn" data-testid="contract-holder-warning">{CONTRACT_HOLDER_WARNING}</p>
+      <p className="muted">
+        Type the holding address to see its snapshot entry and the two calls its own wallet would submit. This panel is read-only: it builds no transaction, asks no wallet and signs nothing.
+      </p>
+      <label>
+        Holding address
+        <input data-testid="contract-holder-address" className="mono" value={text} onChange={(e) => setText(e.target.value)} placeholder="0x…" spellCheck={false} />
+      </label>
+      <button data-testid="contract-holder-show" onClick={() => void lookUp(text)}>
+        Show its entry and calls
+      </button>
+      {error && <p className="refused" data-testid="contract-holder-error">{error}</p>}
+      {looked && (
+        <div className="contract-holder-result">
+          <p data-testid="contract-holder-kind">
+            <span className="mono">{looked.holder}</span> is {KIND_TEXT[looked.kind]}.
+          </p>
+          {snapshotError && <p className="refused">{snapshotError}</p>}
+          {snapshotText === null && !snapshotError && <p>Loading the snapshot file…</p>}
+          {eligibility?.kind === "refused" && <p className="refused">Snapshot refused: {eligibility.reason}</p>}
+          {eligibility?.kind === "not-in-snapshot" && <p data-testid="contract-holder-not-in-snapshot">This address isn't in the snapshot taken at block {m.snapshotBlock.toString()}, so it has nothing to deposit.</p>}
+          {eligibility?.kind === "eligible" && (
+            <>
+              <dl className="grid">
+                <dt>Snapshot balance</dt>
+                <dd data-testid="contract-holder-balance" data-raw={eligibility.snapshotBalance.toString()}>{fmt(eligibility.snapshotBalance, m.old.decimals, m.old.symbol)}</dd>
+                <dt>Already deposited</dt>
+                <dd>{fmt(looked.deposited, m.old.decimals, m.old.symbol)}</dd>
+                <dt>Holds now</dt>
+                <dd>{fmt(looked.balance, m.old.decimals, m.old.symbol)}</dd>
+              </dl>
+              <h3>Its leaf and proof</h3>
+              <p className="muted">The leaf is OpenZeppelin's standard leaf, keccak256(keccak256(abi.encode(address, snapshotBalance))), and the proof verifies against the migration's on-chain root {m.merkleRoot}.</p>
+              <pre className="mono calldata" data-testid="contract-holder-leaf">{standardLeaf(looked.holder, eligibility.snapshotBalance)}</pre>
+              <pre className="mono calldata" data-testid="contract-holder-proof">{JSON.stringify(eligibility.proof, null, 1)}</pre>
+              {!depositOpen && <p className="warn" data-testid="contract-holder-closed">The deposit window isn't open, so a deposit would revert now. These calls only work while deposits are open.</p>}
+              <label>
+                Amount to deposit ({m.old.symbol}, blank for everything it can still deposit)
+                <input data-testid="contract-holder-amount" value={amountText} onChange={(e) => setAmountText(e.target.value)} />
+              </label>
+              {amountProblem && <p className="warn">{amountProblem}</p>}
+              {calls && (
+                <>
+                  {looked.balance < calls.amount && <p className="warn">This address holds less than that amount now, so the deposit would revert until it holds it.</p>}
+                  <p>
+                    Submit these two calls, in this order, through the holding contract's own wallet, so that the contract itself is the sender: the migration only credits the address that sends the deposit. The approval is for exactly {fmt(calls.amount, m.old.decimals, m.old.symbol)}, never more.
+                  </p>
+                  <CallBox n={1} what={`approve: ${m.old.symbol}.approve(migration, amount)`} call={calls.approve} testid="ch-approve" />
+                  <CallBox n={2} what="deposit: migration.deposit(amount, snapshotBalance, proof)" call={calls.deposit} testid="ch-deposit" />
+                </>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function CallBox({ n, what, call, testid }: { n: number; what: string; call: { to: Address; value: 0n; data: Hex }; testid: string }) {
+  return (
+    <div className="calldata-box" data-testid={testid}>
+      <h4>
+        {n}. {what}
+      </h4>
+      <dl className="grid">
+        <dt>to</dt>
+        <dd className="mono" data-testid={`${testid}-to`}>{call.to}</dd>
+        <dt>value</dt>
+        <dd className="mono" data-testid={`${testid}-value`}>{call.value.toString()}</dd>
+        <dt>data</dt>
+        <dd>
+          <pre className="mono calldata" data-testid={`${testid}-data`}>{call.data}</pre>
+        </dd>
+      </dl>
+    </div>
+  );
+}

@@ -59,3 +59,9 @@ pre { background: var(--code-bg); color: var(--code-fg); padding: var(--space-3)
 .badge.next { background: var(--warning-bg); color: var(--warning); }
 .badge.skipped { background: var(--muted); color: var(--muted-foreground); }
 @media (max-width: 600px) { .grid { grid-template-columns: 1fr; } .wallet { margin-left: 0; } section { padding: var(--space-3) var(--space-4); } .back-link { margin-left: 0; } }
+
+/* M1.10, R9-16: the contract-holder panel's calls (read-only). */
+.contract-holder-result { border-top: 1px solid var(--border); margin-top: var(--space-4); padding-top: var(--space-3); }
+.calldata-box { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-3); margin: var(--space-3) 0; }
+.calldata-box h4 { margin: 0 0 var(--space-2); font-size: var(--text-small); }
+pre.calldata { margin: 0; word-break: break-all; }

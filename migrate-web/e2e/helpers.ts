@@ -4,7 +4,8 @@ import { fileURLToPath } from "node:url";
 import { expect, type Page } from "@playwright/test";
 
 const here = dirname(fileURLToPath(import.meta.url));
-export const SHOTS = resolve(here, "../../docs/migrate/ui");
+/** Where shot() writes. MIGRATE_WEB_SHOTS_DIR sends a run's screenshots elsewhere, so a check run leaves docs/migrate/ui untouched (M1.10). */
+export const SHOTS = process.env.MIGRATE_WEB_SHOTS_DIR ? resolve(process.env.MIGRATE_WEB_SHOTS_DIR) : resolve(here, "../../docs/migrate/ui");
 
 export interface ScenarioState {
   name: string;

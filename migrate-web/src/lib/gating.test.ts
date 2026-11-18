@@ -1,4 +1,8 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
+import { abi as artifactAbi } from "@contracts-out/ArgusMigration.sol/ArgusMigration.json";
+import { PHASE, PHASES } from "./abi";
 import { burnAllEarlySentence, burnAllGate, PHASE_CANCELLED, PHASE_CLAIMING, PHASE_OPEN, proofFreeAction } from "./gating";
 import { holderPanel } from "../views/panel";
 
@@ -40,4 +44,23 @@ test("M1.9: burnAll is offered in Claiming from burnAt on, refused with a senten
   // Page audit M1.9 round 1, L-1: "Nothing was sent." only after a click.
   expect(s).not.toContain("Nothing was sent.");
   expect(burnAllEarlySentence("2026-12-01 00:00:00 UTC", true)).toMatch(/Nothing was sent\.$/);
+});
+
+/**
+ * R9-35: the page's phase numbers are the contract's. The order is read from ArgusMigration.sol's own `enum Phase` declaration (Solidity
+ * numbers an enum's members from 0 in declaration order), never restated here, and the build's ABI must say phase() returns that enum.
+ */
+test("R9-35: the phase numbers in gating.ts and abi.ts are the contract's Phase enum, read from its source", () => {
+  const source = readFileSync(fileURLToPath(new URL("../../../contracts-migrate/src/ArgusMigration.sol", import.meta.url)), "utf8");
+  const body = /\benum\s+Phase\s*\{([^}]*)\}/.exec(source)?.[1];
+  expect(body, "ArgusMigration.sol declares enum Phase").toBeTruthy();
+  const members = body!.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, "").split(",").map((x) => x.trim()).filter(Boolean);
+  expect(members.length).toBeGreaterThanOrEqual(6);
+  const phaseFn = (artifactAbi as Array<{ type: string; name?: string; outputs?: Array<{ type: string; internalType?: string }> }>).find((x) => x.type === "function" && x.name === "phase");
+  expect(phaseFn?.outputs?.[0]).toMatchObject({ type: "uint8", internalType: "enum ArgusMigration.Phase" });
+  expect(PHASE_OPEN).toBe(members.indexOf("Open"));
+  expect(PHASE_CLAIMING).toBe(members.indexOf("Claiming"));
+  expect(PHASE_CANCELLED).toBe(members.indexOf("Cancelled"));
+  expect([...PHASES]).toEqual(members);
+  for (const [name, n] of Object.entries(PHASE)) expect(n, name).toBe(members.indexOf(name));
 });
