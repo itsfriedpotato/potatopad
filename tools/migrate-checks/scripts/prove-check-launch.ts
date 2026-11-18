@@ -62,7 +62,7 @@ async function main() {
   assert(bundled.status === 0, `bundle-sell: exit ${bundled.status}, ${bundled.stderr}`);
   const batch = JSON.parse(readFileSync(bundleJson, "utf8"));
   const ZERO = "0x0000000000000000000000000000000000000000" as Address;
-  const sale = await r.safeCall(safe, { to: batch.multiSend, value: 0n, data: batch.data, operation: 1, safeTxGas: BigInt(batch.safeTxGas ?? 0), baseGas: 0n, gasPrice: 0n, gasToken: ZERO, refundReceiver: ZERO });
+  const sale = await r.safeCall(safe, { to: batch.multiSend, value: 0n, data: batch.data, operation: 1, safeTxGas: BigInt(batch.safeTxGas), baseGas: 0n, gasPrice: 0n, gasToken: ZERO, refundReceiver: ZERO });
   assert(sale.status === "success", "the bundled sale reverted");
   const proceeds = await balance(USDC, safe);
   assert(proceeds === BigInt(batch.expectedOut), "the bundled sale paid other than its math");

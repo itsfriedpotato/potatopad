@@ -2,7 +2,7 @@
  * AA3: the pre-sign check for runbook step 8. It decodes the exact Safe transaction, checks every term against the plan and the
  * read block, then runs it through the Safe's real execTransaction on a local fork. Read-only: every send goes to the local fork.
  *
- *   ARC_RPC_URL=... npx tsx src/check-launch.ts --tx launch.json --plan plan.json [--block N] [--safe-tx-gas N] [--ack-usdc-left <raw>] [--ack-usdc-vs-sale=<signed raw>] [--ack-sale-below-withdrawn <raw>] [--ack-safe-supply-bps N] [--json path]
+ *   ARC_RPC_URL=... npx tsx src/check-launch.ts --tx launch.json --plan plan.json [--block N] [--safe-tx-gas N] [--ack-old-symbol] [--ack-usdc-left <raw>] [--ack-usdc-vs-sale=<signed raw>] [--ack-sale-below-withdrawn <raw>] [--ack-safe-supply-bps N] [--json path]
  *
  * R9-03: build-launch writes launch.json. R9-09: the launch carries safeTxGas, about 1.2x the gas build-launch measured on a fork;
  * --tx re-measures on its own fork and refuses one under 1.1x that, or 0, or one that doesn't fit Arc's cap. A flat file carries it;
@@ -66,11 +66,12 @@ async function main(): Promise<number> {
     const path = arg === "--json" ? process.argv[i + 1] : arg.startsWith("--json=") ? arg.slice("--json=".length) : undefined;
     if (path) rmSync(path, { force: true });
   });
-  const { values } = parseArgs({ options: { tx: { type: "string" }, approve: { type: "string" }, step7: { type: "string" }, "fee-expected": { type: "boolean" }, plan: { type: "string" }, block: { type: "string" }, "safe-tx-gas": { type: "string" }, "ack-usdc-left": { type: "string" }, "ack-usdc-vs-sale": { type: "string" }, "ack-sale-below-withdrawn": { type: "string" }, "ack-safe-supply-bps": { type: "string" }, json: { type: "string" } } });
+  const { values } = parseArgs({ options: { tx: { type: "string" }, approve: { type: "string" }, step7: { type: "string" }, "fee-expected": { type: "boolean" }, plan: { type: "string" }, block: { type: "string" }, "safe-tx-gas": { type: "string" }, "ack-old-symbol": { type: "boolean" }, "ack-usdc-left": { type: "string" }, "ack-usdc-vs-sale": { type: "string" }, "ack-sale-below-withdrawn": { type: "string" }, "ack-safe-supply-bps": { type: "string" }, json: { type: "string" } } });
   const url = process.env.ARC_RPC_URL;
   if (!url) throw new Error("ARC_RPC_URL is not set, so nothing was checked. Do not sign");
   if (!values.plan) throw new Error("--plan is required");
   if ([values.tx !== undefined, values.approve !== undefined, values.step7 !== undefined, values["fee-expected"] === true].filter(Boolean).length !== 1) throw new Error("exactly one of --tx, --approve, --step7 and --fee-expected is required");
+  if (values["ack-old-symbol"] && values.tx === undefined && values.approve === undefined) throw new Error("--ack-old-symbol is about step 8's symbol (--approve, --tx), not step 7");
   if (values["safe-tx-gas"] !== undefined && (values.tx === undefined || !/^\d+$/.test(values["safe-tx-gas"]))) throw new Error("--safe-tx-gas is the launch's (--tx), in digits: the fee and the approval keep 0");
   if (values.block !== undefined && !/^\d+$/.test(values.block)) throw new Error("--block must be digits only");
   const leftText = values["ack-usdc-left"];
@@ -168,7 +169,8 @@ async function main(): Promise<number> {
   const full = plan as LaunchPlan;
   if (portalOf(full, migrationPortal) !== null) throw new LaunchRefused("NOT_PORTAL", portalOf(full, migrationPortal)!);
   // R9-14: a symbol holders could misread is refused before anything is signed, the approval included.
-  checkLaunchSymbol(full.symbol, await readSymbolContext(client, oldToken, USDC, block));
+  const { oldSymbolStated } = checkLaunchSymbol(full.symbol, { ...(await readSymbolContext(client, oldToken, USDC, block)), name: full.name, ackOldSymbol: values["ack-old-symbol"] });
+  if (oldSymbolStated) console.log(`STATED BY HAND: --ack-old-symbol. The owner's R9-05 fallback: the new token launches under the old token's own name ${JSON.stringify(full.name)} and symbol ${JSON.stringify(full.symbol)}, so holders see two tokens that read alike. Only LOOKS_LIKE_OLD was waived. An open question for M.`);
   if (values.approve !== undefined && ackSupply !== undefined) throw new Error("--ack-safe-supply-bps is about the launch, not the approval");
   if (values.approve !== undefined) return approveMode(client, full, { chainId, block, head, safeNonce, url, sourcePool, oldToken, quoteToken, withdrawn, deposited, ackSold, stated, leftText, saleText, file: values.approve, json: values.json });
 
@@ -335,7 +337,7 @@ main()
       return 1;
     },
   )
-  .then((code) => {
-    stopFork();
+  .then(async (code) => {
+    await stopFork();
     process.exit(code);
   });

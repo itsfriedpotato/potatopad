@@ -356,3 +356,24 @@ test("R9-35: each dev-lock field alone is refused, and a dropped snipe origin is
   assert.throws(() => checkLaunchTerms(params({ snipeList: [a(9), a(11)] }), listed, read()), code("SNIPE_LIST"), "one swapped");
   assert.throws(() => checkLaunchTerms(params({ snipeList: [a(9), a(9)] }), listed, read()), code("SNIPE_LIST"), "one repeated in place of another");
 });
+
+test("R9-05 x R9-14: --ack-old-symbol waives only LOOKS_LIKE_OLD, only for the old token's exact name and symbol", () => {
+  const o = { oldSymbol: "KAIRO", oldName: "Kairo", quoteSymbols: ["USDC"] };
+  // The waiver itself: the owner's fallback, KAIRO's current name and ticker, byte for byte.
+  assert.deepEqual(lib.checkLaunchSymbol("KAIRO", { ...o, name: "Kairo", ackOldSymbol: true }), { oldSymbolStated: true });
+  // Without the statement it's still refused.
+  assert.throws(() => lib.checkLaunchSymbol("KAIRO", { ...o, name: "Kairo" }), code("SYMBOL_FLAGGED"));
+  // A near miss: reads as KAIRO, isn't its bytes. The statement doesn't cover it.
+  for (const s of ["kairo", "ＫＡＩＲＯ", "KAIRO​", "KAI​RO"]) assert.throws(() => lib.checkLaunchSymbol(s, { ...o, name: "Kairo", ackOldSymbol: true }), code("OLD_SYMBOL_ACK_MISMATCH"), JSON.stringify(s));
+  // The name must match too.
+  assert.throws(() => lib.checkLaunchSymbol("KAIRO", { ...o, name: "Kairo Reborn", ackOldSymbol: true }), code("OLD_SYMBOL_ACK_MISMATCH"), "another name");
+  // The statement on a plan that isn't the fallback is refused, even for a clean symbol.
+  assert.throws(() => lib.checkLaunchSymbol("KAIROR", { ...o, name: "Kairo", ackOldSymbol: true }), code("OLD_SYMBOL_ACK_MISMATCH"), "a clean symbol");
+  // An old symbol that itself carries another flag (an invisible character) is still refused: only LOOKS_LIKE_OLD is waived.
+  const dirty = { oldSymbol: "KAIRO​", oldName: "Kairo", quoteSymbols: ["USDC"] };
+  assert.throws(() => lib.checkLaunchSymbol("KAIRO​", { ...dirty, name: "Kairo", ackOldSymbol: true }), code("SYMBOL_FLAGGED"), "a zero-width old symbol");
+  // An old symbol that is also a quote's: LOOKS_LIKE_QUOTE stays.
+  assert.throws(() => lib.checkLaunchSymbol("USDC", { oldSymbol: "USDC", oldName: "Kairo", quoteSymbols: ["USDC"], name: "Kairo", ackOldSymbol: true }), code("SYMBOL_FLAGGED"), "an old symbol that's a quote's");
+  // No statement, a clean symbol: nothing stated.
+  assert.deepEqual(lib.checkLaunchSymbol("KAIROR", { ...o, name: "Kairo Reborn" }), { oldSymbolStated: false });
+});

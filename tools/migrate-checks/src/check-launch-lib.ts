@@ -47,6 +47,7 @@ export type LaunchCode =
   | "SYMBOL_NOT_PLAN"
   | "SYMBOL_IS_QUOTE"
   | "SYMBOL_FLAGGED"
+  | "OLD_SYMBOL_ACK_MISMATCH"
   | "TERMS_HASH"
   | "SEED_BOUND"
   | "FEE_BOUND"
@@ -210,10 +211,22 @@ function readPlan(text: string, launch: boolean): FeePlan {
   };
 }
 
-/** R9-14: the plan's symbol, refused on any flag from token-text's checkSymbol. `oldSymbol` and the quote's symbol are read on chain. */
-export function checkLaunchSymbol(symbol: string, o: { oldSymbol: string; quoteSymbols: readonly string[] }): void {
-  const { flags, reasons } = checkSymbol(symbol, o);
-  if (flags.length > 0) throw new LaunchRefused("SYMBOL_FLAGGED", `the plan's symbol ${JSON.stringify(symbol)} is flagged ${flags.join(", ")}: ${reasons.join("; ")}. Portal 9's own guard is an exact byte match, so holders would see a symbol that isn't what it reads as. Choose another (R9-14)`);
+/**
+ * R9-14: the plan's symbol, refused on any flag from token-text's checkSymbol. `oldSymbol`, `oldName` and the quote's symbol are read on
+ * chain. R9-05's fallback (the owner's ruling: launch under KAIRO's current name and ticker) reads as the old token by design, so
+ * `ackOldSymbol` (--ack-old-symbol) waives LOOKS_LIKE_OLD and nothing else, and only when the plan's name and symbol are exactly the
+ * old token's name() and symbol(). The statement on any other plan is refused. An open question for M (M1.10).
+ */
+export function checkLaunchSymbol(symbol: string, o: { oldSymbol: string; oldName?: string; quoteSymbols: readonly string[]; name?: string; ackOldSymbol?: boolean }): { oldSymbolStated: boolean } {
+  if (o.ackOldSymbol) {
+    const sameBytes = (a: string, b: string | undefined) => b !== undefined && Buffer.from(a, "utf8").equals(Buffer.from(b, "utf8"));
+    if (o.name === undefined || !sameBytes(symbol, o.oldSymbol) || !sameBytes(o.name, o.oldName)) throw new LaunchRefused("OLD_SYMBOL_ACK_MISMATCH", `--ack-old-symbol states R9-05's fallback, a launch under the old token's own name and symbol, and the plan's ${JSON.stringify(o.name)} / ${JSON.stringify(symbol)} aren't byte for byte the old token's ${JSON.stringify(o.oldName)} / ${JSON.stringify(o.oldSymbol)}. Drop the flag, or use exactly those`);
+  }
+  const all = checkSymbol(symbol, o);
+  const flags = o.ackOldSymbol ? all.flags.filter((f) => f !== "LOOKS_LIKE_OLD") : all.flags;
+  const reasons = all.reasons.filter((_, i) => flags.includes(all.flags[i]));
+  if (flags.length > 0) throw new LaunchRefused("SYMBOL_FLAGGED", `the plan's symbol ${JSON.stringify(symbol)} is flagged ${flags.join(", ")}: ${reasons.join("; ")}. Portal 9's own guard is an exact byte match, so holders would see a symbol that isn't what it reads as. Choose another (R9-14)${all.flags.includes("LOOKS_LIKE_OLD") && !o.ackOldSymbol ? ". If this is R9-05's fallback, the old token's exact name and symbol, state it with --ack-old-symbol" : ""}`);
+  return { oldSymbolStated: o.ackOldSymbol === true };
 }
 
 // ---- the call itself

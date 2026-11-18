@@ -209,8 +209,8 @@ async function main() {
   const planner = async (args: string[], o: { keepLineSafe?: boolean } = {}) => {
     if (!o.keepLineSafe) await setLineSafe(getAddress(args[args.indexOf("--safe") + 1]));
     const full = args.includes("--preflight") || args.includes("--plan") ? args : [...args, "--plan", planFile];
-    // R9-18: the tools refuse a head over 60 s old; an empty block first, as Arc always has a recent one.
-    await raw("evm_mine", []);
+    // R9-18: the tools refuse a head over 60 s old; an empty block stamped now first (toNow), as Arc always has a recent one.
+    await toNow();
     const r = spawnSync(process.execPath, [...TSX_NODE, "src/plan-step10.ts", ...full], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
     assert(!(r.stdout + r.stderr).includes(upstream), "the upstream URL reached the output");
     return r;
@@ -564,7 +564,7 @@ async function main() {
   // ---- round 4 M-1: --preflight, in any phase, before anything irreversible
   const preflightArgs = (m: Address) => ["--preflight", "--migration", m, "--safe", migInfo.get(m)!.safe, "--portal", portal, "--migration-deploy-tx", migInfo.get(m)!.deployTx];
   await setLineSafe(safe);
-  await raw("evm_mine", []);
+  await toNow();
   const preflightGood = spawnSync(process.execPath, [...TSX_NODE, "src/plan-step10.ts", ...preflightArgs(mig)], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
   assert(preflightGood.status === 0 && /PREFLIGHT OK/.test(preflightGood.stdout), `preflight: ${preflightGood.status} ${preflightGood.stderr}`);
   assert(/phase 2 /.test(preflightGood.stdout) && /claimDuration 7776000 s, 90 days/.test(preflightGood.stdout) && !/NOT PINNED/.test(preflightGood.stdout) && /Pinned \(PRD v1\.9 DD2\)/.test(preflightGood.stdout), "round 5 M-2: preflight must print the phase, every immutable and the Portal caveat");
@@ -575,10 +575,10 @@ async function main() {
   needs(await planner(preflightArgs(mig), { keepLineSafe: true }), /LINE_SAFE_NOT_PINNED/, "round 4 M-1 / DD2: --preflight with the line naming another Safe: refused before anything irreversible");
   await setLineSafe(safe);
   needs(await planner(preflightArgs(forged), { keepLineSafe: true }), /MIGRATION_PROVENANCE/, "round 4 M-1: --preflight on the forgery: refused");
-  await raw("evm_mine", []);
+  await toNow();
   const preflightMixed = spawnSync(process.execPath, [...TSX_NODE, "src/plan-step10.ts", ...preflightArgs(mig), "--new-token", token], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
   assert(preflightMixed.status === 1, `--preflight with a plan's inputs: ${preflightMixed.status}`);
-  await raw("evm_mine", []);
+  await toNow();
   const preflightAck = spawnSync(process.execPath, [...TSX_NODE, "src/plan-step10.ts", ...preflightArgs(mig), "--ack-dev-buy-short", "1"], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
   assert(preflightAck.status === 1, `--preflight with a statement: ${preflightAck.status}`);
   pass("--preflight with a plan's inputs: exit 1");

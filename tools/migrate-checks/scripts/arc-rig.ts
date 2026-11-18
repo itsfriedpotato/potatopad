@@ -197,8 +197,11 @@ export type Rig = Awaited<ReturnType<typeof startRig>>;
 export function mineNow(rpcUrl: string): void {
   const host = new URL(rpcUrl).hostname;
   if (host !== "127.0.0.1" && host !== "localhost") throw new Error("mineNow: a loopback fork only");
-  const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "evm_mine", params: [] });
-  const r = spawnSync(process.execPath, ["-e", `fetch(${JSON.stringify(rpcUrl)}, { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(body)} }).then((r) => r.json()).then((j) => process.exit(j.error ? 1 : 0), () => process.exit(1))`], { encoding: "utf8", env: {} });
+  // The fork's clock doesn't follow the wall clock by itself (measured: a head 93 s old after evm_mine), so the block is stamped
+  // max(head + 1, now): never backwards, past a warp.
+  const script = `const u = ${JSON.stringify(rpcUrl)}; const call = (method, params) => fetch(u, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) }).then((r) => r.json()).then((j) => { if (j.error) throw new Error(JSON.stringify(j.error)); return j.result; });
+(async () => { const head = await call("eth_getBlockByNumber", ["latest", false]); const t = Math.max(Number(BigInt(head.timestamp)) + 1, Math.floor(Date.now() / 1000)); await call("evm_setNextBlockTimestamp", [t]); await call("evm_mine", []); })().then(() => process.exit(0), (e) => { console.error(String(e)); process.exit(1); });`;
+  const r = spawnSync(process.execPath, ["-e", script], { encoding: "utf8", env: {} });
   if (r.status !== 0) throw new Error(`mineNow: evm_mine on the fork failed: ${r.stderr.slice(0, 200)}`);
 }
 

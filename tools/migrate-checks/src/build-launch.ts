@@ -5,7 +5,7 @@
  *
  *   1. Ahead of time (as soon as the name and symbol are known; before the sale for the dry run). Mines unused salts and writes them
  *      to a file the operator keeps:
- *        ARC_RPC_URL=... npx tsx src/build-launch.ts --mine-salts --plan plan.json --out salts.json [--block N] [--cross-check-miner]
+ *        ARC_RPC_URL=... npx tsx src/build-launch.ts --mine-salts --plan plan.json --out salts.json [--block N] [--cross-check-miner] [--ack-old-symbol]
  *
  *   2. At step 8, after step 7's fee has executed. Reads the live balances, builds the launch from the salts, measures it through the
  *      Safe's real execTransaction on a fork (after the exact approval, simulated there first when it hasn't run yet), and writes:
@@ -19,7 +19,9 @@
  *      --nonce builds for a later nonce: the dry run of step 8 on a fork before the sale (R9-05).
  *
  * The plan must be the full one (R9-05): name, symbol, payoutWallet and feeWallet, with the fee wallet's checks against the payout
- * wallet and Z1's refusal of the Safe as payout wallet. R9-14: a symbol with any checkSymbol flag is refused.
+ * wallet and Z1's refusal of the Safe as payout wallet. R9-14: a symbol with any checkSymbol flag is refused. --ack-old-symbol, in
+ * both modes, states R9-05's fallback (the old token's exact name() and symbol(), read live): it waives LOOKS_LIKE_OLD only, and is
+ * refused on any other plan (OLD_SYMBOL_ACK_MISMATCH). check-launch --approve and --tx take the same flag.
  * Every signer still runs check-launch --approve and --tx on the files: this tool builds, it doesn't vouch.
  *
  * Exit codes: 0 built; 1 bad input or RPC failure; 2 refused, with a named reason; 3 the simulation disagreed.
@@ -89,7 +91,7 @@ async function main(): Promise<number> {
       if (path) rmSync(path, { force: true });
     });
   }
-  const { values } = parseArgs({ options: { "mine-salts": { type: "boolean" }, "cross-check-miner": { type: "boolean" }, plan: { type: "string" }, salts: { type: "string" }, out: { type: "string" }, "approve-json": { type: "string" }, "builder-json": { type: "string" }, nonce: { type: "string" }, block: { type: "string" }, "ack-usdc-left": { type: "string" }, "ack-usdc-vs-sale": { type: "string" }, "ack-sale-below-withdrawn": { type: "string" } } });
+  const { values } = parseArgs({ options: { "mine-salts": { type: "boolean" }, "cross-check-miner": { type: "boolean" }, "ack-old-symbol": { type: "boolean" }, plan: { type: "string" }, salts: { type: "string" }, out: { type: "string" }, "approve-json": { type: "string" }, "builder-json": { type: "string" }, nonce: { type: "string" }, block: { type: "string" }, "ack-usdc-left": { type: "string" }, "ack-usdc-vs-sale": { type: "string" }, "ack-sale-below-withdrawn": { type: "string" } } });
   const url = process.env.ARC_RPC_URL;
   if (!url) throw new Error("ARC_RPC_URL is not set, so nothing was built");
   if (!values.plan || !values.out) throw new Error("--plan and --out are required");
@@ -117,7 +119,8 @@ async function main(): Promise<number> {
   if (getAddress(quoteToken) !== USDC) throw new LaunchRefused("MIGRATION", `the migration's quote token is ${quoteToken}, not USDC`);
   if (getAddress(migrationPortal) !== ARC_PORTAL) throw new LaunchRefused("NOT_PORTAL", `the migration's Portal is ${migrationPortal}, not ${ARC_PORTAL}`);
   // R9-14, before any salt is mined for it.
-  checkLaunchSymbol(plan.symbol, await readSymbolContext(client, oldToken, USDC, block));
+  const { oldSymbolStated } = checkLaunchSymbol(plan.symbol, { ...(await readSymbolContext(client, oldToken, USDC, block)), name: plan.name, ackOldSymbol: values["ack-old-symbol"] });
+  if (oldSymbolStated) console.log(`STATED BY HAND: --ack-old-symbol. The owner's R9-05 fallback: the new token launches under the old token's own name ${JSON.stringify(plan.name)} and symbol ${JSON.stringify(plan.symbol)}, so holders see two tokens that read alike. Only LOOKS_LIKE_OLD was waived. An open question for M.`);
   const inputs: SaltInputs = { chainId, portal: ARC_PORTAL, hookFactory: ARC_HOOK_FACTORY, launcher: plan.safe, name: plan.name, symbol: plan.symbol, quote: USDC, buyTaxBps: RUNBOOK_TAX_BPS, sellTaxBps: RUNBOOK_TAX_BPS };
   const reads = saltReads(client, ARC_PORTAL, block);
 
@@ -237,8 +240,8 @@ main()
       return 1;
     },
   )
-  .then((code) => {
-    stopFork();
+  .then(async (code) => {
+    await stopFork();
     process.exit(code);
   });
 

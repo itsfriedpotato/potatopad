@@ -21,18 +21,28 @@ export class ForkFailed extends Error {}
 
 let anvil: ChildProcess | undefined;
 let relay: Server | undefined;
-/** Stops the child and the relay. Safe to call twice. */
-export const stopFork = () => {
-  anvil?.kill();
+/**
+ * Stops the child and the relay, and resolves once arc-anvil has really exited (SIGTERM, then SIGKILL after 3 s), so a caller that
+ * awaits it before process.exit leaves no fork behind on its port. Calling it without awaiting still sends the signal, as before.
+ * Safe to call twice.
+ */
+export const stopFork = (): Promise<void> => {
+  const child = anvil;
   relay?.close();
   anvil = undefined;
   relay = undefined;
+  if (!child || child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+  return new Promise((done) => {
+    const timer = setTimeout(() => child.kill("SIGKILL"), 3_000);
+    child.once("exit", () => {
+      clearTimeout(timer);
+      done();
+    });
+    child.kill("SIGTERM");
+  });
 };
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
-  process.on(signal, () => {
-    stopFork();
-    process.exit(1);
-  });
+  process.on(signal, () => void stopFork().then(() => process.exit(1)));
 }
 process.on("exit", () => anvil?.kill());
 
@@ -50,8 +60,16 @@ export async function startFork(url: string, block: bigint, chainId: number): Pr
   const port = await freePort();
   const started = await startRelay(url);
   relay = started.server;
-  anvil = spawn(binary, ["--fork-url", started.url, "--fork-block-number", block.toString(), "--port", String(port), "--host", "127.0.0.1", "--silent", "--retries", "12", "--timeout", "60000", "--no-storage-caching"], { stdio: "ignore", env: scrubbedEnv() });
-  const spawnFailed = new Promise<never>((_, no) => anvil!.once("error", (e) => no(new Error(`could not start arc-anvil: ${safeMessage(e)}`))));
+  anvil = spawn(binary, ["--fork-url", started.url, "--fork-block-number", block.toString(), "--port", String(port), "--host", "127.0.0.1", "--silent", "--retries", "12", "--timeout", "60000", "--no-storage-caching"], { stdio: ["ignore", "ignore", "pipe"], env: scrubbedEnv() });
+  // Its last words, if it dies: the relay's URL is loopback only, so nothing upstream is in them.
+  let stderr = "";
+  anvil.stderr?.on("data", (d: Buffer) => void (stderr = (stderr + d.toString()).slice(-600)));
+  const spawnFailed = new Promise<never>((_, no) => {
+    anvil!.once("error", (e) => no(new Error(`could not start arc-anvil: ${safeMessage(e)}`)));
+    // A child that exits before it serves would otherwise be retried for a minute and reported as "fetch failed".
+    anvil!.once("exit", (code, signal) => no(new ForkFailed(`arc-anvil exited ${code ?? signal} before it served${stderr ? `: ${stderr.trim().split("\n").slice(-2).join(" | ")}` : ""}`)));
+  });
+  spawnFailed.catch(() => undefined);
   const client = createPublicClient({ transport: http(`http://127.0.0.1:${port}`, { retryCount: 0, timeout: 300_000 }) }) as PublicClient;
   const up = (async () => {
     for (let i = 0; ; i++) {
@@ -89,6 +107,23 @@ export interface SafeExecution {
 }
 
 /**
+ * Polls the receipt directly. waitForTransactionReceipt watches the block number, and after evm_revert the fork mines numbers it has
+ * already seen, so it can wait out its whole timeout on a mined transaction. M1.8's 15 minutes stays the limit; past it, what the node
+ * says about the transaction is in the error.
+ */
+async function receiptOf(rpc: Fork["rpc"], client: PublicClient, hash: Hex): Promise<TransactionReceipt> {
+  const until = Date.now() + 900_000;
+  for (;;) {
+    if ((await rpc("eth_getTransactionReceipt", [hash])) !== null) return client.getTransactionReceipt({ hash });
+    if (Date.now() > until) {
+      const [pending, head] = await Promise.all([rpc("eth_getTransactionByHash", [hash]), rpc("eth_getBlockByNumber", ["latest", false])]);
+      throw new ForkFailed(`${hash} wasn't mined on the fork in 15 minutes: the node has it as ${JSON.stringify(pending)?.slice(0, 300)}; head ${JSON.stringify(head && { number: (head as { number: string }).number, gasLimit: (head as { gasLimit: string }).gasLimit })}`);
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
+
+/**
  * Runs the call through the Safe's real execTransaction on a node that takes impersonated sends. Owners are read from the Safe,
  * sorted as the Safe requires, and the threshold's worth of them approve it. Returns the receipt even when it reverted.
  */
@@ -103,7 +138,7 @@ export async function execThroughSafe(rpc: Fork["rpc"], client: PublicClient, sa
     await rpc("anvil_setBalance", [from, FUEL]);
     const tx = (await rpc("eth_sendTransaction", [{ from, to, data, gas: FORK_TX_GAS }])) as Hex;
     // M1.8: 15 minutes. A launch on a fork of a rate-limited endpoint reads a lot of cold state through the paced relay.
-    const receipt = await client.waitForTransactionReceipt({ hash: tx, timeout: 900_000 });
+    const receipt = await receiptOf(rpc, client, tx);
     assertWithinGasCap(receipt);
     return receipt;
   };

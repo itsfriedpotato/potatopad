@@ -434,11 +434,12 @@ async function main() {
   const lowTurnout = /LOW TURNOUT/.test(bundled.stdout);
   const b = JSON.parse(readFileSync(batchFull, "utf8"));
   const nonceNow = await client.readContract({ address: SAFE, abi: SAFE_ABI, functionName: "nonce" });
-  // R9-09 (agent T2's bundle-sell): the batch carries its measured safeTxGas, in batch-full.json as safeTxGas.
-  const saleGas = BigInt(b.safeTxGas ?? 0);
-  const proposed = write("proposed.json", { to: b.multiSend, value: "0", data: b.data, operation: 1, nonce: nonceNow.toString(), ...(b.safeTxGas !== undefined ? { safeTxGas: String(b.safeTxGas) } : {}) });
+  // R9-09: the batch carries its measured safeTxGas, bundle-sell --json's safeTxGas (a decimal string).
+  assert(typeof b.safeTxGas === "string" && /^\d+$/.test(b.safeTxGas), "bundle-sell's --json has no safeTxGas");
+  const saleGas = BigInt(b.safeTxGas);
+  const proposed = write("proposed.json", { to: b.multiSend, value: "0", data: b.data, operation: 1, nonce: nonceNow.toString(), safeTxGas: b.safeTxGas });
   for (const signer of ["second", "third"]) passes(toolRun("bundle-sell", [...common, "--verify-tx", proposed, "--plan", planFile()]), /safeTxHash/, `bundle-sell --verify-tx, the ${signer} signer`);
-  const tampered = write("proposed-tampered.json", { to: b.multiSend, value: "0", data: (b.data as string).replace(BigInt(b.minOut).toString(16).padStart(64, "0"), (BigInt(b.minOut) - 1n).toString(16).padStart(64, "0")), operation: 1, nonce: nonceNow.toString(), ...(b.safeTxGas !== undefined ? { safeTxGas: String(b.safeTxGas) } : {}) });
+  const tampered = write("proposed-tampered.json", { to: b.multiSend, value: "0", data: (b.data as string).replace(BigInt(b.minOut).toString(16).padStart(64, "0"), (BigInt(b.minOut) - 1n).toString(16).padStart(64, "0")), operation: 1, nonce: nonceNow.toString(), safeTxGas: b.safeTxGas });
   refused(toolRun("bundle-sell", [...common, "--verify-tx", tampered, "--plan", planFile()]), /FLOOR_TOO_WIDE|VERIFY_MISMATCH/, "bundle-sell --verify-tx on a batch whose minOut is one raw unit lower");
   refused(toolRun("bundle-sell", [...common, "--verify-tx", proposed, "--plan", write("plan-nomods.json", { allowedModules: [] })]), /MODULES_NOT_STATED/, "bundle-sell --verify-tx with a plan stating [] (DD3)");
   // sell-floor is the runbook's fallback at step 6, when the migration is already Withdrawn. Tools audit round 2, L-3a: its pass line is
@@ -448,7 +449,7 @@ async function main() {
     await safeRun(plainCall(mig, mcall("withdrawDeposits", [SAFE]), 0), "(branch) withdrawDeposits alone, for sell-floor");
     const alone = await mread<bigint>(mig, "withdrawnAmount");
     const floor = toolRun("sell-floor", ["--amount", alone.toString(), ...common, "--plan", planFile()]);
-    passes(floor, /SAFE TRANSACTIONS, in order[\s\S]*multicall\(deadline/, "sell-floor (the step 6 fallback, after the Safe withdrew alone)");
+    passes(floor, /SAFE TRANSACTION, ONE BATCH[\s\S]*multicall\(deadline[\s\S]*safeTxHash/, "sell-floor (the step 6 fallback, after the Safe withdrew alone)");
     assert((await raw("evm_revert", [branch])) === true, "the fork didn't return from sell-floor's branch");
   }
   const usdcBeforeSale = await bal(USDC, SAFE);

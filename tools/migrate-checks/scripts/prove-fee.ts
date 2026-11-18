@@ -57,9 +57,10 @@ async function main() {
   const batch = JSON.parse(readFileSync(batchJson, "utf8"));
   const verify = (o: unknown) => tool("bundle-sell", bundleArgs(["--verify-tx", write(o)]));
   const parts = { migration: mig, safe, kairo: KAIRO, usdc: USDC, router: ROUTER, fee: 10_000, amount: BigInt(batch.amount), minOut: BigInt(batch.minOut), deadline: BigInt(batch.deadline) };
-  // R9-09 (agent T2's bundle-sell): the batch carries its measured safeTxGas, which --verify-tx re-measures.
-  const saleGas = BigInt(batch.safeTxGas ?? 0);
-  const flatBatch = (over: Partial<typeof parts> = {}) => ({ to: batch.multiSend, value: "0", data: bundleCall(batch.multiSend, bundleLegs({ ...parts, ...over })).data, operation: 1, nonce: batch.nonce, ...(batch.safeTxGas !== undefined ? { safeTxGas: String(batch.safeTxGas) } : {}) });
+  // R9-09: the batch carries its measured safeTxGas (bundle-sell --json), which --verify-tx re-measures.
+  assert(typeof batch.safeTxGas === "string", "bundle-sell's --json has no safeTxGas");
+  const saleGas = BigInt(batch.safeTxGas);
+  const flatBatch = (over: Partial<typeof parts> = {}) => ({ to: batch.multiSend, value: "0", data: bundleCall(batch.multiSend, bundleLegs({ ...parts, ...over })).data, operation: 1, nonce: batch.nonce, safeTxGas: batch.safeTxGas });
 
   // ---- BB1, while the sale hasn't happened
   await scenario("BB1-1 the removed flag, in either form, is refused by name", async () => {
@@ -98,7 +99,7 @@ async function main() {
     refused(verify(flatBatch({ deadline: head.timestamp + 80_000n })), "VERIFY_MISMATCH", "M1.7 Q4: a window past an hour");
   });
   await scenario("BB1-6 the printed guidance: re-sign privately, and cancelStale is the last resort", async () => {
-    assert(printed.stdout.includes("If it keeps reverting because someone sells first: re-sign privately"), "no guidance");
+    assert(printed.stdout.includes("If it keeps failing because someone sells first: re-sign privately"), "no guidance");
     assert(printed.stdout.includes("cancelStale after the grace period is the last resort"), "no last resort");
     assert(!/wider-floor/.test(printed.stdout + readFileSync(join(import.meta.dirname, "../README.md"), "utf8") + readFileSync(join(import.meta.dirname, "../src/bundle-sell.ts"), "utf8")), "the flag is still named");
   });

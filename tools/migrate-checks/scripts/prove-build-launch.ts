@@ -8,10 +8,10 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { decodeFunctionData, encodeFunctionData, getAddress, type Address, type Hex } from "viem";
+import { decodeFunctionData, encodeFunctionData, getAddress, parseAbi, type Address, type Hex } from "viem";
 import { PORTAL_LAUNCH } from "../src/check-launch-lib.js";
 import { ARC_TX_GAS_CAP, safeExecutionOutcome, type SafeCall } from "../src/safe-tx.js";
-import { assert, endRig, ERC20, FEE_WALLET, SAFE_ABI, startRig, STRANGER } from "./arc-rig.js";
+import { assert, endRig, ERC20, FEE_WALLET, KAIRO, SAFE_ABI, startRig, STRANGER } from "./arc-rig.js";
 import { TEAM, USDC } from "./portal9-line.js";
 
 const tmp = mkdtempSync(join(tmpdir(), "prove-build-launch-"));
@@ -52,6 +52,14 @@ async function main() {
   assert(mined.stdout.includes(s.hookSalt) && (BigInt(s.hook) & 0x3fffn) === 0x28ecn, "the hook salt's address must carry 0x28EC");
   refused(tool("build-launch", ["--mine-salts", "--plan", write({ ...plan, symbol: "kairo" }), "--out", join(tmp, "x.json")]), "SYMBOL_FLAGGED", "a symbol that reads as the old token's (R9-14)");
   refused(tool("build-launch", ["--mine-salts", "--plan", write({ ...plan, symbol: "USDC​" }), "--out", join(tmp, "x.json")]), "SYMBOL_FLAGGED", "a quote's symbol with a zero-width space (R9-14)");
+  // R9-05's fallback under R9-14: KAIRO's own name and ticker pass only when stated, and the statement fits only them.
+  const NAMES = parseAbi(["function name() view returns (string)", "function symbol() view returns (string)"]);
+  const [oldName, oldSymbol] = await Promise.all([client.readContract({ address: KAIRO, abi: NAMES, functionName: "name" }), client.readContract({ address: KAIRO, abi: NAMES, functionName: "symbol" })]);
+  const fallback = { ...plan, name: oldName, symbol: oldSymbol };
+  refused(tool("build-launch", ["--mine-salts", "--plan", write(fallback), "--out", join(tmp, "x.json")]), "SYMBOL_FLAGGED", `KAIRO's own ${JSON.stringify(oldName)} / ${JSON.stringify(oldSymbol)}, unstated`);
+  ok(tool("build-launch", ["--mine-salts", "--plan", write(fallback), "--out", join(tmp, "fallback-salts.json"), "--ack-old-symbol"]), /STATED BY HAND: --ack-old-symbol[\s\S]*SALTS WRITTEN/, "KAIRO's own name and ticker with --ack-old-symbol: mined, and the statement printed (R9-05 fallback)");
+  refused(tool("build-launch", ["--mine-salts", "--plan", write(plan), "--out", join(tmp, "x.json"), "--ack-old-symbol"]), "OLD_SYMBOL_ACK_MISMATCH", "--ack-old-symbol on a plan that isn't the old token's name and ticker");
+  refused(tool("build-launch", ["--mine-salts", "--plan", write({ ...fallback, symbol: `${oldSymbol}\u200b` }), "--out", join(tmp, "x.json"), "--ack-old-symbol"]), "OLD_SYMBOL_ACK_MISMATCH", "--ack-old-symbol on the old ticker with a zero-width space");
   refused(tool("build-launch", ["--mine-salts", "--plan", write({ ...plan, payoutWallet: undefined }), "--out", join(tmp, "x.json")]), "PLAN_FILE", "build-launch on a plan without the payout wallet (R9-05)");
   refused(tool("build-launch", ["--mine-salts", "--plan", write({ ...plan, payoutWallet: FEE_WALLET }), "--out", join(tmp, "x.json")]), "PLAN_FILE", "build-launch on a plan whose payout wallet is the fee wallet (R9-05)");
   refused(tool("build-launch", ["--mine-salts", "--plan", write({ ...plan, payoutWallet: safe }), "--out", join(tmp, "x.json")]), "PLAN_FILE", "build-launch on a plan naming the Safe as payout wallet (Z1)");
@@ -63,7 +71,7 @@ async function main() {
   assert(bundled.status === 0, `bundle-sell: exit ${bundled.status}, ${bundled.stderr.slice(0, 600)}`);
   const batch = JSON.parse(readFileSync(bundleJson, "utf8"));
   const call = (to: Address, data: Hex, operation = 0, safeTxGas = 0n): SafeCall => ({ to, value: 0n, data, operation, safeTxGas, baseGas: 0n, gasPrice: 0n, gasToken: ZERO, refundReceiver: ZERO });
-  const sale = await r.safeCall(safe, call(batch.multiSend, batch.data, 1, BigInt(batch.safeTxGas ?? 0)));
+  const sale = await r.safeCall(safe, call(batch.multiSend, batch.data, 1, BigInt(batch.safeTxGas)));
   assert(sale.status === "success", "the bundled sale reverted");
   plan.saleTx = sale.transactionHash;
   const proceeds = await balance(USDC, safe);
