@@ -1,0 +1,25 @@
+{
+ "note": "Written by src/test-support/capture-kairo-pool.ts: the KAIRO pool's slot0, liquidity and every initialized tick above the price, at the block of contracts-migrate/test/fixtures/g2-recovery.json.",
+ "pool": "0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db",
+ "blockNumber": 29194401,
+ "factory": "0xf0db7b58379503491d857dB50AC9ece64c653918",
+ "token0": "0x3600000000000000000000000000000000000000",
+ "token1": "0x3EAd4E80e9e5bC0e01682D7Ee74C4881b040D3EA",
+ "feePips": 10000,
+ "tickSpacing": 200,
+ "liquidity": "2237325007115172818",
+ "sqrtPriceX96": "3291862171946459448666881158359428814",
+ "tick": 350865,
+ "feeProtocol": 102,
+ "unlocked": true,
+ "initialized": [
+  {
+   "tick": 398400,
+   "liquidityNet": "-2235145428866183536"
+  },
+  {
+   "tick": 887200,
+   "liquidityNet": "-2179578248989282"
+  }
+ ]
+}

@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { concatHex, encodeAbiParameters, encodeDeployData, encodeFunctionData, getAddress, keccak256, parseAbi, parseAbiParameters, type Abi, type Address, type Hex } from "viem";
 import { exitAfterStopping, startArcFork } from "./arc-fork-node.js";
 import { TSX_NODE } from "./children.js";
+import { FORK_TX_GAS } from "../src/fork-sim.js";
 import { LIVE_BLOCK, livePortal9Line, PORTAL, TEAM } from "./portal9-line.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -53,7 +54,7 @@ async function main() {
   assert((await client.getChainId()) === 5042, "not Arc");
   const raw = (method: string, params: unknown[]) => client.request({ method: method as never, params: params as never });
   const send = async (from: Address, to: Address | null, data: Hex) => {
-    const hash = (await raw("eth_sendTransaction", [{ from, ...(to ? { to } : {}), data, gas: "0x1BA8140" }])) as Hex;
+    const hash = (await raw("eth_sendTransaction", [{ from, ...(to ? { to } : {}), data, gas: FORK_TX_GAS }])) as Hex;
     const receipt = await client.waitForTransactionReceipt({ hash, timeout: 300_000 });
     return receipt;
   };
@@ -146,8 +147,9 @@ async function main() {
     for (const size of sizes) {
       const blockNow = await client.getBlockNumber({ cacheTime: 0 });
       const out = join(tmp, "q.json");
-      const r = spawnSync(process.execPath, [...TSX_NODE, "src/late-quote.ts", "--migration", mig, "--amount", size.toString(), "--block", blockNow.toString(), "--slippage-bps", "100", "--json", out], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
+      const r = spawnSync(process.execPath, [...TSX_NODE, "src/late-quote.ts", "--rehearsal", "--migration", mig, "--amount", size.toString(), "--block", blockNow.toString(), "--slippage-bps", "100", "--json", out], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
       assert(r.status === 0, `late-quote exit ${r.status}: ${r.stderr}${r.stdout}`);
+      assert(r.stdout.includes("REHEARSAL. NOT FOR SENDING."), "the fork's numbers are from a pinned block, so they're marked not for sending");
       assert(!(r.stdout + r.stderr).includes(upstream), "the upstream URL reached the output");
       const q = JSON.parse(readFileSync(out, "utf8"));
       assert(BigInt(q.minNewOut) < BigInt(q.payout) && BigInt(q.minUsdcOut) < BigInt(q.usdcOut), "the margin is applied");
@@ -173,7 +175,7 @@ async function main() {
     // The printed minimums aren't decoration: past the truth by one unit, the real contract refuses.
     const blockNow = await client.getBlockNumber({ cacheTime: 0 });
     const out = join(tmp, "q0.json");
-    const r0 = spawnSync(process.execPath, [...TSX_NODE, "src/late-quote.ts", "--migration", mig, "--amount", (lateHeld / 50n).toString(), "--block", blockNow.toString(), "--slippage-bps", "0", "--json", out], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
+    const r0 = spawnSync(process.execPath, [...TSX_NODE, "src/late-quote.ts", "--rehearsal", "--migration", mig, "--amount", (lateHeld / 50n).toString(), "--block", blockNow.toString(), "--slippage-bps", "0", "--json", out], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
     assert(r0.status === 0, `zero-margin quote: ${r0.stderr}`);
     const q0 = JSON.parse(readFileSync(out, "utf8"));
     const deadline = (await client.getBlock()).timestamp + 600n;
@@ -186,6 +188,11 @@ async function main() {
     pass(`${label}: at a zero margin, minNewOut + 1 reverts and minNewOut passes`);
 
     // Refusals.
+    // R9-34: the fork's head is the pinned block's, hours or days old, so without --rehearsal late-quote refuses it (R9-18: over 60 s).
+    const unmarked = spawnSync(process.execPath, [...TSX_NODE, "src/late-quote.ts", "--migration", mig, "--amount", (lateHeld / 50n).toString(), "--block", blockNow.toString()], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
+    assert(unmarked.status === 2 && /seconds old/.test(unmarked.stderr + unmarked.stdout), `without --rehearsal a stale head must be refused (exit 2): exit ${unmarked.status}`);
+    assert(!(unmarked.stdout + unmarked.stderr).includes(upstream), "the upstream URL reached the output");
+    if (tokenBelowUsdc) pass("without --rehearsal, the pinned block's stale head is refused (exit 2)");
     const nothing = spawnSync(process.execPath, [...TSX_NODE, "src/late-quote.ts", "--migration", mig, "--amount", "0"], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
     assert(nothing.status === 1, "--amount 0 must be refused");
     if (tokenBelowUsdc) pass("--amount 0 is refused");

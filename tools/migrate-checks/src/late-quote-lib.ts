@@ -36,7 +36,7 @@ const BITMAP_OFFSET = 5n;
 
 export class LateQuoteRefused extends Error {}
 
-export const MAX_HEAD_AGE_SECONDS = 600n;
+export const MAX_HEAD_AGE_SECONDS = 60n;
 /**
  * Tools audit round 2, L-4: on Arc a quote for sending needs a fresh head, whatever --block says. It used to be checked only without
  * --block, so `--block <head>` on an hour-stale endpoint printed minimums from old state, labelled "(head)". --rehearsal output is
