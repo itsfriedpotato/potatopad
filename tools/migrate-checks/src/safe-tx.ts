@@ -139,7 +139,59 @@ export const SAFE_ABI = parseAbi([
 
 export type SafeCall = Pick<SafeTx, "to" | "value" | "data" | "operation" | "safeTxGas" | "baseGas" | "gasPrice" | "gasToken" | "refundReceiver">;
 
-export const plainCall = (to: Address, data: Hex, operation: number): SafeCall => ({ to, value: 0n, data, operation, safeTxGas: 0n, baseGas: 0n, gasPrice: 0n, gasToken: ZERO, refundReceiver: ZERO });
+export const plainCall = (to: Address, data: Hex, operation: number, safeTxGas = 0n): SafeCall => ({ to, value: 0n, data, operation, safeTxGas, baseGas: 0n, gasPrice: 0n, gasToken: ZERO, refundReceiver: ZERO });
+
+// ---- safeTxGas (M1.10, R9-09)
+//
+// With safeTxGas 0 and gasPrice 0, a Safe reverts the whole execTransaction when the inner call fails, so the nonce is not
+// used and the signed transaction stays executable by anyone until its own deadline: a replay at a moment of their choosing.
+// With safeTxGas > 0 the Safe requires gasleft() >= max(safeTxGas * 64 / 63, safeTxGas + 2,500) + 500 before it runs the
+// call (Safe 1.3.0+, so an executor cannot underfund it), and an inner failure emits ExecutionFailure and USES the nonce: the
+// signatures are spent, and the answer is to re-sign. The sale batch and the launch carry about 1.2x the gas measured on a fork.
+
+/** Arc's per-transaction gas cap. An outer execTransaction above it can't be mined, so neither can safeTxGas near it. */
+export const ARC_TX_GAS_CAP = 16_777_216n;
+/** What execTransaction itself needs beyond safeTxGas: signature checks, the event, the 64/63 rule. Kept free under the cap. */
+export const SAFE_EXEC_HEADROOM = 400_000n;
+/** The proposer's margin over the measured gas, and the least a verifier accepts against its own measurement. */
+export const SAFE_TX_GAS_MARGIN_BPS = 12_000n;
+export const SAFE_TX_GAS_MIN_BPS = 11_000n;
+
+export class SafeTxGasRefused extends Error {}
+
+/** safeTxGas for a call measured at `gasUsed` on a fork: ceil(1.2x), refused if the outer call would not fit Arc's cap. */
+export function safeTxGasFromMeasured(gasUsed: bigint): bigint {
+  if (gasUsed <= 0n) throw new SafeTxGasRefused(`the measured gas is ${gasUsed}; nothing was measured`);
+  const s = (gasUsed * SAFE_TX_GAS_MARGIN_BPS + 9_999n) / 10_000n;
+  if (s + SAFE_EXEC_HEADROOM > ARC_TX_GAS_CAP) throw new SafeTxGasRefused(`1.2x the measured ${gasUsed} gas is ${s}, and with the Safe's own ${SAFE_EXEC_HEADROOM} that is over Arc's ${ARC_TX_GAS_CAP} gas cap`);
+  return s;
+}
+
+/** Null when a stated safeTxGas is at least 1.1x what this signer measured and still fits Arc's cap; otherwise why not. */
+export function safeTxGasProblem(stated: bigint, measured: bigint): string | null {
+  if (stated === 0n) return "safeTxGas is 0. Then a failed inner call reverts the whole execution, the nonce stays unused, and the signed transaction can be replayed by anyone until its deadline. It must be about 1.2x the gas measured on a fork";
+  if (stated * 10_000n < measured * SAFE_TX_GAS_MIN_BPS) return `safeTxGas is ${stated}, under 1.1x the ${measured} gas this run measured. The call could run out of gas inside and use the nonce`;
+  if (stated + SAFE_EXEC_HEADROOM > ARC_TX_GAS_CAP) return `safeTxGas is ${stated}: with the Safe's own ${SAFE_EXEC_HEADROOM} that is over Arc's ${ARC_TX_GAS_CAP} gas cap, so no executor can mine it`;
+  return null;
+}
+
+/** keccak256("ExecutionFailure(bytes32,uint256)"), the same topic in Safe 1.3.0 and 1.4.1. */
+export const EXECUTION_FAILURE_TOPIC = "0x23428b18acfb3ea64b08dc0c1d296ea9c09702c09083ca5272e64d115b687d23" as Hex;
+/** keccak256("ExecutionSuccess(bytes32,uint256)"). */
+export const EXECUTION_SUCCESS_TOPIC = "0x442e715f626346e8c54381002da614f62bee8d27386535b2521ec8540898556e" as Hex;
+
+/**
+ * What a Safe execution's receipt means for the signers. "failed-inside": the Safe emitted ExecutionFailure, the nonce is used and
+ * the signatures are spent: RE-SIGN. "reverted": the outer transaction reverted, the nonce is unused, and the signed transaction is
+ * still live until its deadline. "success": ExecutionSuccess and nothing else.
+ */
+export function safeExecutionOutcome(receipt: { status: "success" | "reverted"; logs: ReadonlyArray<{ address: string; topics: readonly string[] }> }, safe: Address): "success" | "failed-inside" | "reverted" {
+  if (receipt.status !== "success") return "reverted";
+  const own = receipt.logs.filter((l) => l.address.toLowerCase() === safe.toLowerCase());
+  if (own.some((l) => l.topics[0]?.toLowerCase() === EXECUTION_FAILURE_TOPIC)) return "failed-inside";
+  if (own.some((l) => l.topics[0]?.toLowerCase() === EXECUTION_SUCCESS_TOPIC)) return "success";
+  return "reverted";
+}
 
 /** The hash the owners sign, from the Safe itself at the read block. Signers compare it to what their wallet shows. */
 export function readSafeTxHash(client: PublicClient, safe: Address, c: SafeCall, nonce: bigint, blockNumber?: bigint): Promise<Hex> {
