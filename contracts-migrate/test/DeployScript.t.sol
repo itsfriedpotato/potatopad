@@ -329,8 +329,8 @@ contract DeployScriptTest is Test {
         script.run();
     }
 
-    /// Six bounds, each tested one second outside (refused, with the exact error) and exactly on it (deployed).
-    /// Zero and a value above uint64 are refused too, so nothing truncates its way past a bound.
+    /// Six bounds, each tested one second outside (refused, with the exact error) and exactly on it (deployed; on Arc, refused by
+    /// the R9-08 pin instead). Zero and a value above uint64 are refused too, so nothing truncates its way past a bound.
     function _v3_bothSidesOfEveryBound(DeployArgusMigration s, uint256 chainId) internal {
         assertEq(block.chainid, chainId);
         _v3_oneParameter(s, "MIGRATE_DEPOSIT_DURATION", 1 days, 60 days);
@@ -349,14 +349,28 @@ contract DeployScriptTest is Test {
         uint256[2] memory allowed = [min, max];
         for (uint256 i; i < allowed.length; i++) {
             vm.setEnv(name, vm.toString(allowed[i]));
+            if (block.chainid == ARC_CHAIN_ID) {
+                // R9-08: on Arc the bounds themselves are refused too, by the pin.
+                vm.expectRevert(abi.encodeWithSelector(DeployArgusMigration.NotPinnedOnArc.selector, name, allowed[i], _arcPin(name)));
+                s.run();
+                continue;
+            }
             ArgusMigration m = s.run();
             uint256 applied = keccak256(bytes(name)) == keccak256("MIGRATE_DEPOSIT_DURATION")
                 ? m.depositDuration()
                 : keccak256(bytes(name)) == keccak256("MIGRATE_CLAIM_DURATION") ? m.claimDuration() : m.cancelGrace();
             assertEq(applied, allowed[i]);
         }
-        // Back to a value inside the bounds, so the next parameter's refusals are its own.
-        vm.setEnv(name, vm.toString(min));
+        // Back to a value the chain accepts, so the next parameter's refusals are its own.
+        vm.setEnv(name, vm.toString(block.chainid == ARC_CHAIN_ID ? _arcPin(name) : min));
+    }
+
+    function _arcPin(string memory name) internal pure returns (uint256) {
+        bytes32 n = keccak256(bytes(name));
+        if (n == keccak256("MIGRATE_DEPOSIT_DURATION")) return 1_209_600;
+        if (n == keccak256("MIGRATE_CLAIM_DURATION")) return 7_776_000;
+        if (n == keccak256("MIGRATE_CANCEL_GRACE")) return 2_592_000;
+        return 2_500;
     }
 
     /// _resetEnv sets the PRD defaults (14 days, 90 days, 30 days), so this deploys them through the real bounds.
@@ -405,5 +419,115 @@ contract DeployScriptTest is Test {
         vm.setEnv("MIGRATE_LATE_PENALTY_BPS", "65536");
         vm.expectRevert(abi.encodeWithSelector(DeployArgusMigration.ValueTooLarge.selector, "MIGRATE_LATE_PENALTY_BPS", 65536));
         script.run();
+    }
+}
+
+/// R9-08: the real script's checks, driven from a parsed Config, with the Arc pins pointed at mocks and chain 31337's expected
+/// addresses supplied in code. No vm.setEnv, so these may be separate test functions.
+contract DeployConfigHarness is DeployWithPinnedPortal {
+    address internal immutable _quote;
+    address internal immutable _pool;
+
+    constructor(address portal_, address safe_, address quote_, address pool_) DeployWithPinnedPortal(portal_, safe_) {
+        _quote = quote_;
+        _pool = pool_;
+    }
+
+    function deployConfig(Config memory c) external returns (ArgusMigration) {
+        return _deploy(c);
+    }
+
+    function _localExpected() internal view override returns (address, address, address) {
+        return (_quote, _pool, _portal);
+    }
+}
+
+/// R9-08: on Arc the four timing values are pinned to the PRD's (14 days, 90 days, 30 days, 2,500 bps). A value one off either
+/// way is refused by name on 5042; the exact value deploys; chain 31337 still takes any value inside ruling V3's bounds.
+contract DeployScriptArcPinsTest is Test {
+    uint256 internal constant ARC_CHAIN_ID = 5042;
+    address internal constant KAIRO = 0x3EAd4E80e9e5bC0e01682D7Ee74C4881b040D3EA;
+    address internal constant KAIRO_POOL = 0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db;
+    address internal constant ARC_USDC = 0x3600000000000000000000000000000000000000;
+    address internal constant ARC_PM = 0x8366a39CC670B4001A1121B8F6A443A643e40951;
+
+    DeployConfigHarness internal h;
+    address internal safe;
+    address internal arcPortal;
+
+    function setUp() public {
+        MockERC20 token = new MockERC20(18, 0);
+        MockERC20 usdc = new MockERC20(6, 0);
+        vm.etch(KAIRO, address(token).code);
+        vm.etch(ARC_USDC, address(usdc).code);
+        vm.etch(KAIRO_POOL, address(new MockSourcePool(KAIRO, ARC_USDC, 1e18)).code);
+        vm.etch(ARC_PM, hex"00");
+        safe = address(new MockWallet());
+        MockPortal p = new MockPortal(ARC_PM);
+        p.setLineControl(address(new MockLineControl(safe)));
+        arcPortal = address(p);
+        h = new DeployConfigHarness(arcPortal, safe, ARC_USDC, KAIRO_POOL);
+    }
+
+    function _config() internal view returns (DeployArgusMigration.Config memory c) {
+        c = DeployArgusMigration.Config({
+            oldToken: KAIRO,
+            owner: safe,
+            safe: safe,
+            quoteToken: ARC_USDC,
+            sourcePool: KAIRO_POOL,
+            portal: arcPortal,
+            depositDuration: 14 days,
+            claimDuration: 90 days,
+            latePenaltyBps: 2_500,
+            cancelGrace: 30 days,
+            deployer: address(0xDE91)
+        });
+    }
+
+    function _with(uint256 which, uint256 value) internal view returns (DeployArgusMigration.Config memory c) {
+        c = _config();
+        if (which == 0) c.depositDuration = value;
+        else if (which == 1) c.claimDuration = value;
+        else if (which == 2) c.cancelGrace = value;
+        else c.latePenaltyBps = value;
+    }
+
+    function _applied(ArgusMigration m, uint256 which) internal view returns (uint256) {
+        if (which == 0) return m.depositDuration();
+        if (which == 1) return m.claimDuration();
+        if (which == 2) return m.cancelGrace();
+        return m.latePenaltyBps();
+    }
+
+    function _pinned(uint256 which, string memory name, uint256 pin) internal {
+        vm.chainId(ARC_CHAIN_ID);
+        uint256[2] memory off = [pin - 1, pin + 1];
+        for (uint256 i; i < off.length; i++) {
+            vm.expectRevert(abi.encodeWithSelector(DeployArgusMigration.NotPinnedOnArc.selector, name, off[i], pin));
+            h.deployConfig(_with(which, off[i]));
+        }
+        assertEq(_applied(h.deployConfig(_with(which, pin)), which), pin, "the pinned value deploys on 5042");
+        // Another chain keeps ruling V3's bounds only: both off-by-one values are inside them, and deploy.
+        vm.chainId(31337);
+        for (uint256 i; i < off.length; i++) {
+            assertEq(_applied(h.deployConfig(_with(which, off[i])), which), off[i], "31337 takes a value inside V3");
+        }
+    }
+
+    function test_r9_08_arcPinsDepositDuration() public {
+        _pinned(0, "MIGRATE_DEPOSIT_DURATION", 1_209_600);
+    }
+
+    function test_r9_08_arcPinsClaimDuration() public {
+        _pinned(1, "MIGRATE_CLAIM_DURATION", 7_776_000);
+    }
+
+    function test_r9_08_arcPinsCancelGrace() public {
+        _pinned(2, "MIGRATE_CANCEL_GRACE", 2_592_000);
+    }
+
+    function test_r9_08_arcPinsLatePenaltyBps() public {
+        _pinned(3, "MIGRATE_LATE_PENALTY_BPS", 2_500);
     }
 }

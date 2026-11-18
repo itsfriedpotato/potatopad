@@ -33,6 +33,8 @@ interface IPortal9LineControl {
 ///         Ruling V3, on every chain including 31337: depositDuration 86400 to 5184000 s (1 to 60 days), claimDuration
 ///         2592000 to 31536000 s (30 to 365 days), cancelGrace 604800 to 7776000 s (7 to 90 days), both ends allowed.
 ///         The contract stays chain-agnostic and only refuses zero.
+///         R9-08, on Arc (5042) only: the four values must be exactly 1209600, 7776000, 2592000 and 2500 (NotPinnedOnArc).
+///         V3's bounds are checked first, so a value outside them is still refused as DurationOutOfBounds there.
 ///         cancelStale (PRD v1.0 ruling C5, still in force): once depositEnd + cancelGrace has passed and the migration is
 ///         still Open, ANYONE can cancel it. With the defaults that is day 44 after openDeposits (14 + 30). The Safe must
 ///         run withdrawDeposits (the bundled sale) before then, or the deposits go back to their owners.
@@ -63,12 +65,20 @@ contract DeployArgusMigration is Script {
     uint256 internal constant MIN_CANCEL_GRACE = 7 days;
     uint256 internal constant MAX_CANCEL_GRACE = 90 days;
 
+    // R9-08. On Arc the four timing values are the PRD's, exactly: a value inside V3's bounds can still be a typo (15 days, 2,600
+    // bps), and it is just as irreversible. Chain 5042 takes these and nothing else; other chains keep V3's bounds only.
+    uint256 internal constant ARC_DEPOSIT_DURATION = 1_209_600; // 14 days
+    uint256 internal constant ARC_CLAIM_DURATION = 7_776_000; // 90 days
+    uint256 internal constant ARC_CANCEL_GRACE = 2_592_000; // 30 days
+    uint256 internal constant ARC_LATE_PENALTY_BPS = 2_500;
+
     error OwnerIsNotTheSafe(address owner, address safe);
     error OwnerHasNoCode(address owner, uint256 chainId);
     error OldTokenHasNoCode(address oldToken);
     error LookalikeToken(address oldToken);
     error ValueTooLarge(string name, uint256 value);
     error DurationOutOfBounds(string name, uint256 value, uint256 min, uint256 max);
+    error NotPinnedOnArc(string name, uint256 value, uint256 pinned);
     error UnsupportedChain(uint256 chainId);
     error ExpectedAddressNotPinned(string name, uint256 chainId);
     error OwnerSafeNotPinned(address safe, address pinned);
@@ -110,6 +120,12 @@ contract DeployArgusMigration is Script {
         _requireWithin("MIGRATE_CLAIM_DURATION", c.claimDuration, MIN_CLAIM_DURATION, MAX_CLAIM_DURATION);
         _requireWithin("MIGRATE_CANCEL_GRACE", c.cancelGrace, MIN_CANCEL_GRACE, MAX_CANCEL_GRACE);
         if (c.latePenaltyBps > type(uint16).max) revert ValueTooLarge("MIGRATE_LATE_PENALTY_BPS", c.latePenaltyBps);
+        if (block.chainid == ARC_CHAIN_ID) {
+            _requirePinned("MIGRATE_DEPOSIT_DURATION", c.depositDuration, ARC_DEPOSIT_DURATION);
+            _requirePinned("MIGRATE_CLAIM_DURATION", c.claimDuration, ARC_CLAIM_DURATION);
+            _requirePinned("MIGRATE_CANCEL_GRACE", c.cancelGrace, ARC_CANCEL_GRACE);
+            _requirePinned("MIGRATE_LATE_PENALTY_BPS", c.latePenaltyBps, ARC_LATE_PENALTY_BPS);
+        }
 
         uint64 nonce = vm.getNonce(c.deployer);
         address predicted = vm.computeCreateAddress(c.deployer, nonce);
@@ -168,13 +184,7 @@ contract DeployArgusMigration is Script {
     }
 
     function _expected(address oldToken) private view returns (address quote, address pool, address portal) {
-        if (block.chainid == LOCAL_CHAIN_ID) {
-            return (
-                vm.envAddress("MIGRATE_EXPECTED_QUOTE_TOKEN"),
-                vm.envAddress("MIGRATE_EXPECTED_SOURCE_POOL"),
-                vm.envAddress("MIGRATE_EXPECTED_PORTAL")
-            );
-        }
+        if (block.chainid == LOCAL_CHAIN_ID) return _localExpected();
         if (block.chainid != ARC_CHAIN_ID) revert UnsupportedChain(block.chainid);
         if (oldToken != KAIRO) revert NoSourcePoolForOldToken(oldToken, block.chainid);
         portal = _arcPortal();
@@ -200,6 +210,16 @@ contract DeployArgusMigration is Script {
         return ARC_OWNER_SAFE;
     }
 
+    /// @dev Chain 31337's expected addresses, from the env. Virtual so a test harness can supply them without vm.setEnv,
+    ///      which is process-wide and races between test contracts.
+    function _localExpected() internal view virtual returns (address quote, address pool, address portal) {
+        return (
+            vm.envAddress("MIGRATE_EXPECTED_QUOTE_TOKEN"),
+            vm.envAddress("MIGRATE_EXPECTED_SOURCE_POOL"),
+            vm.envAddress("MIGRATE_EXPECTED_PORTAL")
+        );
+    }
+
     /// vm.envOr(name, uint256) silently returns its default for a value it cannot parse (measured on forge 1.7.1), so
     /// `180d` would deploy 90 days. Read as text and parse strictly. A value that is not a number reverts. Unset, empty,
     /// whitespace-only and non-UTF-8 values all reach the default (measured), so every default used is logged by name.
@@ -210,6 +230,10 @@ contract DeployArgusMigration is Script {
             return defaultValue;
         }
         return vm.parseUint(text);
+    }
+
+    function _requirePinned(string memory name, uint256 value, uint256 pinned) private pure {
+        if (value != pinned) revert NotPinnedOnArc(name, value, pinned);
     }
 
     function _requireWithin(string memory name, uint256 value, uint256 min, uint256 max) private pure {

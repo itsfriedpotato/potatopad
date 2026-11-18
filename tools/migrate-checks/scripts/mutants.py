@@ -150,7 +150,20 @@ M1_3 = [
     (D, "R-13 unpinned portal allowed", 'if (portal == address(0)) revert ExpectedAddressNotPinned("portal", block.chainid);', ""),
 ]
 
-GROUPS = [("M1", M1), ("M1.1", M1_1), ("M1.3", M1_3)]
+# R9-08 (M1.10): the four timing values are pinned on Arc. Killed by test/DeployScript.t.sol's DeployScriptArcPinsTest.
+M1_10 = []
+for n, v in [("ARC_DEPOSIT_DURATION", "1_209_600"), ("ARC_CLAIM_DURATION", "7_776_000"), ("ARC_CANCEL_GRACE", "2_592_000"), ("ARC_LATE_PENALTY_BPS", "2_500")]:
+    for d in ("- 1", "+ 1"):
+        M1_10.append((D, f"R9-08 {n} {d}", f"{n} = {v};", f"{n} = {v} {d};"))
+for env, field, pin in [("MIGRATE_DEPOSIT_DURATION", "depositDuration", "ARC_DEPOSIT_DURATION"), ("MIGRATE_CLAIM_DURATION", "claimDuration", "ARC_CLAIM_DURATION"), ("MIGRATE_CANCEL_GRACE", "cancelGrace", "ARC_CANCEL_GRACE"), ("MIGRATE_LATE_PENALTY_BPS", "latePenaltyBps", "ARC_LATE_PENALTY_BPS")]:
+    M1_10.append((D, f"R9-08 drop pin {env}", f'_requirePinned("{env}", c.{field}, {pin});', ""))
+M1_10 += [
+    (D, "R9-08 pins off Arc", "if (block.chainid == ARC_CHAIN_ID) {\n            _requirePinned", "if (block.chainid != ARC_CHAIN_ID) {\n            _requirePinned"),
+    (D, "R9-08 pin != to <", "if (value != pinned)", "if (value < pinned)"),
+    (D, "R9-08 pin != to >", "if (value != pinned)", "if (value > pinned)"),
+]
+
+GROUPS = [("M1", M1), ("M1.1", M1_1), ("M1.3", M1_3), ("M1.10", M1_10)]
 
 
 def run(workdir, env, args):
