@@ -1,13 +1,14 @@
 /**
  * AA2: the arithmetic and refusals of the bundled sale, with no I/O, so they can be unit tested. bundle-sell.ts reads the chain and
- * calls these. The sale's floor is sell-floor's own math (W3). The 5% limit stays (AA2).
+ * calls these. The sale's floor is sell-floor's own math (W3): 1% below what the pool pays at the read block. M1.10 R9-04 (M's
+ * ruling, 2026-11-18) removed the 5% check against the snapshot block and an hour earlier.
  */
 import { decodeFunctionData, encodeFunctionData, getAddress, parseAbi, type Address, type Hex } from "viem";
 import { checkSale, decodeMultiSendLegs, type LaunchLog } from "./own-launch.js";
-import { encodeMultiSend, MULTI_SEND_CODE, parseSafeTxFile, refundProblem, type SafeCall } from "./safe-tx.js";
+import { encodeMultiSend, MULTI_SEND_CODE, parseSafeTxFile, refundProblem, safeTxGasProblem, type SafeCall, type safeExecutionOutcome } from "./safe-tx.js";
 import { repeatedJsonKey } from "./safe-modules.js";
 
-export type BundleCode = "WRONG_PHASE" | "DEPOSIT_WINDOW_OPEN" | "NOTHING_TO_WITHDRAW" | "MULTISEND_NOT_CANONICAL" | "SAFE_HOLDS_KAIRO" | "NOT_A_SAFE" | "MIGRATION" | "POOL" | "STALE" | "LAUNCH_NOT_READY" | "VERIFY_MISMATCH" | "FLOOR_TOO_WIDE";
+export type BundleCode = "WRONG_PHASE" | "DEPOSIT_WINDOW_OPEN" | "NOTHING_TO_WITHDRAW" | "MULTISEND_NOT_CANONICAL" | "SAFE_HOLDS_KAIRO" | "NOT_A_SAFE" | "MIGRATION" | "POOL" | "STALE" | "LAUNCH_NOT_READY" | "VERIFY_MISMATCH" | "FLOOR_TOO_WIDE" | "SAFE_TX_GAS";
 
 export class BundleRefused extends Error {
   constructor(
@@ -24,6 +25,9 @@ export const BUNDLE_ROUTER = parseAbi(["function multicall(uint256 deadline, byt
 const MULTI_SEND = parseAbi(["function multiSend(bytes transactions) payable"]);
 
 export const PHASE_OPEN = 1;
+
+/** M1.10 R9-18: a head older than this isn't the current block, in bundle-sell and sell-floor alike. --block may lag about 60 s too. */
+export const MAX_HEAD_AGE_SECONDS = 60n;
 
 /** R-3: withdrawDeposits needs Open and a window that's over (contracts-migrate/src/ArgusMigration.sol:285-286). */
 export function checkWithdrawable(a: { phase: number; depositEnd: bigint; blockTimestamp: bigint; withdrawable: bigint; totalDeposited: bigint }): void {
@@ -97,16 +101,29 @@ export interface BundleLeg {
 }
 
 export function bundleLegs(p: BundleParts): BundleLeg[] {
+  return [{ to: p.migration, data: encodeFunctionData({ abi: BUNDLE_MIGRATION, functionName: "withdrawDeposits", args: [p.safe] }), what: `withdrawDeposits(to ${p.safe})` }, ...saleLegs(p)];
+}
+
+export type SaleParts = Omit<BundleParts, "migration">;
+
+/**
+ * The approval and the sale alone: bundle-sell's last two legs. sell-floor signs these as one batch when the migration is already
+ * Withdrawn (M1.10 R9-18), so an approval can't be left standing without its sale. sqrtPriceLimitX96 is 0, "no limit": a real
+ * limit would let the swap stop part way, still clear minOut, and leave KAIRO in the Safe.
+ */
+export function saleLegs(p: SaleParts): BundleLeg[] {
   return [
-    { to: p.migration, data: encodeFunctionData({ abi: BUNDLE_MIGRATION, functionName: "withdrawDeposits", args: [p.safe] }), what: `withdrawDeposits(to ${p.safe})` },
     { to: p.kairo, data: encodeFunctionData({ abi: BUNDLE_ERC20, functionName: "approve", args: [p.router, p.amount] }), what: `approve(spender ${p.router} SwapRouter02, amount ${p.amount})` },
     { to: p.router, data: encodeFunctionData({ abi: BUNDLE_ROUTER, functionName: "multicall", args: [p.deadline, [encodeFunctionData({ abi: BUNDLE_ROUTER, functionName: "exactInputSingle", args: [{ tokenIn: p.kairo, tokenOut: p.usdc, fee: p.fee, recipient: p.safe, amountIn: p.amount, amountOutMinimum: p.minOut, sqrtPriceLimitX96: 0n }] })]] }), what: `multicall(deadline ${p.deadline}, [exactInputSingle((tokenIn ${p.kairo}, tokenOut ${p.usdc}, fee ${p.fee}, recipient ${p.safe}, amountIn ${p.amount}, amountOutMinimum ${p.minOut}, sqrtPriceLimitX96 0))])` },
   ];
 }
 
-/** The one Safe transaction: a DELEGATECALL to the MultiSend, no value, no refund. */
-export function bundleCall(multiSend: Address, legs: readonly BundleLeg[]): SafeCall {
-  return { to: multiSend, value: 0n, data: encodeFunctionData({ abi: MULTI_SEND, functionName: "multiSend", args: [encodeMultiSend(legs)] }), operation: 1, safeTxGas: 0n, baseGas: 0n, gasPrice: 0n, gasToken: "0x0000000000000000000000000000000000000000", refundReceiver: "0x0000000000000000000000000000000000000000" };
+/**
+ * The one Safe transaction: a DELEGATECALL to the MultiSend, no value, no refund. M1.10 R9-09: what's signed carries safeTxGas,
+ * safeTxGasFromMeasured of the batch's measured gas, so a failure inside uses the nonce. 0 is only for the measuring run.
+ */
+export function bundleCall(multiSend: Address, legs: readonly BundleLeg[], safeTxGas = 0n): SafeCall {
+  return { to: multiSend, value: 0n, data: encodeFunctionData({ abi: MULTI_SEND, functionName: "multiSend", args: [encodeMultiSend(legs)] }), operation: 1, safeTxGas, baseGas: 0n, gasPrice: 0n, gasToken: "0x0000000000000000000000000000000000000000", refundReceiver: "0x0000000000000000000000000000000000000000" };
 }
 
 // ---- verifying someone else's batch
@@ -116,6 +133,8 @@ export interface GivenBundle {
   nonce: bigint | null;
   /** The file's own bytes, when it's a flat transaction: what would really be signed. */
   data: Hex | null;
+  /** The flat file's safeTxGas (0 when it states none). Null for a builder export, which has no such field. */
+  safeTxGas: bigint | null;
   legs: ReadonlyArray<{ to: Address; data: Hex }>;
 }
 
@@ -134,7 +153,7 @@ export function parseGivenBundle(text: string, ctx: { chainId: number; safe: Add
     return no("the file isn't JSON");
   }
   if (Array.isArray(o.transactions)) {
-    return { multiSend: null, nonce: null, data: null, legs: o.transactions.map((t) => {
+    return { multiSend: null, nonce: null, data: null, safeTxGas: null, legs: o.transactions.map((t) => {
       const one = parseSafeTxFile(JSON.stringify({ ...o, transactions: [t] }), ctx);
       if (one.operation !== 0 || one.value !== 0n) no("a builder leg isn't a CALL of no value");
       return { to: one.to, data: one.data };
@@ -145,7 +164,6 @@ export function parseGivenBundle(text: string, ctx: { chainId: number; safe: Add
   if (t.value !== 0n) no(`the value is ${t.value}, and native value is USDC on Arc`);
   const refunds = refundProblem(t);
   if (refunds) no(refunds);
-  if (t.safeTxGas !== 0n) no(`safeTxGas is ${t.safeTxGas}. It must be 0`);
   let packed: Hex;
   try {
     packed = decodeFunctionData({ abi: MULTI_SEND, data: t.data }).args[0];
@@ -154,7 +172,28 @@ export function parseGivenBundle(text: string, ctx: { chainId: number; safe: Add
   }
   const legs = decodeMultiSendLegs(packed);
   if (!legs || legs.some((l) => l.operation !== 0 || l.value !== 0n)) return no("the MultiSend's legs don't parse, or one isn't a CALL of no value");
-  return { multiSend: t.to, nonce: t.nonce, data: t.data, legs };
+  return { multiSend: t.to, nonce: t.nonce, data: t.data, safeTxGas: t.safeTxGas, legs };
+}
+
+/**
+ * M1.10 R9-09: the safeTxGas a co-signer checks and hashes. A flat file states it. A Transaction Builder export has no field for it, so
+ * the signer passes what the proposer printed, --safe-tx-gas, and sets that in their wallet. Never both, so the two can't disagree.
+ */
+export function statedSafeTxGas(fromFile: bigint | null, flag: bigint | undefined): bigint {
+  if (fromFile !== null && flag !== undefined) throw new BundleRefused("VERIFY_MISMATCH", `the flat file states safeTxGas ${fromFile}, so --safe-tx-gas isn't taken: the file is what's signed`);
+  if (fromFile === null && flag === undefined) throw new BundleRefused("VERIFY_MISMATCH", "a Transaction Builder file has no safeTxGas field. Pass the proposer's printed safeTxGas with --safe-tx-gas, and set exactly that in your wallet before signing");
+  const stated = fromFile ?? flag!;
+  // Refused before anything is simulated: with 0 a failed batch reverts whole and stays replayable, and over the cap nobody can mine it.
+  // Measured 0 here, so only those two can fire: the 1.1x rule waits for this signer's own measurement.
+  const problem = safeTxGasProblem(stated, 0n);
+  if (problem) throw new BundleRefused("SAFE_TX_GAS", problem);
+  return stated;
+}
+
+/** The stated safeTxGas against this signer's own measurement on a fork: at least 1.1x it, under Arc's cap, never 0. */
+export function checkSafeTxGas(stated: bigint, measured: bigint): void {
+  const problem = safeTxGasProblem(stated, measured);
+  if (problem) throw new BundleRefused("SAFE_TX_GAS", problem);
 }
 
 /**
@@ -162,13 +201,22 @@ export function parseGivenBundle(text: string, ctx: { chainId: number; safe: Add
  * else in it can differ: legs, order, recipient, router, pool fee, and the approval's amount against the sale's. Callers judge those three against the read block.
  */
 export function decodeGivenBundle(legs: GivenBundle["legs"], expected: Omit<BundleParts, "amount" | "minOut" | "deadline">): { amount: bigint; minOut: bigint; deadline: bigint } {
+  return decodeGiven(legs, 3, (t) => bundleLegs({ ...expected, ...t }));
+}
+
+/** The same for sell-floor's two legs: the approval and the sale, with nothing before them. */
+export function decodeGivenSale(legs: GivenBundle["legs"], expected: Omit<SaleParts, "amount" | "minOut" | "deadline">): { amount: bigint; minOut: bigint; deadline: bigint } {
+  return decodeGiven(legs, 2, (t) => saleLegs({ ...expected, ...t }));
+}
+
+function decodeGiven(legs: GivenBundle["legs"], count: number, rebuild: (t: { amount: bigint; minOut: bigint; deadline: bigint }) => BundleLeg[]): { amount: bigint; minOut: bigint; deadline: bigint } {
   const no = (why: string) => new BundleRefused("VERIFY_MISMATCH", why);
-  if (legs.length !== 3) throw no(`the batch has ${legs.length} legs, and this is three`);
+  if (legs.length !== count) throw no(`the batch has ${legs.length} legs, and this is ${count === 3 ? "three" : "two"}`);
   let amount: bigint;
   let minOut: bigint;
   let deadline: bigint;
   try {
-    const call = decodeFunctionData({ abi: BUNDLE_ROUTER, data: legs[2].data });
+    const call = decodeFunctionData({ abi: BUNDLE_ROUTER, data: legs[count - 1].data });
     if (call.functionName !== "multicall") throw new Error("not multicall");
     const [d, inner] = call.args as readonly [bigint, readonly Hex[]];
     if (inner.length !== 1) throw new Error("not one call");
@@ -179,9 +227,9 @@ export function decodeGivenBundle(legs: GivenBundle["legs"], expected: Omit<Bund
     minOut = params.amountOutMinimum;
     deadline = d;
   } catch {
-    throw no("the third leg isn't the router's multicall(deadline, [exactInputSingle])");
+    throw no(`the last leg isn't the router's multicall(deadline, [exactInputSingle])`);
   }
-  const want = bundleLegs({ ...expected, amount, minOut, deadline });
+  const want = rebuild({ amount, minOut, deadline });
   want.forEach((l, i) => {
     if (l.to !== getAddress(legs[i].to) || l.data.toLowerCase() !== legs[i].data.toLowerCase()) throw no(`leg ${i + 1} isn't what this migration's sale must be. Expected ${l.what} to ${l.to}`);
   });
@@ -250,10 +298,23 @@ export function checkBundleEnd(e: BundleEnd, w: { amount: bigint; withdrawn?: bi
   if (e.allowanceLeft !== 0n) throw new BundleSimFailed("SIM_ALLOWANCE", `the router keeps an allowance of ${e.allowanceLeft} KAIRO`);
 }
 
-/** With the floor one raw unit above what the pool pays, the whole batch must revert, leaving everything as it was. */
-export function checkAtomic(a: { reverted: boolean; phaseBefore: number; phaseAfter: number; contractBefore: bigint; contractAfter: bigint; safeUsdcBefore: bigint; safeUsdcAfter: bigint; safeKairoBefore: bigint; safeKairoAfter: bigint }): void {
-  if (!a.reverted) throw new BundleSimFailed("SIM_NOT_ATOMIC", "with minOut above what the pool pays, the batch still succeeded");
+/**
+ * With the floor one raw unit above what the pool pays and the batch's own safeTxGas, the batch must fail inside (M1.10 R9-09): the
+ * Safe emits ExecutionFailure and uses the nonce, so the same signatures can't be executed again, and nothing else moves.
+ */
+export function checkAtomic(a: { outcome: ReturnType<typeof safeExecutionOutcome>; nonceBefore: bigint; nonceAfter: bigint; phaseBefore: number; phaseAfter: number; contractBefore: bigint; contractAfter: bigint; safeUsdcBefore: bigint; safeUsdcAfter: bigint; safeKairoBefore: bigint; safeKairoAfter: bigint }): void {
+  if (a.outcome === "success") throw new BundleSimFailed("SIM_NOT_ATOMIC", "with minOut above what the pool pays, the batch still succeeded");
+  if (a.outcome !== "failed-inside") throw new BundleSimFailed("SIM_NOT_ATOMIC", "with minOut above what the pool pays and the batch's safeTxGas, the whole execution reverted instead of failing inside: the nonce stayed unused, so the signed batch would stay replayable");
+  if (a.nonceAfter !== a.nonceBefore + 1n) throw new BundleSimFailed("SIM_NOT_ATOMIC", `the failed batch took the Safe's nonce from ${a.nonceBefore} to ${a.nonceAfter}, not up by one`);
   if (a.phaseAfter !== a.phaseBefore || a.contractAfter !== a.contractBefore || a.safeUsdcAfter !== a.safeUsdcBefore || a.safeKairoAfter !== a.safeKairoBefore) throw new BundleSimFailed("SIM_NOT_ATOMIC", `the batch reverted but moved something: phase ${a.phaseBefore} to ${a.phaseAfter}, contract ${a.contractBefore} to ${a.contractAfter}, Safe USDC ${a.safeUsdcBefore} to ${a.safeUsdcAfter}, Safe KAIRO ${a.safeKairoBefore} to ${a.safeKairoAfter}`);
+}
+
+/** sell-floor's batch, after it ran: exactly the amount sold out of the Safe, exactly the V3 math paid in, no allowance left. */
+export function checkSaleEnd(e: { safeKairoBefore: bigint; safeKairoAfter: bigint; amount: bigint; safeUsdcGain: bigint; minOut: bigint; expectedOut: bigint; allowanceLeft: bigint }): void {
+  if (e.safeKairoAfter !== e.safeKairoBefore - e.amount) throw new BundleSimFailed("SIM_KAIRO", `the Safe went from ${e.safeKairoBefore} to ${e.safeKairoAfter} KAIRO, and the batch sells ${e.amount}`);
+  if (e.safeUsdcGain < e.minOut) throw new BundleSimFailed("SIM_USDC", `the Safe gained ${e.safeUsdcGain} raw USDC, below minOut ${e.minOut}`);
+  if (e.safeUsdcGain !== e.expectedOut) throw new BundleSimFailed("SIM_USDC", `the Safe gained ${e.safeUsdcGain} raw USDC, and the V3 math said ${e.expectedOut}. minOut came from a wrong number`);
+  if (e.allowanceLeft !== 0n) throw new BundleSimFailed("SIM_ALLOWANCE", `the router keeps an allowance of ${e.allowanceLeft} KAIRO`);
 }
 
 /** The bundle's receipt must be what plan-step10 will accept as --sale-tx at step 9. Returns the USDC it paid. */

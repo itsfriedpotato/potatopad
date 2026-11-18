@@ -1,13 +1,17 @@
 /**
  * AA2: holds bundle-sell to real swaps. On arc-anvil's fork of Arc: real KAIRO and its pool, a deployed ArgusMigration, real Safes. The
  * printed batch is sent through the Safe's real execTransaction, with its owners' approvals. Everything goes to the local fork.
+ *
+ * M1.10: R9-04, the 5% below-reference check is gone, and its two flags are refused as unknown. R9-09, the batch carries safeTxGas
+ * ceil(1.2x) its measured gas: a sale that fails inside uses the nonce (ExecutionFailure), and the same signed batch can't run again.
  */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { encodeDeployData, encodeFunctionData, getAddress, parseAbi, type Abi, type Address, type Hex } from "viem";
 import { checkSale } from "../src/own-launch.js";
-import { parseSafeTxFile, type SafeCall } from "../src/safe-tx.js";
+import { execThroughSafe } from "../src/fork-sim.js";
+import { parseSafeTxFile, safeExecutionOutcome, safeTxGasFromMeasured, type SafeCall } from "../src/safe-tx.js";
 import { assert, DEPLOYER, ERC20, HOLDER, KAIRO, KAIRO_POOL, MIG, ROUTER, SAFE_ABI, SAFE_L2_130, SAFE_L2_150, startRig, endRig } from "./arc-rig.js";
 import { USDC } from "./portal9-line.js";
 
@@ -22,7 +26,7 @@ async function main() {
   const safe = r.firstSafe;
   const phaseOf = (mig: Address) => client.readContract({ address: mig, abi: M_READ, functionName: "phase" });
   const { mig, deployTx, deposit } = await r.newOpenMigration(safe);
-  const args = (m: Address, s: Address, d: Hex, extra: string[] = []) => ["--migration", m, "--safe", s, "--portal", portal, "--migration-deploy-tx", d, "--recent-reference-blocks", "1", ...extra];
+  const args = (m: Address, s: Address, d: Hex, extra: string[] = []) => ["--migration", m, "--safe", s, "--portal", portal, "--migration-deploy-tx", d, ...extra];
   const refused = (res: ReturnType<typeof tool>, what: string, code: string) => assert(res.status === 2 && res.stderr.includes(code), `${what}: exit ${res.status}, wanted 2 and ${code}. ${res.stderr}${res.stdout.slice(0, 400)}`);
 
   // ---- refusals
@@ -74,47 +78,98 @@ async function main() {
   await r.raw("evm_revert", [id]);
   pass("a stranger's KAIRO already in the Safe: SAFE_HOLDS_KAIRO, and the exact statement passes");
 
-  // ---- a sell ahead of the read, past the 5% limit
+  // ---- R9-04 (M's ruling): no check against an earlier price, and its flags are gone
+  for (const flag of ["--recent-reference-blocks", "--ack-below-reference-bps"]) {
+    const gone = tool("bundle-sell", args(mig, safe, deployTx, [flag, "1"]));
+    assert(gone.status === 1 && gone.stderr.includes(`Unknown option '${flag}'`), `${flag}: exit ${gone.status}, ${gone.stderr.slice(0, 300)}`);
+  }
+  pass("R9-04: --recent-reference-blocks and --ack-below-reference-bps are refused as unknown options, exit 1");
   id = (await r.raw("evm_snapshot", [])) as Hex;
   await r.whaleSells(13n * 10n ** 24n);
-  const below = tool("bundle-sell", args(mig, safe, deployTx));
-  refused(below, "a sell ahead of the read", "BELOW_REFERENCE");
+  const belowJson = join(tmp, "below.json");
+  const below = tool("bundle-sell", args(mig, safe, deployTx, ["--json", belowJson]));
+  assert(below.status === 0 && !below.stdout.includes("Reference:") && below.stdout.includes("Nothing here compares this price with an earlier one"), `a sell ahead of the read: exit ${below.status}, ${below.stderr.slice(0, 300)}`);
+  const afterSell = JSON.parse(readFileSync(belowJson, "utf8"));
+  assert(BigInt(afterSell.minOut) === (BigInt(afterSell.expectedOut) * 9_900n) / 10_000n, "the floor is 1% below the current pool");
   await r.raw("evm_revert", [id]);
-  pass("a large sell ahead of the read: BELOW_REFERENCE, so the 5% limit stands");
+  pass(`R9-04: a 13M sell ahead of the read is no longer refused: exit 0, minOut ${afterSell.minOut}, 1% below the pool as it now is, and the output says no earlier price is checked`);
 
   // ---- the happy path
   const jsonPath = join(tmp, "bundle.json");
   const builderPath = join(tmp, "builder.json");
-  const happy = tool("bundle-sell", args(mig, safe, deployTx, ["--json", jsonPath, "--builder-json", builderPath]));
+  const flatPath = join(tmp, "flat.json");
+  const happy = tool("bundle-sell", args(mig, safe, deployTx, ["--json", jsonPath, "--builder-json", builderPath, "--flat-json", flatPath]));
   assert(happy.status === 0, `the good batch should pass: exit ${happy.status}, ${happy.stderr}${happy.stdout}`);
   assert(!happy.stdout.includes("NOT PINNED") && happy.stdout.includes("Pinned (PRD v1.9 DD2)") && happy.stdout.includes("modules (DD3)"), "DD2/DD3: the pins and the module set are printed, and nothing says unpinned");
-  assert(happy.stdout.includes("NOT FOR SIGNING"), "a shortened reference must print NOT FOR SIGNING");
+  assert(!happy.stdout.includes("NOT FOR SIGNING"), "nothing is weakened any more, so nothing says NOT FOR SIGNING");
   const out = JSON.parse(readFileSync(jsonPath, "utf8"));
+  const safeTxGas = BigInt(out.safeTxGas);
+  assert(safeTxGas > 0n && safeTxGas === safeTxGasFromMeasured(BigInt(out.measuredGas)), `R9-09: safeTxGas ${out.safeTxGas} isn't ceil(1.2x) the measured ${out.measuredGas}`);
+  assert(happy.stdout.includes(`safeTxGas ${safeTxGas}; baseGas 0, gasPrice 0`) && happy.stdout.includes("IT HAS NO safeTxGas FIELD") && happy.stdout.includes(`set safeTxGas to exactly ${safeTxGas}`) && happy.stdout.includes("THE NONCE IS USED AND THE SIGNATURES ARE SPENT: RE-SIGN"), "R9-09: the output must state the safeTxGas, what to set in the wallet for the builder file, and that an ExecutionFailure means re-sign");
+  const flatOut = JSON.parse(readFileSync(flatPath, "utf8"));
+  assert(flatOut.safeTxGas === out.safeTxGas && flatOut.data === out.data && flatOut.operation === 1, "the flat file carries the batch and its safeTxGas");
   assert(getAddress(out.multiSend) === CALL_ONLY_141 && out.operation === 1, "the batch should be a DELEGATECALL to Safe's 1.4.1 CallOnly");
   assert(out.legs.length === 3, "three legs");
   const builder = JSON.parse(readFileSync(builderPath, "utf8"));
   assert(builder.transactions.length === 3 && builder.transactions.every((t: { value: string; contractMethod: unknown; data: string }, i: number) => t.value === "0" && t.contractMethod === null && t.data === out.legs[i].data), "the builder JSON must carry the same three legs");
-  pass(`the batch: MultiSendCallOnly, three legs, minOut ${out.minOut}, ${out.belowReferenceBps} bps below the reference, 2 of 2 owners`);
-  const batch: SafeCall = { to: out.multiSend, value: 0n, data: out.data, operation: 1, safeTxGas: 0n, baseGas: 0n, gasPrice: 0n, gasToken: "0x0000000000000000000000000000000000000000", refundReceiver: "0x0000000000000000000000000000000000000000" };
+  pass(`the batch: MultiSendCallOnly, three legs, minOut ${out.minOut}; R9-09: measured ${out.measuredGas} gas on the fork, safeTxGas ${out.safeTxGas}, in the flat file and stated for the builder file`);
+  console.log(`       MEASURED: the sale batch's execTransaction used ${out.measuredGas} gas on the fork (amount ${out.amount} raw KAIRO); safeTxGas ${out.safeTxGas}`);
+  const batch: SafeCall = { to: out.multiSend, value: 0n, data: out.data, operation: 1, safeTxGas, baseGas: 0n, gasPrice: 0n, gasToken: "0x0000000000000000000000000000000000000000", refundReceiver: "0x0000000000000000000000000000000000000000" };
 
   // ---- the printed hash is the Safe's own
   const nonce = await client.readContract({ address: safe, abi: SAFE_ABI, functionName: "nonce" });
-  const hash = await client.readContract({ address: safe, abi: SAFE_ABI, functionName: "getTransactionHash", args: [batch.to, 0n, batch.data, 1, 0n, 0n, 0n, batch.gasToken, batch.refundReceiver, nonce] });
+  const hash = await client.readContract({ address: safe, abi: SAFE_ABI, functionName: "getTransactionHash", args: [batch.to, 0n, batch.data, 1, safeTxGas, 0n, 0n, batch.gasToken, batch.refundReceiver, nonce] });
   assert(hash === out.safeTxHash, "the printed safeTxHash isn't the Safe's own");
-  pass("the printed safeTxHash is the one the Safe computes for this nonce");
+  pass("the printed safeTxHash is the one the Safe computes for this nonce, with this safeTxGas");
 
-  // ---- min-out: a real sell after the read, past the 1% floor, takes the whole batch down
+  // ---- R9-09: every other signer's --verify-tx re-measures, and the safeTxGas must be stated
+  // The tool's own fork has dropped its connection now and then (exit 1, "HTTP request failed", details "fetch failed"): an
+  // infrastructure failure, not a verdict, so it is run once more and the retry is printed. A refusal (exit 2) is never retried.
+  const verify = (file: string, extra: string[] = []) => {
+    const once = () => tool("bundle-sell", args(mig, safe, deployTx, ["--verify-tx", file, ...extra]));
+    const first = once();
+    if (first.status !== 1 || !first.stderr.includes("fetch failed")) return first;
+    console.log("       (the tool's local fork dropped its connection, fetch failed: run once more)");
+    return once();
+  };
+  const writeFile = (name: string, o: unknown) => {
+    const path = join(tmp, name);
+    writeFileSync(path, JSON.stringify(o));
+    return path;
+  };
+  const good = verify(flatPath);
+  assert(good.status === 0 && good.stdout.includes(out.safeTxHash) && good.stdout.includes(`the file's, and at least 1.1x`), `the flat file: exit ${good.status}, ${good.stderr.slice(0, 300)}`);
+  const viaBuilder = verify(builderPath, ["--safe-tx-gas", out.safeTxGas]);
+  assert(viaBuilder.status === 0 && viaBuilder.stdout.includes(out.safeTxHash), `the builder file with --safe-tx-gas: exit ${viaBuilder.status}, ${viaBuilder.stderr.slice(0, 300)}`);
+  refused(verify(builderPath), "the builder file with no --safe-tx-gas", "VERIFY_MISMATCH");
+  refused(verify(flatPath, ["--safe-tx-gas", out.safeTxGas]), "the flat file and --safe-tx-gas", "VERIFY_MISMATCH");
+  refused(verify(writeFile("gas0.json", { ...flatOut, safeTxGas: "0" })), "safeTxGas 0", "SAFE_TX_GAS");
+  const noGas: Record<string, unknown> = { ...flatOut };
+  delete noGas.safeTxGas;
+  refused(verify(writeFile("gas-none.json", noGas)), "a flat file with no safeTxGas", "SAFE_TX_GAS");
+  refused(verify(writeFile("gas-low.json", { ...flatOut, safeTxGas: (BigInt(out.measuredGas) / 2n).toString() })), "half the measured gas", "SAFE_TX_GAS");
+  refused(verify(writeFile("gas-cap.json", { ...flatOut, safeTxGas: "16377217" })), "over Arc's cap", "SAFE_TX_GAS");
+  const other = verify(writeFile("gas-other.json", { ...flatOut, safeTxGas: (safeTxGas + 1n).toString() }));
+  assert(other.status === 0 && !other.stdout.includes(out.safeTxHash), "a different but sufficient safeTxGas is a different safeTxHash, which the signers' comparison catches");
+  pass("R9-09 --verify-tx: the flat file and the builder file with --safe-tx-gas give the proposer's hash; no --safe-tx-gas, both, 0, none stated, half the measured gas and over the cap are refused; any other value is another hash");
+
+  // ---- R9-09, min-out: a real sell after the read, past the 1% floor. The signed batch fails inside, uses the nonce, and can't run again.
   id = (await r.raw("evm_snapshot", [])) as Hex;
   await r.whaleSells(13n * 10n ** 24n);
   const usdcBefore = await balance(USDC, safe);
   const contractBefore = await balance(KAIRO, mig);
-  const nonceBefore = await client.readContract({ address: safe, abi: SAFE_ABI, functionName: "nonce" });
-  const failed = await r.safeCall(safe, batch);
-  assert(failed.status === "reverted", "the batch should revert when the sale pays under minOut");
-  assert((await phaseOf(mig)) === 1 && (await balance(KAIRO, mig)) === contractBefore && (await balance(KAIRO, safe)) === 0n && (await balance(USDC, safe)) === usdcBefore, "a reverted batch must move nothing");
-  assert((await client.readContract({ address: safe, abi: SAFE_ABI, functionName: "nonce" })) === nonceBefore, "a reverted execution shouldn't use the nonce");
+  const nonceOf = () => client.readContract({ address: safe, abi: SAFE_ABI, functionName: "nonce" });
+  const nonceBefore = await nonceOf();
+  const failed = await execThroughSafe(r.raw, client, safe, batch);
+  assert(failed.receipt.status === "success" && safeExecutionOutcome(failed.receipt, safe) === "failed-inside", "the sale paying under minOut must fail inside: ExecutionFailure");
+  assert((await nonceOf()) === nonceBefore + 1n, "an ExecutionFailure must use the nonce");
+  const unmoved = async () => (await phaseOf(mig)) === 1 && (await balance(KAIRO, mig)) === contractBefore && (await balance(KAIRO, safe)) === 0n && (await balance(USDC, safe)) === usdcBefore;
+  assert(await unmoved(), "a failed batch must move nothing");
+  // The very same signed execTransaction, sent again by the same executor: the approvals were for the used nonce, so it can't run.
+  const replay = await r.send(failed.from, safe, failed.input);
+  assert(replay.status === "reverted" && (await nonceOf()) === nonceBefore + 1n && (await unmoved()), "the same signed batch must not execute again");
   await r.raw("evm_revert", [id]);
-  pass("a real sell after the read, past the 1% floor: the printed batch reverts as a whole, still Open, nothing moved");
+  pass(`R9-09: a real sell after the read, past the 1% floor: the signed batch with safeTxGas ${safeTxGas} fails inside (ExecutionFailure), the nonce goes ${nonceBefore} to ${nonceBefore + 1n}, nothing moves, still Open, and the same signed execTransaction sent again reverts`);
 
   // ---- KAIRO sent to the migration between the read and the execution
   id = (await r.raw("evm_snapshot", [])) as Hex;
@@ -163,9 +218,10 @@ async function main() {
     assert(res.status === 0, `Safe ${v}: exit ${res.status}, ${res.stderr}`);
     const parsed = JSON.parse(readFileSync(json, "utf8"));
     assert(getAddress(parsed.multiSend) === getAddress(want), `Safe ${v} picked ${parsed.multiSend}`);
-    const rr = await r.safeCall(s, { to: parsed.multiSend, value: 0n, data: parsed.data, operation: 1, safeTxGas: 0n, baseGas: 0n, gasPrice: 0n, gasToken: "0x0000000000000000000000000000000000000000", refundReceiver: "0x0000000000000000000000000000000000000000" });
+    assert(BigInt(parsed.safeTxGas) === safeTxGasFromMeasured(BigInt(parsed.measuredGas)), `Safe ${v}: safeTxGas`);
+    const rr = await r.safeCall(s, { to: parsed.multiSend, value: 0n, data: parsed.data, operation: 1, safeTxGas: BigInt(parsed.safeTxGas), baseGas: 0n, gasPrice: 0n, gasToken: "0x0000000000000000000000000000000000000000", refundReceiver: "0x0000000000000000000000000000000000000000" });
     assert(rr.status === "success" && (await balance(KAIRO, s)) === 0n && (await phaseOf(o.mig)) === 2, `Safe ${v}: the batch`);
-    pass(`Safe v${v}: passes, and its printed batch executes, through ${parsed.multiSend}`);
+    pass(`Safe v${v}: passes, and its printed batch executes with safeTxGas ${parsed.safeTxGas} (measured ${parsed.measuredGas}), through ${parsed.multiSend}`);
     await restore();
   }
 

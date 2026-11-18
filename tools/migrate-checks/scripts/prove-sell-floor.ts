@@ -6,6 +6,10 @@
  * The deposit's balance is written into the fork, as forge's `deal` does: the point is its size. The attacker is a real holder at
  * the pin selling its real 13.27M KAIRO. Everything is sent to the local fork. Upstream reads go through the read-only relay.
  *
+ * M1.10: R9-04 (M's ruling) removed the 5% below-reference check and its two flags, which are now refused as unknown. R9-18: the
+ * signing output is one Safe batch, approve and sale, with its safeTxHash, a simulation through the Safe, and --verify-tx. R9-09: it
+ * carries safeTxGas ceil(1.2x) its measured gas, so a sale that fails inside uses the nonce and the signed batch can't run again.
+ *
  *   ARC_RPC_URL=... npx tsx scripts/prove-sell-floor.ts
  */
 import { spawnSync } from "node:child_process";
@@ -15,6 +19,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { concatHex, encodeAbiParameters, encodeDeployData, encodeFunctionData, formatUnits, getAddress, keccak256, parseAbi, parseAbiParameters, type Abi, type Address, type Hex } from "viem";
 import { exitAfterStopping, startArcFork } from "./arc-fork-node.js";
+import { execThroughSafe, FORK_TX_GAS } from "../src/fork-sim.js";
+import { safeExecutionOutcome, safeTxGasFromMeasured, SAFE_ABI, type SafeCall } from "../src/safe-tx.js";
 import { TSX_NODE } from "./children.js";
 import { readModules } from "../src/safe-modules.js";
 import { LIVE_BLOCK, LIVE_SAFE, livePortal9Line, USDC } from "./portal9-line.js";
@@ -53,7 +59,7 @@ async function main() {
   assert((await client.getChainId()) === 5042, "not Arc");
   const raw = (method: string, params: unknown[]) => client.request({ method: method as never, params: params as never });
   const tx = async (from: Address, to: Address | null, data: Hex, what: string) => {
-    const hash = (await raw("eth_sendTransaction", [{ from, ...(to ? { to } : {}), data, gas: "0x1BA8140" }])) as Hex;
+    const hash = (await raw("eth_sendTransaction", [{ from, ...(to ? { to } : {}), data, gas: FORK_TX_GAS }])) as Hex;
     const receipt = await client.waitForTransactionReceipt({ hash, timeout: 300_000 });
     assert(receipt.status === "success", `${what} reverted`);
     return receipt;
@@ -104,7 +110,7 @@ async function main() {
   await tx(DEPOSITOR, KAIRO, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [mig, DEPOSIT] }), "approve");
   await tx(DEPOSITOR, mig, mcall("deposit", [DEPOSIT, DEPOSIT, []]), "deposit");
   const provenance = (m: Address) => ["--migration-deploy-tx", deployTxOf.get(m)!];
-  const signing = ["--amount", DEPOSIT.toString(), "--safe", SAFE, "--portal", portal, "--migration", mig, ...provenance(mig), "--recent-reference-blocks", "1"];
+  const signing = ["--amount", DEPOSIT.toString(), "--safe", SAFE, "--portal", portal, "--migration", mig, ...provenance(mig)];
   // ---- M-4: the fork's clock is still at the pin, so this is an endpoint that's behind
   expect(run(signing), 2, /STALE_HEAD/, "round 1 M-4: a stale endpoint is refused, STALE_HEAD, not labelled head");
   await raw("evm_increaseTime", [86_401]);
@@ -112,20 +118,26 @@ async function main() {
   await tx(SAFE, mig, mcall("withdrawDeposits", [SAFE]), "withdraw");
   const unwithdrawn = await newMigration();
   await tx(SAFE, unwithdrawn, mcall("openDeposits", [leaf, snapshotBlock, "proof"]), "open");
-  // Mining an hour of blocks on arc-anvil takes over 5 minutes, so these runs shorten the recent reference to the block before
-  // the head, which is the pin's pool. The default hour runs on a real head in measure:z3.
-  await raw("evm_setNextBlockTimestamp", [Math.max(Number((await client.getBlock()).timestamp) + 1, Math.floor(Date.now() / 1000))]);
+  // R9-18: the tools now refuse a head over 60 s old, and this proof runs for many minutes, so the fork's clock is put six hours
+  // ahead of now: every run below sees a fresh head. (The stale case above ran with the clock still at the pin.)
+  await raw("evm_setNextBlockTimestamp", [Math.max(Number((await client.getBlock()).timestamp) + 1, Math.floor(Date.now() / 1000) + 21_600)]);
   await raw("evm_mine", []);
 
   // ---- a clean sale
   const out = join(tmp, "floor.json");
-  const clean = run([...signing, "--json", out]);
-  assert(/WEAKENED. NOT FOR SIGNING/.test(clean.stdout), "a shortened recent check must say it isn't for signing");
+  const flatPath = join(tmp, "flat.json");
+  const builderPath = join(tmp, "builder.json");
+  const clean = run([...signing, "--json", out, "--flat-json", flatPath, "--builder-json", builderPath]);
+  assert(!/NOT FOR SIGNING/.test(clean.stdout), "a signing run says nothing about not signing");
   assert(clean.stdout.includes(`Portal ${portal}`) && !/NOT PINNED/.test(clean.stdout) && /Pinned \(PRD v1\.9 DD2\)/.test(clean.stdout) && /claimDuration 7776000 s, 90 days/.test(clean.stdout), "round 5: the sale's output must name the Portal and every duration");
   pass("round 5 M-1, M-2: the sale's output names the Portal, says it isn't pinned, and prints every duration");
-  expect(clean, 0, new RegExp(`reference: .*snapshot block ${snapshotBlock}`), "the sale with nobody ahead of it: exit 0, and the reference is printed");
+  expect(clean, 0, /NO EARLIER PRICE IS CHECKED \(R9-04[\s\S]*SAFE TRANSACTION, ONE BATCH[\s\S]*safeTxHash 0x[0-9a-f]{64}/, "R9-04 and R9-18: the sale: exit 0, no reference, one Safe batch with its safeTxHash");
   const floor = JSON.parse(readFileSync(out, "utf8"));
-  assert(floor.belowReferenceBps <= 1, `the same pool at the pin: ${floor.belowReferenceBps} bps`);
+  assert(!("referenceOutput" in floor) && !("belowReferenceBps" in floor) && !("recentReferenceOverridden" in floor), "R9-04: no reference fields in the output");
+  const safeTxGas = BigInt(floor.safeTxGas);
+  assert(safeTxGas === safeTxGasFromMeasured(BigInt(floor.measuredGas)), `R9-09: safeTxGas ${floor.safeTxGas} isn't ceil(1.2x) the measured ${floor.measuredGas}`);
+  assert(clean.stdout.includes("IT HAS NO safeTxGas FIELD") && clean.stdout.includes(`set safeTxGas to exactly ${safeTxGas}`) && clean.stdout.includes("THE NONCE IS USED AND THE SIGNATURES ARE SPENT: RE-SIGN"), "R9-09: what to set for the builder file, and re-sign on ExecutionFailure");
+  console.log(`       MEASURED: sell-floor's batch (approve and sale of ${formatUnits(DEPOSIT, 18)} KAIRO) used ${floor.measuredGas} gas on the fork; safeTxGas ${floor.safeTxGas}`);
   const snap = (await raw("evm_snapshot", [])) as Hex;
   await tx(SAFE, KAIRO, floor.approveData, "printed approve");
   const before = await balance(USDC, POOL);
@@ -135,6 +147,40 @@ async function main() {
   await raw("evm_revert", [snap]);
   pass(`the printed calldata sold ${formatUnits(DEPOSIT, 18)} KAIRO for ${formatUnits(paid, 6)} USDC, equal to the tool to the raw unit`);
 
+  // ---- R9-18: the batch, through the Safe's real execTransaction, at the printed hash and safeTxGas
+  const batch: SafeCall = { to: getAddress(floor.multiSend), value: 0n, data: floor.data, operation: 1, safeTxGas, baseGas: 0n, gasPrice: 0n, gasToken: "0x0000000000000000000000000000000000000000", refundReceiver: "0x0000000000000000000000000000000000000000" };
+  const nonceOf = () => client.readContract({ address: SAFE, abi: SAFE_ABI, functionName: "nonce" });
+  const safeHash = await client.readContract({ address: SAFE, abi: SAFE_ABI, functionName: "getTransactionHash", args: [batch.to, 0n, batch.data, 1, safeTxGas, 0n, 0n, batch.gasToken, batch.refundReceiver, await nonceOf()] });
+  assert(safeHash === floor.safeTxHash, "the printed safeTxHash isn't the Safe's own");
+  const forkRpc = (method: string, params: unknown[]) => raw(method, params) as Promise<unknown>;
+  const snapBatch = (await raw("evm_snapshot", [])) as Hex;
+  const kairoBefore = await balance(KAIRO, SAFE);
+  const usdcBefore = await balance(USDC, SAFE);
+  const ran = await execThroughSafe(forkRpc, client, SAFE, batch);
+  assert(safeExecutionOutcome(ran.receipt, SAFE) === "success", "the printed batch didn't succeed through the Safe");
+  assert(kairoBefore - (await balance(KAIRO, SAFE)) === DEPOSIT && (await balance(USDC, SAFE)) - usdcBefore === BigInt(floor.expectedUsdcOut), "the batch must sell exactly the amount for exactly the math");
+  await raw("evm_revert", [snapBatch]);
+  pass(`R9-18: the printed batch, ${floor.multiSend} DELEGATECALL with safeTxGas ${safeTxGas}, has the Safe's own safeTxHash and runs through its real execTransaction: ${formatUnits(DEPOSIT, 18)} KAIRO out, exactly ${floor.expectedUsdcOut} raw USDC in`);
+
+  // ---- R9-18: every other signer's --verify-tx
+  const writeFile = (name: string, o: unknown) => {
+    const path = join(tmp, name);
+    writeFileSync(path, JSON.stringify(o));
+    return path;
+  };
+  const flatOut = JSON.parse(readFileSync(flatPath, "utf8"));
+  expect(run([...signing, "--verify-tx", flatPath]), 0, new RegExp(`VERIFYING[\\s\\S]*safeTxHash ${floor.safeTxHash}`), "R9-18: --verify-tx on the printed flat file gives the proposer's safeTxHash");
+  expect(run([...signing, "--verify-tx", builderPath, "--safe-tx-gas", floor.safeTxGas]), 0, new RegExp(`safeTxHash ${floor.safeTxHash}`), "R9-18: --verify-tx on the builder file, with the printed --safe-tx-gas, gives the same hash");
+  expect(run([...signing, "--verify-tx", builderPath]), 2, /VERIFY_MISMATCH: a Transaction Builder file has no safeTxGas/, "R9-09: the builder file with no --safe-tx-gas is refused");
+  expect(run([...signing, "--verify-tx", writeFile("gas0.json", { ...flatOut, safeTxGas: "0" })]), 2, /SAFE_TX_GAS/, "R9-09: a flat file with safeTxGas 0 is refused");
+  expect(run([...signing, "--verify-tx", writeFile("gaslow.json", { ...flatOut, safeTxGas: (BigInt(floor.measuredGas) / 2n).toString() })]), 2, /SAFE_TX_GAS: safeTxGas is \d+, under 1\.1x/, "R9-09: a safeTxGas under 1.1x this signer's measurement is refused");
+  const minOutWord = BigInt(floor.minOut).toString(16).padStart(64, "0");
+  assert(flatOut.data.includes(minOutWord), "minOut isn't in the batch's bytes");
+  expect(run([...signing, "--verify-tx", writeFile("wide.json", { ...flatOut, data: flatOut.data.replace(minOutWord, ((BigInt(floor.minOut) * 95n) / 100n).toString(16).padStart(64, "0")) })]), 2, /FLOOR_TOO_WIDE/, "R9-18: a proposed floor 5% under W3's is refused");
+  expect(run([...signing.map((v) => (v === DEPOSIT.toString() ? (DEPOSIT - 1n).toString() : v)), "--verify-tx", flatPath]), 2, /not what the migration withdrew/, "R9-18: --verify-tx with another --amount is refused");
+  expect(run([...signing, "--verify-tx", writeFile("other-nonce.json", { ...flatOut, nonce: (BigInt(flatOut.nonce) + 1n).toString() })]), 2, /VERIFY_MISMATCH: the batch's Safe nonce/, "R9-18: a batch for another nonce is refused");
+  expect(run(["--rehearsal", "--amount", DEPOSIT.toString(), "--block", PIN.toString(), "--verify-tx", flatPath]), 1, /don't apply to --rehearsal/, "R9-18: --verify-tx doesn't apply to --rehearsal");
+
   // ---- round 8 T15: the signed sale has a deadline, and past it the router refuses the very same calldata
   const head = (await client.getBlock()).timestamp;
   assert(floor.deadline !== null && BigInt(floor.deadline) > head && BigInt(floor.deadline) <= head + 900n, `the default deadline should be within 15 minutes of the read: ${floor.deadline}, head ${head}`);
@@ -143,7 +189,7 @@ async function main() {
   const snapLate = (await raw("evm_snapshot", [])) as Hex;
   await tx(SAFE, KAIRO, floor.approveData, "printed approve");
   await raw("evm_setNextBlockTimestamp", [Number(BigInt(floor.deadline) + 1n)]);
-  const lateHash = (await raw("eth_sendTransaction", [{ from: SAFE, to: ROUTER, data: floor.swapData, gas: "0x1BA8140" }])) as Hex;
+  const lateHash = (await raw("eth_sendTransaction", [{ from: SAFE, to: ROUTER, data: floor.swapData, gas: FORK_TX_GAS }])) as Hex;
   const late = await client.waitForTransactionReceipt({ hash: lateHash, timeout: 300_000 });
   assert(late.status === "reverted", "past its deadline the printed sale must revert");
   assert((await balance(KAIRO, SAFE)) >= DEPOSIT, "the reverted sale must leave the KAIRO in the Safe");
@@ -189,7 +235,10 @@ async function main() {
   expect(run(signing, { ARC_RPC_URL: "http://127.0.0.1:1/SECRETKEY" }), 1, /ERROR/, "a dead endpoint: exit 1");
   assert(!run(signing, { ARC_RPC_URL: "http://127.0.0.1:1/SECRETKEY" }).stderr.includes("SECRETKEY"), "the URL was printed");
 
-  // ---- H-1: a real holder sells ahead of the read. Measured with the tool's own printed calldata.
+  // ---- R9-04 (M's ruling, 2026-11-18): the below-reference check and its flags are gone
+  for (const flag of ["--recent-reference-blocks", "--ack-below-reference-bps"]) expect(run([...signing, flag, "1"]), 1, new RegExp(`Unknown option '${flag}'`), `R9-04: ${flag} is refused as an unknown option, not ignored`);
+
+  // ---- a real holder sells ahead of the read. Measured with the tool's own printed calldata.
   const attackerHeld = await balance(KAIRO, ATTACKER);
   assert(attackerHeld > 13n * 10n ** 24n, "the attacker should hold 13M");
   await tx(ATTACKER, KAIRO, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [ROUTER, attackerHeld] }), "attacker's approve");
@@ -197,50 +246,29 @@ async function main() {
 
   const bigAttack = (await raw("evm_snapshot", [])) as Hex;
   await sellAhead(13n * 10n ** 24n);
-  const refused = run(signing);
-  expect(refused, 2, /BELOW_REFERENCE/, "round 1 H-1: a real holder's 13M sold just before the read: refused, BELOW_REFERENCE, where it used to print a plan at exit 0");
-  const quoted = join(tmp, "rehearsal.json");
-  // Tools audit round 1, L-1: --rehearsal on Arc refuses the head. One empty block, then the block before it, which has the sell.
-  await raw("evm_mine", []);
-  const afterSell = (await client.getBlockNumber({ cacheTime: 0 })) - 1n;
-  assert(run(["--rehearsal", "--amount", DEPOSIT.toString(), "--block", afterSell.toString(), "--json", quoted]).status === 0, "rehearsal at the block after the sell");
-  const nowOut = BigInt(JSON.parse(readFileSync(quoted, "utf8")).expectedUsdcOut);
-  const reference = BigInt(floor.referenceOutput);
-  const short = ((reference - nowOut) * 10_000n + reference - 1n) / reference;
-  console.log(`       the sale would have paid ${formatUnits(nowOut, 6)} USDC against ${formatUnits(reference, 6)}: ${short} bps below the reference`);
-  expect(run([...signing, "--ack-below-reference-bps", (short - 1n).toString()]), 2, /is not the shortfall/, "a wrong statement of the shortfall is refused");
-  expect(run([...signing, "--ack-below-reference-bps", short.toString()]), 0, new RegExp(`${short} bps below the higher`), "only the exact shortfall stated by hand gets past it");
+  const afterJson = join(tmp, "after-sell.json");
+  const ahead = run([...signing, "--json", afterJson]);
+  const afterSell = JSON.parse(readFileSync(afterJson, "utf8"));
+  assert(BigInt(afterSell.expectedUsdcOut) < BigInt(floor.expectedUsdcOut) && BigInt(afterSell.minOut) === (BigInt(afterSell.expectedUsdcOut) * 99n) / 100n, "after the sell, the floor is 1% below the lower pool");
+  expect(ahead, 0, /NO EARLIER PRICE IS CHECKED/, `R9-04: a real holder's 13M sold just before the read is no longer refused: exit 0, minOut 1% below the pool as it now is (${formatUnits(BigInt(afterSell.expectedUsdcOut), 6)} against ${formatUnits(BigInt(floor.expectedUsdcOut), 6)} USDC before the sell)`);
   await raw("evm_revert", [bigAttack]);
 
-  // ---- what's left: an attack under the limit. Find the largest whole-million sell that still passes, and say what it costs.
-  let residual = 0n;
-  for (const millions of [1n, 2n, 3n, 4n]) {
-    const s = (await raw("evm_snapshot", [])) as Hex;
-    await sellAhead(millions * 10n ** 24n);
-    const r = run([...signing, "--json", quoted]);
-    if (r.status === 0) {
-      const q = JSON.parse(readFileSync(quoted, "utf8"));
-      residual = BigInt(q.expectedUsdcOut);
-      console.log(`       attacker sells ${millions}M ahead: passes at ${q.belowReferenceBps} bps below the reference, ${formatUnits(reference - residual, 6)} USDC less for depositors. The limit bounds this, and doesn't remove it`);
-    } else console.log(`       attacker sells ${millions}M ahead: refused`);
-    await raw("evm_revert", [s]);
-  }
-  assert(residual > 0n, "no sell under the limit passed, so the limit wasn't measured");
-  pass("the limit's residual is measured and printed above");
-
-  // ---- round 3 M-4: a price rise during the window isn't room for a sell ahead of the read
-  const buyer = getAddress("0x00000000000000000000000000000000000b0b02");
-  await raw("anvil_setBalance", [buyer, `0x${(100_000n * 10n ** 18n).toString(16)}`]);
-  await tx(buyer, USDC, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [ROUTER, 10_000_000_000n] }), "buyer's approve");
-  await tx(buyer, ROUTER, encodeFunctionData({ abi: ROUTER_ABI, functionName: "exactInputSingle", args: [{ tokenIn: USDC, tokenOut: KAIRO, fee: 10000, recipient: buyer, amountIn: 10_000_000_000n, amountOutMinimum: 0n, sqrtPriceLimitX96: 0n }] }), "a $10k buy during the window");
-  await raw("anvil_mine", ["0x6"]);
-  const risen = run([...signing, "--json", quoted]);
-  assert(risen.status === 0, `after a rise: ${risen.stderr}`);
-  const risenOut = BigInt(JSON.parse(readFileSync(quoted, "utf8")).expectedUsdcOut);
-  assert(risenOut > reference, "the buy should have raised the sale's output");
-  await sellAhead(8n * 10n ** 24n);
-  expect(run(signing.map((v, i, all) => (all[i - 1] === "--recent-reference-blocks" ? "3" : v))), 2, /BELOW_REFERENCE/, `round 3 M-4: after a $10k rise took the sale from ${formatUnits(reference, 6)} to ${formatUnits(risenOut, 6)} USDC, a real holder's 8M sold ahead: refused, BELOW_REFERENCE, where it printed 0 bps against the snapshot`);
-  expect(run([...signing.slice(0, -2), "--recent-reference-blocks", "0"]), 1, /positive number/, "--recent-reference-blocks 0: exit 1");
+  // ---- R9-09: a sell after the read, past the 1% floor. The signed batch fails inside, uses the nonce, and can't be executed again.
+  const failCase = (await raw("evm_snapshot", [])) as Hex;
+  await sellAhead(13n * 10n ** 24n);
+  const nonceBefore = await nonceOf();
+  const kairoHeld = await balance(KAIRO, SAFE);
+  const usdcHeld = await balance(USDC, SAFE);
+  const failed = await execThroughSafe(forkRpc, client, SAFE, batch);
+  assert(failed.receipt.status === "success" && safeExecutionOutcome(failed.receipt, SAFE) === "failed-inside", "the sale paying under minOut must fail inside, with ExecutionFailure");
+  assert((await nonceOf()) === nonceBefore + 1n, "an ExecutionFailure must use the nonce");
+  const unmoved = async () => (await balance(KAIRO, SAFE)) === kairoHeld && (await balance(USDC, SAFE)) === usdcHeld && (await client.readContract({ address: KAIRO, abi: parseAbi(["function allowance(address,address) view returns (uint256)"]), functionName: "allowance", args: [SAFE, ROUTER] })) === 0n;
+  assert(await unmoved(), "a failed batch must move nothing and leave no allowance");
+  const replayHash = (await raw("eth_sendTransaction", [{ from: failed.from, to: SAFE, data: failed.input, gas: FORK_TX_GAS }])) as Hex;
+  const replay = await client.waitForTransactionReceipt({ hash: replayHash, timeout: 300_000 });
+  assert(replay.status === "reverted" && (await nonceOf()) === nonceBefore + 1n && (await unmoved()), "the same signed batch must not execute again");
+  await raw("evm_revert", [failCase]);
+  pass(`R9-09: a sell after the read past the 1% floor: the signed batch (safeTxGas ${safeTxGas}) fails inside with ExecutionFailure, the nonce goes ${nonceBefore} to ${nonceBefore + 1n}, the KAIRO stays with no allowance, and the same signed execTransaction sent again reverts`);
   console.log(`\nPROOF PASSED: ${cases} cases. No anvil state left: the node stops with this script.`);
 }
 

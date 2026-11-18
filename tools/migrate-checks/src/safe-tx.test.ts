@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { getAddress, type Hex } from "viem";
+import { getAddress, keccak256, toHex, type Hex } from "viem";
 import { decodeMultiSendLegs } from "./own-launch.js";
-import { callOnlyForVersion, encodeMultiSend, MULTI_SEND_CODE, parseSafeTxFile, refundProblem, TxFileRefused, txBuilderJson } from "./safe-tx.js";
+import { ARC_TX_GAS_CAP, callOnlyForVersion, encodeMultiSend, EXECUTION_FAILURE_TOPIC, EXECUTION_SUCCESS_TOPIC, MULTI_SEND_CODE, parseSafeTxFile, plainCall, refundProblem, SAFE_EXEC_HEADROOM, safeExecutionOutcome, safeTxGasFromMeasured, safeTxGasProblem, SafeTxGasRefused, TxFileRefused, txBuilderJson } from "./safe-tx.js";
 
 const SAFE = getAddress("0x0000000000000000000000000000000000000200");
 const TO = getAddress("0x0000000000000000000000000000000000000100");
@@ -85,4 +85,58 @@ test("tools audit round 3, L-1: a transaction file with a repeated key, plain or
   const B = "0x00000000000000000000000000000000000000b2";
   assert.throws(() => parse(`{"to":"${A}","value":"0","data":"0x","operation":0,"to":"${B}"}`), TxFileRefused);
   assert.throws(() => parse(`{"to":"${A}","value":"0","data":"0x","operation":0,"\\u0074o":"${B}"}`), TxFileRefused);
+});
+
+// ---- M1.10 R9-35: the zero gas and refund fields every Safe call here is signed with
+test("R9-35: plainCall signs no value, no refund and, unless stated, no safeTxGas", () => {
+  const z = "0x0000000000000000000000000000000000000000";
+  const c = plainCall(TO, "0x12", 0);
+  assert.deepEqual(c, { to: TO, value: 0n, data: "0x12", operation: 0, safeTxGas: 0n, baseGas: 0n, gasPrice: 0n, gasToken: z, refundReceiver: z });
+  assert.equal(refundProblem(c), null);
+  const d = plainCall(TO, "0x", 1, 123_456n);
+  assert.equal(d.safeTxGas, 123_456n);
+  assert.deepEqual([d.value, d.baseGas, d.gasPrice, d.gasToken, d.refundReceiver], [0n, 0n, 0n, z, z]);
+  assert.match(refundProblem({ ...c, gasPrice: 1n }) ?? "", /all four must be zero/, "a gasPrice of 1 is refused");
+});
+
+// ---- M1.10 R9-09 and R9-35: the lead's safeTxGas helpers, pinned
+test("R9-09: safeTxGasFromMeasured is ceil(1.2x), and refuses nothing measured", () => {
+  for (const [g, s] of [[1n, 2n], [5n, 6n], [10n, 12n], [11n, 14n], [100_000n, 120_000n], [100_001n, 120_002n], [1_234_567n, 1_481_481n]] as const) assert.equal(safeTxGasFromMeasured(g), s, `${g}`);
+  for (const g of [0n, -1n]) assert.throws(() => safeTxGasFromMeasured(g), SafeTxGasRefused, `${g}`);
+});
+
+test("R9-09: safeTxGasFromMeasured refuses what wouldn't fit Arc's 16,777,216 gas cap with the Safe's 400,000", () => {
+  assert.equal(ARC_TX_GAS_CAP, 16_777_216n);
+  assert.equal(SAFE_EXEC_HEADROOM, 400_000n);
+  // 1.2 x 13,647,680 = 16,377,216 exactly, and 16,377,216 + 400,000 is the cap.
+  assert.equal(safeTxGasFromMeasured(13_647_680n), 16_377_216n);
+  assert.throws(() => safeTxGasFromMeasured(13_647_681n), SafeTxGasRefused);
+  assert.throws(() => safeTxGasFromMeasured(16_777_216n), SafeTxGasRefused);
+});
+
+test("R9-09: safeTxGasProblem's three refusals: zero, under 1.1x what this signer measured, over the cap", () => {
+  assert.match(safeTxGasProblem(0n, 100n) ?? "", /safeTxGas is 0/);
+  assert.match(safeTxGasProblem(0n, 0n) ?? "", /safeTxGas is 0/);
+  assert.equal(safeTxGasProblem(110n, 100n), null, "exactly 1.1x");
+  assert.equal(safeTxGasProblem(120n, 100n), null, "the proposer's 1.2x");
+  assert.match(safeTxGasProblem(109n, 100n) ?? "", /under 1\.1x/);
+  assert.match(safeTxGasProblem(1_099_999n, 1_000_000n) ?? "", /under 1\.1x/);
+  assert.equal(safeTxGasProblem(16_377_216n, 1n), null, "exactly at the cap with the headroom");
+  assert.match(safeTxGasProblem(16_377_217n, 1n) ?? "", /gas cap/);
+  assert.equal(safeTxGasProblem(safeTxGasFromMeasured(13_647_680n), 13_647_680n), null, "what the proposer computes passes the verifier's own measurement");
+});
+
+test("R9-09: safeExecutionOutcome: success, failed-inside (re-sign), reverted; another address's ExecutionFailure doesn't count", () => {
+  assert.equal(EXECUTION_FAILURE_TOPIC, keccak256(toHex("ExecutionFailure(bytes32,uint256)")));
+  assert.equal(EXECUTION_SUCCESS_TOPIC, keccak256(toHex("ExecutionSuccess(bytes32,uint256)")));
+  const log = (address: string, topic: string) => ({ address, topics: [topic] });
+  const ok = (logs: ReturnType<typeof log>[]) => safeExecutionOutcome({ status: "success", logs }, SAFE);
+  assert.equal(ok([log(SAFE, EXECUTION_SUCCESS_TOPIC)]), "success");
+  assert.equal(ok([log(SAFE.toLowerCase(), EXECUTION_SUCCESS_TOPIC.toUpperCase().replace("0X", "0x"))]), "success", "address and topic case don't matter");
+  assert.equal(ok([log(SAFE, EXECUTION_FAILURE_TOPIC)]), "failed-inside");
+  assert.equal(ok([log(TO, "0x01"), log(SAFE, EXECUTION_FAILURE_TOPIC)]), "failed-inside");
+  assert.equal(safeExecutionOutcome({ status: "reverted", logs: [log(SAFE, EXECUTION_FAILURE_TOPIC)] }, SAFE), "reverted", "a reverted outer transaction: the nonce is unused");
+  assert.equal(ok([log(TO, EXECUTION_FAILURE_TOPIC), log(SAFE, EXECUTION_SUCCESS_TOPIC)]), "success", "an inner Safe's ExecutionFailure isn't this Safe's");
+  assert.equal(ok([log(TO, EXECUTION_FAILURE_TOPIC)]), "reverted", "another Safe's ExecutionFailure alone says nothing about this one");
+  assert.equal(ok([]), "reverted");
 });
