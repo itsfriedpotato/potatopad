@@ -5,14 +5,18 @@
  * The one rule: `amount` comes from holdings and the rate comes from `amount`, never the other way round. The rate is
  * not an input anywhere in this file, and nothing here can take one.
  */
+import { getAddress } from "viem";
+import { refundProblem, type SafeCall, type SafeTx } from "./safe-tx.js";
+
 export const WAD = 10n ** 18n;
 export const BPS = 10_000n;
 /** Ruling W1. plan-step10 reads the contract's MAX_INITIAL_SURPLUS_BPS and refuses any other value. */
 export const MAX_INITIAL_SURPLUS_BPS = 2_000n;
 
 /**
- * The least of the new token's supply the Safe can hold in a real KAIRO plan (ruling X2). PRD v1.4 section 4: the dev buy
- * alone delivers 90.7% to 94.9%. Anything below 70% means tokens are somewhere else, and the rate would be too low for good.
+ * The least of the new token's supply the Safe can hold in a real KAIRO plan (ruling X2). The dev buy alone delivers 84.08% to 92.39%
+ * for 10% to 100% turnout, as Review 9 measured it with rehearse:live on the live pool (R9-18; PRD v1.4's 90.7% to 94.9% is stale).
+ * Anything below 70% means tokens are somewhere else, and the rate would be too low for good.
  */
 export const MIN_SAFE_SUPPLY_BPS = 7_000n;
 
@@ -71,4 +75,22 @@ export function checkHoldingsComplete(held: bigint, supply: bigint, ackBps: bigi
 export function parseBaseUnits(name: string, text: string | undefined): bigint {
   if (text === undefined || !/^\d+$/.test(text)) throw new PlanRefused(`--${name} must be a whole number of base units, digits only (got ${text ?? "nothing"})`);
   return BigInt(text);
+}
+
+/**
+ * M1.10 R9-26: why a proposed depositNewToken transaction isn't this plan's transaction 2, or null. `approveDone` means the Safe's
+ * allowance to the migration is already exactly `amount`, so the approve has executed and the deposit is the Safe's next nonce.
+ */
+export function depositTxProblem(t: SafeTx, want: { deposit: SafeCall; safeNonce: bigint; approveDone: boolean }): string | null {
+  const d = want.deposit;
+  if (getAddress(t.to) !== getAddress(d.to)) return `it calls ${t.to}, and the plan's deposit calls the migration ${d.to}`;
+  if (t.operation !== 0) return `operation ${t.operation}: the deposit is a CALL (0)`;
+  if (t.value !== 0n) return `value ${t.value}: on Arc native value is USDC, and depositNewToken takes none`;
+  const refund = refundProblem(t);
+  if (refund) return refund;
+  if (t.safeTxGas !== 0n) return `safeTxGas ${t.safeTxGas}: step 9's transactions are signed with safeTxGas 0 (R9-09's measured safeTxGas is for the sale batch and the launch only)`;
+  if (t.data.toLowerCase() !== d.data.toLowerCase()) return "its calldata isn't this plan's depositNewToken(newToken, amount, rateWad), byte for byte. A different amount or rate is set for good";
+  const nonce = want.approveDone ? want.safeNonce : want.safeNonce + 1n;
+  if (t.nonce !== null && t.nonce !== nonce) return `its nonce is ${t.nonce}, and the deposit's is ${nonce} (${want.approveDone ? "the approve has executed, so the deposit is next" : "the approve comes first, at the Safe's nonce"})`;
+  return null;
 }

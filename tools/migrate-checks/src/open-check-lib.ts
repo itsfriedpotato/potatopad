@@ -8,7 +8,7 @@
  * The root is rebuilt here from the snapshot's own leaves, the way @openzeppelin/merkle-tree's StandardMerkleTree builds it, with viem
  * only: a different library reaching the same root is the point. The leaf is the contract's (ArgusMigration.sol:574).
  */
-import { concatHex, decodeFunctionData, encodeAbiParameters, encodeFunctionData, getAddress, isAddress, keccak256, parseAbi, parseAbiParameters, toBytes, type Address, type Hex } from "viem";
+import { concatHex, decodeFunctionData, encodeAbiParameters, encodeFunctionData, getAddress, isAddress, keccak256, maxUint128, maxUint256, parseAbi, parseAbiParameters, toBytes, type Address, type Hex } from "viem";
 import { repeatedJsonKey } from "./safe-modules.js";
 import { refundProblem, type SafeTx } from "./safe-tx.js";
 
@@ -131,6 +131,12 @@ export interface Snapshot {
   excluded: Array<{ address: Address; balance: bigint; reason: string }>;
   otherLp: OtherLp;
   reconciled: { addresses: number; logs: number };
+  /**
+   * M1.10 R9-23 (the format agreed with tools/migrate-snapshot): positions the manager's own exit couldn't value even with recipient 0.
+   * Each is still listed, with 0 KAIRO, and credited nothing. open-check re-reads every listed position and accepts only when exactly
+   * these are unvaluable on its own read too. Absent in a file from before M1.10, where an unvaluable position stopped the snapshot.
+   */
+  unvaluable: Array<{ tokenId: bigint; owner: Address; reason: string }>;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -201,6 +207,15 @@ export function parseSnapshot(text: string): Snapshot {
   const statedByHand = statedText === null || statedText === undefined ? null : raw("otherLp.poolAccount.statedByHand", statedText);
   const rec = o.reconciled;
   if (!isObject(rec)) return bad("SNAPSHOT_FILE", "reconciled must be an object");
+  const uv = o.unvaluable ?? [];
+  if (!Array.isArray(uv)) return bad("SNAPSHOT_FILE", "unvaluable must be an array");
+  const unvaluable = uv.map((u: unknown, i: number) => {
+    if (!isObject(u)) return bad("SNAPSHOT_FILE", `unvaluable[${i}] isn't an object`);
+    const stray = Object.keys(u).filter((k) => !["tokenId", "owner", "reason"].includes(k));
+    if (stray.length > 0) bad("SNAPSHOT_FILE", `unvaluable[${i}] has fields this tool doesn't know: ${stray.join(", ")}`);
+    if (typeof u.reason !== "string" || u.reason.length === 0) bad("SNAPSHOT_FILE", `unvaluable[${i}].reason must be a non-empty string`);
+    return { tokenId: raw(`unvaluable[${i}].tokenId`, u.tokenId), owner: addr(`unvaluable[${i}].owner`, u.owner), reason: u.reason as string };
+  });
   return {
     chainId: count("chainId", o.chainId),
     token: addr("token", o.token),
@@ -214,6 +229,7 @@ export function parseSnapshot(text: string): Snapshot {
     excluded,
     otherLp: { decision: lp.decision as OtherLp["decision"], pool: addr("otherLp.pool", lp.pool), positionManager: addr("otherLp.positionManager", lp.positionManager), kairoOutsideExcluded: raw("otherLp.kairoOutsideExcluded", lp.kairoOutsideExcluded), positions, credits, excludedOwnerPositions, statedByHand },
     reconciled: { addresses: count("reconciled.addresses", rec.addresses), logs: count("reconciled.logs", rec.logs) },
+    unvaluable,
   };
 }
 
@@ -231,7 +247,8 @@ export function checkOtherLp(lp: OtherLp, holders: ReadonlySet<Address>): void {
   const uncredited = lp.positions.filter((p) => !p.credited);
   if (uncredited.length > 0) bad("SNAPSHOT_LP", `the decision is include, and ${uncredited.length} positions aren't credited (${uncredited.slice(0, 3).map((p) => `${p.tokenId} of ${p.owner}`).join(", ")}): their owners would be left out`);
   const byOwner = new Map<Address, bigint>();
-  for (const p of lp.positions) if (p.credited) byOwner.set(p.owner, (byOwner.get(p.owner) ?? 0n) + p.kairo);
+  // A position worth 0 (closed, or unvaluable under R9-23) credits nothing, and migrate-snapshot's lpCredits writes no credit for it.
+  for (const p of lp.positions) if (p.credited && p.kairo > 0n) byOwner.set(p.owner, (byOwner.get(p.owner) ?? 0n) + p.kairo);
   for (const [a, amount] of lp.credits) {
     if ((byOwner.get(a) ?? 0n) !== amount) bad("SNAPSHOT_LP", `${a} is credited ${amount} raw KAIRO, and its credited positions hold ${byOwner.get(a) ?? 0n}`);
     if (!holders.has(a)) bad("SNAPSHOT_LP", `${a} is credited ${amount} raw KAIRO but has no leaf, so the credit never reached the tree`);
@@ -279,6 +296,17 @@ export function checkSnapshot(s: Snapshot, ctx: { chainId: number; oldToken: Add
   // (credit 0), the credits count twice, and holders worth exactly the credits can be dropped with every total still right.
   if (seen.has(s.otherLp.pool) && s.otherLp.pool !== ZERO_ADDRESS) bad("SNAPSHOT_LP", `the LP pool ${s.otherLp.pool} has a leaf. A pool is never a holder, and under include its KAIRO is the LPs' and the pool's excluded row`);
   if (s.otherLp.decision === "include" && !excludedSeen.has(s.otherLp.pool)) bad("SNAPSHOT_LP", `the decision is include, and the LP pool ${s.otherLp.pool} isn't on the excluded list, so nothing holds its row to its balance less the credits`);
+  // R9-23: each unvaluable position is one the file lists, its owner's, at 0 KAIRO, and named once.
+  const listed = new Map([...s.otherLp.positions, ...s.otherLp.excludedOwnerPositions].map((p) => [p.tokenId, p] as const));
+  const unvaluableSeen = new Set<bigint>();
+  for (const u of s.unvaluable) {
+    if (unvaluableSeen.has(u.tokenId)) bad("SNAPSHOT_LP", `position ${u.tokenId} is listed as unvaluable twice`);
+    unvaluableSeen.add(u.tokenId);
+    const p = listed.get(u.tokenId);
+    if (!p) bad("SNAPSHOT_LP", `position ${u.tokenId} is listed as unvaluable, and isn't among the file's positions`);
+    if (p!.owner !== u.owner) bad("SNAPSHOT_LP", `position ${u.tokenId} is listed as unvaluable for ${u.owner}, and the file's positions say ${p!.owner} owns it`);
+    if (p!.kairo !== 0n) bad("SNAPSHOT_LP", `position ${u.tokenId} is listed as unvaluable, and yet counted at ${p!.kairo} raw. An unvaluable position counts 0`);
+  }
   for (const p of s.otherLp.excludedOwnerPositions) if (!excludedSeen.has(p.owner)) bad("SNAPSHOT_LP", `position ${p.tokenId} is listed as an excluded owner's, and ${p.owner} isn't excluded: its KAIRO would be left out`);
   // O13 (owner, 2026-11-08): on Arc the other LPs' KAIRO is included (a ruling on KAIRO, so only for KAIRO). A file that decided otherwise, or found none to decide, is refused:
   // "none" with no positions is exactly what a scan that missed every position writes.
@@ -310,6 +338,35 @@ export interface LpReading {
   inPool: boolean;
   /** The old token its owner would get back by the manager's own decreaseLiquidity and collect, read-only from the owner. */
   value: bigint | null;
+  /** Why the valuation reverted, when it did (R9-23). */
+  failure?: string;
+}
+
+/**
+ * M1.10 R9-23: the manager's own exit for one position, as one multicall's legs, read-only from its owner. collect pays to recipient 0,
+ * which Uniswap V3's NonfungiblePositionManager reads as itself (NonfungiblePositionManager.sol collect: recipient == address(0) ?
+ * address(this)), so no transfer goes to the owner. A position sent to an address the quote token refuses (a USDC-blocklisted one) can't
+ * make the valuation revert for good. migrate-snapshot values it the same way.
+ */
+export function positionValueCalls(tokenId: bigint, liquidity: bigint): Hex[] {
+  const calls: Hex[] = [];
+  if (liquidity > 0n) calls.push(encodeFunctionData({ abi: NPM_ABI, functionName: "decreaseLiquidity", args: [{ tokenId, liquidity, amount0Min: 0n, amount1Min: 0n, deadline: maxUint256 }] }));
+  calls.push(encodeFunctionData({ abi: NPM_ABI, functionName: "collect", args: [{ tokenId, recipient: ZERO_ADDRESS, amount0Max: maxUint128, amount1Max: maxUint128 }] }));
+  return calls;
+}
+
+/**
+ * True when an eth_call failed because the call itself reverted, and not because the endpoint failed. Only a revert makes a position
+ * unvaluable: an endpoint error must stop the run, or a 503 would pass as an unvaluable position the snapshot also failed to read.
+ */
+export function isRevert(error: unknown): boolean {
+  for (let e = error as { name?: unknown; code?: unknown; details?: unknown; shortMessage?: unknown; message?: unknown; cause?: unknown } | undefined, depth = 0; e && depth < 10; e = e.cause as typeof e, depth++) {
+    if (e.name === "ExecutionRevertedError" || e.name === "ContractFunctionRevertedError" || e.code === 3) return true;
+    const text = [e.details, e.shortMessage].filter((t) => typeof t === "string").join(" ").toLowerCase();
+    if (/execution reverted|\breverted\b|invalid opcode|out of gas/.test(text) && !/rate limit|too many requests|timeout|timed out/.test(text)) return true;
+    if (e.cause === e) break;
+  }
+  return false;
 }
 
 /**
@@ -323,9 +380,17 @@ export function checkLpSource(lp: OtherLp, a: { chainId: number; sourcePool: Add
   if (a.chainId === 5042 && lp.positionManager !== ARC_V3_POSITION_MANAGER) bad("SNAPSHOT_LP_CHAIN", `the positions are read from ${lp.positionManager}, not Arc's position manager ${ARC_V3_POSITION_MANAGER}. Another contract could report any amount`);
 }
 
-export function checkLpAgainstChain(lp: OtherLp, a: { chainId: number; sourcePool: Address; readings: ReadonlyMap<bigint, LpReading> }): number {
+export function checkLpAgainstChain(lp: OtherLp, a: { chainId: number; sourcePool: Address; readings: ReadonlyMap<bigint, LpReading>; unvaluable?: ReadonlyArray<{ tokenId: bigint; owner: Address }> }): number {
   if (lp.decision !== "include") return 0;
   checkLpSource(lp, a);
+  // R9-23: a position the snapshot couldn't value counts 0, and passes only if this read can't value it either. Any other position this
+  // read can't value is refused, and one the snapshot calls unvaluable that this read values is refused too.
+  const unvaluable = new Set((a.unvaluable ?? []).map((u) => u.tokenId));
+  const valueProblem = (p: { tokenId: bigint; kairo: bigint }, r: LpReading, whose: string): string | null => {
+    if (r.value === null) return unvaluable.has(p.tokenId) ? null : `position ${p.tokenId}${whose} couldn't be valued by the position manager's own collect at the snapshot block, and the snapshot doesn't list it as unvaluable${r.failure ? `: ${r.failure}` : ""}`;
+    if (unvaluable.has(p.tokenId)) return `position ${p.tokenId}${whose} is listed as unvaluable in the snapshot, and this read values it at ${r.value} raw`;
+    return r.value === p.kairo ? null : `position ${p.tokenId}${whose} gives back ${r.value} raw at the snapshot block, and the snapshot ${whose ? "lists" : "credits"} ${p.kairo}`;
+  };
   const seen = new Set<bigint>();
   let checked = 0;
   for (const p of lp.positions) {
@@ -337,8 +402,8 @@ export function checkLpAgainstChain(lp: OtherLp, a: { chainId: number; sourcePoo
     if (r!.owner === null) bad("SNAPSHOT_LP_CHAIN", `position ${p.tokenId} has no owner at the snapshot block: it doesn't exist there`);
     if (r!.owner !== p.owner) bad("SNAPSHOT_LP_CHAIN", `position ${p.tokenId} belongs to ${r!.owner} at the snapshot block, and the snapshot credits ${p.owner}`);
     if (!r!.inPool) bad("SNAPSHOT_LP_CHAIN", `position ${p.tokenId} isn't in ${lp.pool}`);
-    if (r!.value === null) bad("SNAPSHOT_LP_CHAIN", `position ${p.tokenId} couldn't be valued by the position manager's own collect at the snapshot block`);
-    if (r!.value !== p.kairo) bad("SNAPSHOT_LP_CHAIN", `position ${p.tokenId} gives back ${r!.value} raw at the snapshot block, and the snapshot credits ${p.kairo}`);
+    const credited = valueProblem(p, r!, "");
+    if (credited) bad("SNAPSHOT_LP_CHAIN", credited);
     checked++;
   }
   // Round 3, M-1: the excluded owners' positions are held to the chain the same way, since the pool's account counts them.
@@ -347,9 +412,11 @@ export function checkLpAgainstChain(lp: OtherLp, a: { chainId: number; sourcePoo
     if (!r || r.owner === null) bad("SNAPSHOT_LP_CHAIN", `position ${p.tokenId} (an excluded owner's) has no owner at the snapshot block, or wasn't read`);
     if (r!.owner !== p.owner) bad("SNAPSHOT_LP_CHAIN", `position ${p.tokenId} belongs to ${r!.owner} at the snapshot block, and the snapshot lists it as excluded ${p.owner}'s`);
     if (!r!.inPool) bad("SNAPSHOT_LP_CHAIN", `position ${p.tokenId} isn't in ${lp.pool}`);
-    if (r!.value !== p.kairo) bad("SNAPSHOT_LP_CHAIN", `position ${p.tokenId} gives back ${r!.value} raw at the snapshot block, and the snapshot lists ${p.kairo}`);
+    const excluded = valueProblem(p, r!, " (an excluded owner's)");
+    if (excluded) bad("SNAPSHOT_LP_CHAIN", excluded);
     checked++;
   }
+  for (const id of unvaluable) if (!lp.positions.some((p) => p.tokenId === id && p.credited) && !lp.excludedOwnerPositions.some((p) => p.tokenId === id)) bad("SNAPSHOT_LP_CHAIN", `position ${id} is listed as unvaluable, and isn't a position this check read`);
   return checked;
 }
 
@@ -428,7 +495,9 @@ export function checkOpenCall(tx: SafeTx, expected: { migration: Address; root: 
   if (tx.value !== 0n) bad("NONZERO_VALUE", `value ${tx.value}: on Arc native value is USDC, and openDeposits takes none`);
   const refund = refundProblem(tx);
   if (refund) bad("REFUND_FIELDS", refund);
-  if (tx.safeTxGas !== 0n) bad("SAFE_TX_GAS", `safeTxGas ${tx.safeTxGas}: with it set, the Safe can mark a failed call as executed and use up the nonce`);
+  // M1.10 R9-09 sets safeTxGas from the fork's measurement for the sale batch and the launch only. openDeposits is outside that change
+  // and keeps 0, so a different value is a different transaction from the one checked here, not a better one.
+  if (tx.safeTxGas !== 0n) bad("SAFE_TX_GAS", `safeTxGas ${tx.safeTxGas}: openDeposits is signed with safeTxGas 0. M1.10 (R9-09) gives a measured safeTxGas to the sale batch and the launch only, so this file isn't the transaction checked here`);
   if (tx.nonce !== null && tx.nonce !== expected.safeNonce) bad("STALE_NONCE", `the file's nonce is ${tx.nonce}, and the Safe's is ${expected.safeNonce}`);
   let args: readonly [Hex, bigint, string];
   try {

@@ -11,6 +11,12 @@
  *       --migration-deploy-tx 0x.. --sale-tx 0x.. --launch-tx 0x.. \
  *       [--ack-safe-supply-bps N] [--ack-held-below-dev-buy <raw>] [--ack-held-above-dev-buy <raw>] [--ack-dev-buy-short <raw>]
  *       [--ack-launch-terms buy,sell,dividends,mode] [--ack-launch-shape <launch tx hash>] [--accept-existing-balance <raw>] [--json path]
+ *       [--verify-tx proposed-deposit.json]
+ *
+ * --verify-tx (M1.10, R9-26) is what a co-signer runs on the depositNewToken transaction someone proposed: flat { to, value, data,
+ * operation, nonce } or a transaction-builder export with one transaction. It must be this plan's transaction 2 byte for byte: a CALL
+ * to the migration, value 0, safeTxGas 0, no refund, exactly this plan's calldata, at the deposit's nonce. That one is simulated
+ * through the Safe, and its safeTxHash printed. Any difference is VERIFY_MISMATCH, exit 2: don't sign it.
  *
  * THERE IS NO RATE OPTION AND THERE MUST NEVER BE ONE. Unknown options are an error, by parseArgs' strict mode.
  *
@@ -18,7 +24,8 @@
  * deposit that spends it, then views over the result. Overrides would need the token's allowance slot and a batching
  * contract in state, and would prove less. A local anvil fork runs the same calls the Safe will send. The fork is on
  * 127.0.0.1, is killed on exit, and is the only place a transaction ever goes: nothing reaches ARC_RPC_URL but reads.
- * It forks through a small local relay, so the URL is not in anvil's argv (visible to `ps`) or in Foundry's cache.
+ * It forks through the shared startFork (src/fork-sim.ts, M1.10 R9-26): Circle's arc-anvil at its install path or ARC_ANVIL, through
+ * the read-only loopback relay, so the URL is not in anvil's argv (visible to `ps`) or in Foundry's cache, and nothing needs anvil on PATH.
  *
  * There is one dev buy and it lands on the Safe (Y3, X1), so nothing else should hold the tokens. The Safe's share of supply
  * is the check on that: below 70% (X2) the plan is refused until stated by hand. There is no late reserve any more (Y6), so
@@ -34,9 +41,7 @@
  * Exit codes: 0 plan is good; 1 bad input or RPC failure; 2 refused before simulating; 3 the simulation disagreed, or a stray balance needs stating.
  * With no ARC_RPC_URL this exits 1, unlike the measurement scripts: a missing check must not look like a skip.
  */
-import { spawn, type ChildProcess } from "node:child_process";
-import { rmSync, writeFileSync } from "node:fs";
-import type { Server } from "node:http";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { createPublicClient, encodeAbiParameters, encodeFunctionData, formatUnits, getAddress, http, isAddress, keccak256, parseAbi, TransactionNotFoundError, TransactionReceiptNotFoundError, type Abi, type Address, type Hex, type PublicClient } from "viem";
 import { safeMessage, withRetry } from "./lib.js";
@@ -44,10 +49,9 @@ import { migrationProblem, migrationSummary } from "./migration-checks.js";
 import { modulesLines, ModulesRefused, requireStatedModules } from "./safe-modules.js";
 import { allowedModulesFromPlanFile } from "./plan-modules.js";
 import { assertPlannedTokenIsLaunched, checkUnsoldHeld, checkDevBuySpend, checkHoldingsMatchDevBuy, checkOwnLaunch, checkSale, launchPoolId, OwnLaunchRefused, SAFE_EXECUTION_FAILURE_TOPIC, SAFE_EXECUTION_SUCCESS_TOPIC, type LaunchRecord, type LaunchTx, type OwnLaunchEvidence } from "./own-launch.js";
-import { execThroughSafe } from "./fork-sim.js";
-import { freePort, scrubbedEnv, startRelay } from "./rpc-relay.js";
-import { plainCall, readSafeTxHash, SAFE_ABI, type SafeCall } from "./safe-tx.js";
-import { checkHoldingsComplete, computePlan, MAX_INITIAL_SURPLUS_BPS, parseBaseUnits, PlanRefused, type Plan } from "./step10-plan.js";
+import { execThroughSafe, ForkFailed, startFork, stopFork } from "./fork-sim.js";
+import { parseSafeTxFile, plainCall, readSafeTxHash, SAFE_ABI, TxFileRefused, type SafeCall, type SafeTx } from "./safe-tx.js";
+import { checkHoldingsComplete, computePlan, depositTxProblem, MAX_INITIAL_SURPLUS_BPS, parseBaseUnits, PlanRefused, type Plan } from "./step10-plan.js";
 
 const MIGRATION = parseAbi([
   "function phase() view returns (uint8)",
@@ -85,26 +89,13 @@ const SAFE = parseAbi(["function getThreshold() view returns (uint256)"]);
 const PHASE_WITHDRAWN = 2;
 const PHASE_CLAIMING = 3;
 const ALLOWED_CHAINS = new Set([5042, 31337]);
-/** An Arc head this old means the endpoint is stuck or isn't Arc. The plan is meant for "the current block". */
-const MAX_HEAD_AGE_SECONDS = 600n;
+/** An Arc head this old means the endpoint is stuck or isn't Arc. The plan is meant for "the current block". M1.10 R9-18: 60 s, as --block may lag. */
+const MAX_HEAD_AGE_SECONDS = 60n;
 /** --block may be this far behind the head: about a minute on Arc. */
 const MAX_BLOCKS_BEHIND = 120n;
 
 class SimulationMismatch extends Error {}
 
-let anvil: ChildProcess | undefined;
-let relay: Server | undefined;
-const cleanUp = () => {
-  anvil?.kill();
-  relay?.close();
-};
-for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
-  process.on(signal, () => {
-    cleanUp();
-    process.exit(1);
-  });
-}
-process.on("exit", () => anvil?.kill());
 
 async function simulate(
   url: string,
@@ -112,30 +103,8 @@ async function simulate(
   a: { chainId: number; migration: Address; owner: Address; newToken: Address; existing: bigint; held: bigint; poolId: Hex; calls: { approve: SafeCall; deposit: SafeCall } },
   plan: Plan,
 ) {
-  const port = await freePort();
-  const started_ = await startRelay(url);
-  relay = started_.server;
-  const relayUrl = started_.url;
-  anvil = spawn("anvil", ["--fork-url", relayUrl, "--fork-block-number", blockNumber.toString(), "--port", String(port), "--host", "127.0.0.1", "--silent", "--retries", "12", "--timeout", "60000", "--no-storage-caching"], { stdio: "ignore", env: scrubbedEnv() });
-  const spawnFailed = new Promise<never>((_, no) => anvil!.once("error", (e) => no(new Error(`could not start anvil: ${e.message}`))));
-  const local = `http://127.0.0.1:${port}`;
-  const fork = createPublicClient({ transport: http(local, { retryCount: 0, timeout: 120_000 }) }) as PublicClient;
-  const started = (async () => {
-    for (let i = 0; ; i++) {
-      try {
-        await fork.getBlockNumber();
-        return;
-      } catch (error) {
-        if (i > 300) throw error;
-        await new Promise((r) => setTimeout(r, 200));
-      }
-    }
-  })();
-  await Promise.race([started, spawnFailed]);
-  // A port race could put us on someone else's node. Confirm this is the fork asked for before believing anything from it.
-  const [forkChain, forkBlock] = await Promise.all([fork.getChainId(), fork.getBlockNumber()]);
-  if (forkChain !== a.chainId || forkBlock !== blockNumber) throw new SimulationMismatch(`the local fork is chain ${forkChain} block ${forkBlock}, expected chain ${a.chainId} block ${blockNumber}`);
-  const rpc = (method: string, params: unknown[]) => fork.request({ method: method as never, params: params as never }) as Promise<unknown>;
+  // M1.10 R9-26: the shared fork, which checks it is the chain and block asked for before anything is believed from it.
+  const { client: fork, rpc } = await startFork(url, blockNumber, a.chainId);
   const m = <T>(functionName: string) => fork.readContract({ address: a.migration, abi: MIGRATION, functionName: functionName as never }) as Promise<T>;
   const balance = (who: Address) => fork.readContract({ address: a.newToken, abi: ERC20, functionName: "balanceOf", args: [who] });
 
@@ -259,12 +228,13 @@ async function main(): Promise<number> {
       "accept-existing-balance": { type: "string" },
       json: { type: "string" },
       plan: { type: "string" },
+      "verify-tx": { type: "string" },
     },
   });
   const url = process.env.ARC_RPC_URL;
   if (!url) throw new Error("ARC_RPC_URL is not set, so nothing was checked. Do not sign");
   const preflight = values.preflight === true;
-  if (preflight && ["new-token", "new-tokens-held", "launch-tx", "sale-tx", "json", "ack-safe-supply-bps", "ack-held-below-dev-buy", "ack-held-above-dev-buy", "ack-dev-buy-short", "ack-sale-below-withdrawn", "ack-launch-terms", "ack-launch-shape", "accept-existing-balance", "block", "plan"].some((name) => values[name as keyof typeof values] !== undefined)) throw new Error("--preflight takes only --migration, --safe, --portal and --migration-deploy-tx");
+  if (preflight && ["new-token", "new-tokens-held", "launch-tx", "sale-tx", "json", "ack-safe-supply-bps", "ack-held-below-dev-buy", "ack-held-above-dev-buy", "ack-dev-buy-short", "ack-sale-below-withdrawn", "ack-launch-terms", "ack-launch-shape", "accept-existing-balance", "block", "plan", "verify-tx"].some((name) => values[name as keyof typeof values] !== undefined)) throw new Error("--preflight takes only --migration, --safe, --portal and --migration-deploy-tx");
   for (const name of preflight ? (["migration", "portal", "safe"] as const) : (["migration", "new-token", "portal", "safe"] as const)) {
     if (!values[name] || !isAddress(values[name]!, { strict: true })) throw new Error(`--${name} must be an address, with a valid checksum if it's mixed case`);
   }
@@ -368,12 +338,26 @@ async function main(): Promise<number> {
   console.log(`rounding dust  = amount - outstanding = ${plan.roundingDust} (at most ${plan.roundingBound}). It burns at day 90.`);
   const pctOfSupply = (raw: bigint) => Number((raw * 10_000n) / supply) / 100;
   console.log(`depositors get ${pctOfSupply(plan.outstanding)}% of the new token's total supply.`);
-  console.log(`READ THIS BEFORE SIGNING. The Safe holds ${Number(safeSupplyBps) / 100}% of the supply. PRD section 4 expects 90.7% to 94.9% from the one dev buy. Less means tokens are somewhere else and the rate is too low for good. More tokens in the Safe than are meant for depositors would make it too high.`);
+  // M1.10 R9-18: Review 9's figures, from rehearse:live's turnout table (scripts/rehearse-live.ts, "New supply to depositors"), d = 10% to 100%.
+  // They move with the pool: M1.8 read 84.41% to 92.50% at block 31,612,399 (M1_8_REPORT.md section 4), the 2026-11-17 hand-off 83.96% to 92.34% at 31,760,497.
+  console.log(`READ THIS BEFORE SIGNING. The Safe holds ${Number(safeSupplyBps) / 100}% of the supply. The rehearsal on the live pool measured 84.08% (10% turnout) to 92.39% (100% turnout) from the one dev buy, and the figure moves with the pool. Much less means tokens are somewhere else and the rate is too low for good. More tokens in the Safe than are meant for depositors would make it too high.`);
 
   const approveData = encodeFunctionData({ abi: ERC20, functionName: "approve", args: [migration, plan.amount] });
   const depositData = encodeFunctionData({ abi: MIGRATION, functionName: "depositNewToken", args: [newToken, plan.amount, plan.rateWad] });
   assertPlannedTokenIsLaunched(depositData, launch.tokenTopic);
   const calls = { approve: plainCall(newToken, approveData, 0), deposit: plainCall(migration, depositData, 0) };
+  const safeNonce = await withRetry(() => client.readContract({ address: owner, abi: SAFE_ABI, functionName: "nonce", blockNumber }));
+  // M1.10 R9-26: a co-signer's check of the proposed deposit, before anything is simulated. The file's own transaction is what runs.
+  let verified: SafeTx | null = null;
+  let approveDone = false;
+  if (values["verify-tx"] !== undefined) {
+    const proposed = parseSafeTxFile(readFileSync(values["verify-tx"], "utf8"), { chainId, safe: owner });
+    approveDone = (await withRetry(() => client.readContract({ address: newToken, abi: ERC20, functionName: "allowance", args: [owner, migration], blockNumber }))) === plan.amount;
+    const problem = depositTxProblem(proposed, { deposit: calls.deposit, safeNonce, approveDone });
+    if (problem) throw new PlanRefused(`VERIFY_MISMATCH: the proposed transaction in ${values["verify-tx"]} isn't this plan's depositNewToken: ${problem}. Do not sign it`);
+    verified = proposed;
+    calls.deposit = proposed;
+  }
   const { checks, signers } = await simulate(url, blockNumber, { chainId, migration, owner, newToken, existing, held, poolId: launch.poolId, calls }, plan);
   console.log(`\nSIMULATED through the Safe's execTransaction on a local fork at block ${blockNumber}, ${signers} of its owners approving each:`);
   let bad = 0;
@@ -385,7 +369,6 @@ async function main(): Promise<number> {
   if (bad > 0) throw new SimulationMismatch(`${bad} of ${checks.length} checks failed. Do not sign`);
 
   // M1.7 Q5: the hash each signer's wallet must show, from the Safe itself at the read block, as check-launch prints it.
-  const safeNonce = await withRetry(() => client.readContract({ address: owner, abi: SAFE_ABI, functionName: "nonce", blockNumber }));
   const approveSafeTxHash = await readSafeTxHash(client, owner, calls.approve, safeNonce, blockNumber);
   const depositSafeTxHash = await readSafeTxHash(client, owner, calls.deposit, safeNonce + 1n, blockNumber);
   console.log(`\nSAFE TRANSACTIONS, two, in order, from ${owner}. Each a CALL, value 0, operation 0, safeTxGas 0, no refund. Nothing has been sent. Re-run this immediately before signing.`);
@@ -398,11 +381,19 @@ async function main(): Promise<number> {
   console.log(`   data ${depositData}`);
   console.log(`   safeTxHash ${depositSafeTxHash}`);
   console.log(`Compare each safeTxHash with what your wallet shows before you sign: a different one means a different transaction, or another nonce. The rate set by 2 is for good.`);
+  let verifiedSafeTxHash: Hex | null = null;
+  if (verified) {
+    const nonce = approveDone ? safeNonce : safeNonce + 1n;
+    verifiedSafeTxHash = await readSafeTxHash(client, owner, verified, nonce, blockNumber);
+    console.log(`\nVERIFIED (--verify-tx ${values["verify-tx"]}, ${verified.form}): the proposed transaction is exactly transaction 2 above, a CALL to ${migration}, value 0, safeTxGas 0, no refund, this plan's calldata, and it is the one simulated.`);
+    if (approveDone) console.log(`  The Safe's allowance to the migration is already ${plan.amount}: the approve has executed, so this deposit is the Safe's next transaction, nonce ${nonce}.`);
+    console.log(`  safeTxHash ${verifiedSafeTxHash} at nonce ${nonce}. It must be what your wallet shows for the deposit.`);
+  }
 
   if (values.json) {
     writeFileSync(
       values.json,
-      `${JSON.stringify({ ok: true, readAt: new Date().toISOString(), statedByHand: { safeSupplyBps: ackSupply?.toString() ?? null, heldBelowDevBuy: ackBelow?.toString() ?? null, heldAboveDevBuy: ackAbove?.toString() ?? null, devBuyShort: ackShort?.toString() ?? null, saleBelowWithdrawn: ackSold?.toString() ?? null, launchTerms: ackTerms ?? null, launchShape: ackShape ?? null, existingBalance: acceptExisting?.toString() ?? null }, chainId, block: blockNumber.toString(), migration, owner, newToken, launchTx: launch.txHash, launchBlock: launch.block.toString(), portal: launch.portal, launchedToken: launch.token, launchQuote: launch.quote, poolId: launch.poolId, hook: launch.hook, amount: plan.amount.toString(), rateWad: plan.rateWad.toString(), outstanding: plan.outstanding.toString(), roundingDust: plan.roundingDust.toString(), approveData, depositData, safeNonce: safeNonce.toString(), approveSafeTxHash, depositSafeTxHash }, null, 2)}\n`,
+      `${JSON.stringify({ ok: true, readAt: new Date().toISOString(), statedByHand: { safeSupplyBps: ackSupply?.toString() ?? null, heldBelowDevBuy: ackBelow?.toString() ?? null, heldAboveDevBuy: ackAbove?.toString() ?? null, devBuyShort: ackShort?.toString() ?? null, saleBelowWithdrawn: ackSold?.toString() ?? null, launchTerms: ackTerms ?? null, launchShape: ackShape ?? null, existingBalance: acceptExisting?.toString() ?? null }, chainId, block: blockNumber.toString(), migration, owner, newToken, launchTx: launch.txHash, launchBlock: launch.block.toString(), portal: launch.portal, launchedToken: launch.token, launchQuote: launch.quote, poolId: launch.poolId, hook: launch.hook, amount: plan.amount.toString(), rateWad: plan.rateWad.toString(), outstanding: plan.outstanding.toString(), roundingDust: plan.roundingDust.toString(), approveData, depositData, safeNonce: safeNonce.toString(), approveSafeTxHash, depositSafeTxHash, verifiedDepositSafeTxHash: verifiedSafeTxHash }, null, 2)}\n`,
     );
   }
   console.log(`\nPLAN OK: ${checks.length} of ${checks.length} checks passed.`);
@@ -413,19 +404,19 @@ main()
   .then(
     (code) => code,
     (error) => {
-      if (error instanceof PlanRefused || error instanceof ModulesRefused) {
+      if (error instanceof PlanRefused || error instanceof ModulesRefused || error instanceof TxFileRefused) {
         console.error(`REFUSED: ${safeMessage(error)}`);
         return 2;
       }
-      if (error instanceof SimulationMismatch) {
-        console.error(`MISMATCH: ${error.message}`);
+      if (error instanceof SimulationMismatch || error instanceof ForkFailed) {
+        console.error(`MISMATCH: ${safeMessage(error)}`);
         return 3;
       }
       console.error(`ERROR: ${safeMessage(error)}`);
       return 1;
     },
   )
-  .then((code) => {
-    cleanUp();
+  .then(async (code) => {
+    await stopFork();
     process.exit(code);
   });

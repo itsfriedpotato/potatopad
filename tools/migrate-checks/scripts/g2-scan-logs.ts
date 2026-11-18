@@ -11,7 +11,6 @@ import { chunked, clientOrSkip, fail } from "../src/lib.js";
 
 async function main() {
   const client = clientOrSkip("g2-scan-logs");
-  if (!client) return;
   const { values } = parseArgs({
     options: {
       address: { type: "string" },

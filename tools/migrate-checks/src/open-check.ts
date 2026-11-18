@@ -17,18 +17,19 @@
  */
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { createPublicClient, decodeEventLog, decodeFunctionResult, encodeFunctionData, getAddress, http, isAddress, maxUint128, maxUint256, parseAbi, type Address, type Hex, type PublicClient } from "viem";
+import { createPublicClient, decodeEventLog, decodeFunctionResult, encodeFunctionData, getAddress, http, isAddress, parseAbi, type Address, type Hex, type PublicClient } from "viem";
 import { execThroughSafe, ForkFailed, startFork, stopFork } from "./fork-sim.js";
 import { safeMessage, withRetry } from "./lib.js";
 import { migrationProblem, migrationSummary } from "./migration-checks.js";
 import { modulesLines, ModulesRefused, requireStatedModules } from "./safe-modules.js";
 import { allowedModulesFromPlanFile } from "./plan-modules.js";
-import { checkBalances, checkExcluded, checkPoolAccount, checkLpAgainstChain, checkLpSource, checkOpenCall, checkOpened, checkSnapshot, checkSupply, checkUri, LP_POOL_ABI, NPM_ABI, OPEN_ABI, openDepositsData, OpenRefused, OpenSimFailed, parseSnapshot, uriKeccak, utc, type LpPosition, type LpReading, type OpenedEvent } from "./open-check-lib.js";
+import { checkBalances, checkExcluded, checkPoolAccount, checkLpAgainstChain, checkLpSource, checkOpenCall, checkOpened, checkSnapshot, checkSupply, checkUri, isRevert, LP_POOL_ABI, NPM_ABI, OPEN_ABI, openDepositsData, OpenRefused, OpenSimFailed, parseSnapshot, positionValueCalls, uriKeccak, utc, type LpPosition, type LpReading, type OpenedEvent } from "./open-check-lib.js";
 import { SAFE_EXECUTION_FAILURE_TOPIC, SAFE_EXECUTION_SUCCESS_TOPIC } from "./own-launch.js";
 import { parseSafeTxFile, readSafeTxHash, SAFE_ABI, TxFileRefused } from "./safe-tx.js";
 
 const ALLOWED_CHAINS = new Set([5042, 31337]);
-const MAX_HEAD_AGE_SECONDS = 600n;
+/** M1.10 R9-18: 60 s, the same as --block may lag (MAX_BLOCKS_BEHIND at Arc's 0.5 s blocks). 600 s let a stuck endpoint pass as current. */
+const MAX_HEAD_AGE_SECONDS = 60n;
 /** --block may be this far behind the head: about a minute on Arc. */
 const MAX_BLOCKS_BEHIND = 120n;
 const PHASE_CREATED = 0;
@@ -57,8 +58,9 @@ async function balancesAt(client: PublicClient, token: Address, holders: readonl
 }
 
 /**
- * Each credited position as the chain has it at the snapshot block: its owner, whether it sits in the pool, and what the position
- * manager's own decreaseLiquidity and collect would give that owner back, read-only from the owner. Nothing here comes from the file.
+ * Each listed position as the chain has it at the snapshot block: its owner, whether it sits in the pool, and what the position
+ * manager's own decreaseLiquidity and collect would give back, read-only from the owner with recipient 0 (R9-23). Nothing here comes
+ * from the file. A valuation that reverts is recorded as unvaluable with its reason; an endpoint failure stops the run.
  */
 /** Every listed position (credited and excluded owners'), each read from the manager at the snapshot block, and the pool's protocol fees. */
 async function readCreditedPositions(client: PublicClient, a: { npm: Address; pool: Address; oldToken: Address; blockNumber: bigint; positions: ReadonlyArray<Pick<LpPosition, "tokenId">> }): Promise<{ readings: Map<bigint, LpReading>; protocolFees: bigint }> {
@@ -76,21 +78,27 @@ async function readCreditedPositions(client: PublicClient, a: { npm: Address; po
     const position = await client.readContract({ address: npm, abi: NPM_ABI, functionName: "positions", args: [p.tokenId], ...at }).catch(() => null);
     const inPool = position !== null && getAddress(position[2]) === getAddress(token0) && getAddress(position[3]) === getAddress(token1) && position[4] === fee;
     let value: bigint | null = null;
+    let failure: string | undefined;
     if (owner !== null && position !== null && inPool) {
-      const liquidity = position[7];
-      const calls: Hex[] = [];
-      if (liquidity > 0n) calls.push(encodeFunctionData({ abi: NPM_ABI, functionName: "decreaseLiquidity", args: [{ tokenId: p.tokenId, liquidity, amount0Min: 0n, amount1Min: 0n, deadline: maxUint256 }] }));
-      calls.push(encodeFunctionData({ abi: NPM_ABI, functionName: "collect", args: [{ tokenId: p.tokenId, recipient: owner, amount0Max: maxUint128, amount1Max: maxUint128 }] }));
+      const calls = positionValueCalls(p.tokenId, position[7]);
+      let data: Hex | undefined;
       try {
-        const { data } = await withRetry(() => client.call({ account: owner, to: npm, data: encodeFunctionData({ abi: NPM_ABI, functionName: "multicall", args: [calls] }), ...at }));
-        const results = decodeFunctionResult({ abi: NPM_ABI, functionName: "multicall", data: data ?? "0x" });
-        const [c0, c1] = decodeFunctionResult({ abi: NPM_ABI, functionName: "collect", data: results[results.length - 1] });
-        value = side === 0 ? c0 : c1;
-      } catch {
-        value = null;
+        ({ data } = await withRetry(() => client.call({ account: owner, to: npm, data: encodeFunctionData({ abi: NPM_ABI, functionName: "multicall", args: [calls] }), ...at })));
+      } catch (error) {
+        if (!isRevert(error)) throw error;
+        failure = safeMessage(error).split("\n")[0];
+      }
+      if (failure === undefined) {
+        try {
+          const results = decodeFunctionResult({ abi: NPM_ABI, functionName: "multicall", data: data ?? "0x" });
+          const [c0, c1] = decodeFunctionResult({ abi: NPM_ABI, functionName: "collect", data: results[results.length - 1] });
+          value = side === 0 ? c0 : c1;
+        } catch {
+          failure = "the manager's answer doesn't decode as multicall's results";
+        }
       }
     }
-    out.set(p.tokenId, { owner, inPool, value });
+    out.set(p.tokenId, { owner, inPool, value, failure });
   }
   return { readings: out, protocolFees: side === 0 ? fees0 : fees1 };
 }
@@ -124,7 +132,8 @@ async function main(): Promise<number> {
   if (!ALLOWED_CHAINS.has(chainId)) throw new Error(`chain id ${chainId} is not Arc mainnet 5042 (or a local 31337 for proofs)`);
   const head = await withRetry(() => client.getBlock());
   const headAge = BigInt(Math.floor(Date.now() / 1000)) - head.timestamp;
-  if (headAge > MAX_HEAD_AGE_SECONDS) throw new OpenRefused("MIGRATION", `STALE_HEAD: the endpoint's head is ${headAge} seconds old, so this isn't the current block`);
+  // On Arc only, as plan-step10 does: a local proof chain mines only when sent to, and its output says it is not for signing.
+  if (chainId === 5042 && headAge > MAX_HEAD_AGE_SECONDS) throw new OpenRefused("MIGRATION", `STALE_HEAD: the endpoint's head is ${headAge} seconds old, so this isn't the current block`);
   const block = values.block === undefined ? head.number : BigInt(values.block);
   if (block > head.number) throw new Error(`block ${block} is beyond the head ${head.number}`);
   if (head.number - block > MAX_BLOCKS_BEHIND) throw new OpenRefused("MIGRATION", `STALE_READ: block ${block} is ${head.number - block} behind the head, and the limit is ${MAX_BLOCKS_BEHIND}`);
@@ -152,11 +161,13 @@ async function main(): Promise<number> {
   let poolAccount: ReturnType<typeof checkPoolAccount> | null = null;
   let poolBalance = 0n;
   let protocolFees = 0n;
+  let unvaluableReadings: ReadonlyMap<bigint, LpReading> = new Map();
   if (snapshot.otherLp.decision === "include") {
     const sourcePool = getAddress(await m<Address>("sourcePool"));
     checkLpSource(snapshot.otherLp, { chainId, sourcePool });
     const read = await readCreditedPositions(client, { npm: snapshot.otherLp.positionManager, pool: sourcePool, oldToken, blockNumber: snapshot.snapshotBlock, positions: [...snapshot.otherLp.positions, ...snapshot.otherLp.excludedOwnerPositions] });
-    lpChecked = checkLpAgainstChain(snapshot.otherLp, { chainId, sourcePool, readings: read.readings });
+    lpChecked = checkLpAgainstChain(snapshot.otherLp, { chainId, sourcePool, readings: read.readings, unvaluable: snapshot.unvaluable });
+    unvaluableReadings = read.readings;
     // Round 3, M-1: the pool's whole balance is the listed positions plus its fees, so no LP position was left out of the file.
     protocolFees = read.protocolFees;
     poolBalance = await withRetry(() => client.readContract({ address: snapshot.token, abi: ERC20, functionName: "balanceOf", args: [sourcePool], blockNumber: snapshot.snapshotBlock }));
@@ -170,7 +181,7 @@ async function main(): Promise<number> {
 
   const credited = [...snapshot.otherLp.credits.values()].reduce((s, v) => s + v, 0n);
   const lines = [
-    `OPEN-CHECK, chain ${chainId}${chainId === 31337 ? " (LOCAL CHAIN, NOT FOR SIGNING)" : ""}, block ${block}${block === head.number ? " (head)" : ` (${head.number - block} blocks behind the head ${head.number})`}.`,
+    `OPEN-CHECK, chain ${chainId}${chainId === 31337 ? " (LOCAL CHAIN, NOT FOR SIGNING: the head's age was not checked)" : ""}, block ${block}${block === head.number ? " (head)" : ` (${head.number - block} blocks behind the head ${head.number})`}.`,
     ...(await migrationSummary({ client, chainId, block, migration })),
     `\nWHAT openDeposits FIXES FOR GOOD. Read each line against the published snapshot. It runs once, and no call changes any of it afterwards: a wrong value can only be undone by cancel(), which ends the migration.`,
     `  1. Root ${root}: rebuilt here from the file's ${snapshot.holders.length} leaves, equal to the file's root, and every holder's proof verifies against it.`,
@@ -181,6 +192,12 @@ async function main(): Promise<number> {
     `  4. KAIRO in other LP ranges of ${snapshot.otherLp.pool}: decision ${snapshot.otherLp.decision.toUpperCase()}, ${snapshot.otherLp.positions.length} positions holding ${snapshot.otherLp.kairoOutsideExcluded} raw, ${credited} raw credited to ${snapshot.otherLp.credits.size} leaves.${snapshot.otherLp.decision === "none" ? " None held any." : ""}`,
     ...(snapshot.otherLp.decision === "include" ? [`     Every listed position re-derived here, not taken from the file: ${lpChecked} positions (${snapshot.otherLp.positions.length} credited, ${snapshot.otherLp.excludedOwnerPositions.length} of excluded owners), each its owner's at the snapshot block, in the migration's sourcePool, and giving back exactly the listed amount through ${snapshot.otherLp.positionManager}'s own collect.`] : []),
     ...(poolAccount ? [`     The pool's account at the snapshot block: balance ${poolBalance} = listed positions ${poolAccount.positionsTotal} + protocol fees ${protocolFees} + ${poolAccount.unexplained} ${poolAccount.stated ? `STATED BY HAND IN THE SNAPSHOT (--ack-pool-unexplained-raw), NOT EXPLAINED. It could hide an LP position left out of the file: before signing, compare it with scripts/explain-pool-inflow.ts --block ${snapshot.snapshotBlock}, which must total exactly this` : "of rounding. So no LP position was left out of the file"}.`] : []),
+    ...(snapshot.unvaluable.length > 0
+      ? [
+          `     WARNING (R9-23): ${snapshot.unvaluable.length} position${snapshot.unvaluable.length > 1 ? "s" : ""} couldn't be valued by the manager's own exit even with recipient 0, and count${snapshot.unvaluable.length > 1 ? "" : "s"} 0. Their KAIRO stays in the pool's account. ${snapshot.otherLp.decision === "include" ? "This check's own read is also unvaluable for exactly these, and no other:" : "Under this decision no position is re-read here:"}`,
+          ...snapshot.unvaluable.map((u) => `       position ${u.tokenId} of ${u.owner}: the snapshot says ${JSON.stringify(u.reason)}${unvaluableReadings.get(u.tokenId)?.failure ? `; this read: ${JSON.stringify(unvaluableReadings.get(u.tokenId)!.failure)}` : ""}`),
+        ]
+      : []),
     `     The snapshot tool reconciled ${snapshot.reconciled.addresses} addresses against balanceOf over ${snapshot.reconciled.logs} Transfer logs.`,
     `  5. The caller is the Safe ${safe}, the migration's owner and only possible caller: a CALL to ${migration}, no value, no refund, at Safe nonce ${safeNonce}.`,
     `     Deposits then run for ${depositDuration} s. Once depositEnd + cancelGrace (${cancelGrace} s more) passes with the migration still Open, ANYONE can cancelStale it (PRD v1.0 ruling C5): the Safe must withdraw before then.`,
@@ -225,7 +242,7 @@ async function main(): Promise<number> {
   console.log(`  ok the migration is Open, and merkleRoot, snapshotBlock and snapshotUri read back equal`);
   console.log(`  ok depositEnd is the block's time + depositDuration. Executed at the fork's time, deposits would close at ${utc(depositEnd)}, and cancelStale would open to anyone at ${utc(depositEnd + cancelGrace)}. On chain both count from the real execution`);
   console.log(`\nSAFE TRANSACTION. Nothing has been sent. IRREVERSIBLE: once it executes, the root, the snapshot block and the URI are fixed for good.`);
-  console.log(`  to ${tx.to}, value 0, operation 0, safeTxGas ${tx.safeTxGas}`);
+  console.log(`  to ${tx.to}, value 0, operation 0, safeTxGas ${tx.safeTxGas} (openDeposits keeps 0: R9-09's measured safeTxGas is for the sale batch and the launch only)`);
   console.log(`  data ${tx.data}`);
   console.log(`  safeTxHash ${safeTxHash} at nonce ${tx.nonce ?? safeNonce}. Compare this with what your wallet shows before you sign.`);
   console.log(`\nOPEN-CHECK OK${chainId === 31337 ? " (LOCAL CHAIN, NOT FOR SIGNING)" : ""}.`);
@@ -248,8 +265,8 @@ main()
       return 1;
     },
   )
-  .then((code) => {
-    stopFork();
+  .then(async (code) => {
+    await stopFork();
     // Leave by itself once the fork's children and sockets are gone. On Windows, Node 24.14's process.exit() after HTTP traffic can
     // trip a libuv assertion (measured with plain node too) and turn a refusal (2) into a crash code. The unref'd timer only backs
     // that up, so this can't hang.

@@ -20,16 +20,19 @@ import { Q96, sellToken1, sqrtRatioAtTick } from "./v3-math.js";
 const POOL_DEFAULT = "0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db";
 const ERC20 = parseAbi(["function balanceOf(address) view returns (uint256)"]);
 
-const CAP_NET_USDC = 8_107;
 const FEE_BPS = 250n;
 const SHARES = [10, 25, 50, 75, 100];
-/** PRD v1.0 section 4, DexScreener-based. d: [recovered, fee, net, above cap]. */
-const PRD: Record<number, [number, number, number, number]> = {
-  10: [27_234, 681, 26_554, 18_365],
-  25: [40_329, 1_008, 39_321, 31_133],
-  50: [48_027, 1_201, 46_826, 38_638],
-  75: [51_290, 1_282, 50_008, 41_819],
-  100: [53_094, 1_327, 51_767, 43_578],
+/**
+ * PRD v1.0 section 4, DexScreener-based. d: [recovered, fee, net]. M1.10 R9-18: v1.0's "above the 8,107 cap" column is gone. That cap
+ * was the largest opening buy under a $45k bond (PRD v1.0-v1.3 section 4); the launch has no such cap now (the whole net buys in, Y3),
+ * so a figure against it meant nothing.
+ */
+const PRD: Record<number, [number, number, number]> = {
+  10: [27_234, 681, 26_554],
+  25: [40_329, 1_008, 39_321],
+  50: [48_027, 1_201, 46_826],
+  75: [51_290, 1_282, 50_008],
+  100: [53_094, 1_327, 51_767],
 };
 const V1_CIRCULATING = 895_400_000n * 10n ** 18n; // 447.7M at d = 50%
 
@@ -39,7 +42,6 @@ const signed = (n: number) => `${n >= 0 ? "+" : ""}${whole(n)}`;
 
 async function main() {
   const client = clientOrSkip("g2-recovery");
-  if (!client) return;
   const { values } = parseArgs({
     options: {
       block: { type: "string" },
@@ -95,14 +97,14 @@ async function main() {
 
   const print = (title: string, rows: Row[]) => {
     console.log(`\n${title}`);
-    console.log(`d    | KAIRO sold   | recovered | 2.5% fee | net    | above cap | v1.0 recov.   | diff    | v1.0 net | diff    | avg below spot | KAIRO unsold`);
+    console.log(`d    | KAIRO sold   | recovered | 2.5% fee | net    | v1.0 recov.   | diff    | v1.0 net | diff    | avg below spot | KAIRO unsold`);
     for (const r of rows) {
       const recovered = usd(r.amountOut);
       const fee = usd((r.amountOut * FEE_BPS) / 10_000n);
       const net = recovered - fee;
       const prd = PRD[r.d];
       console.log(
-        `${String(r.d).padStart(3)}% | ${whole(Number(formatUnits(r.sold, 18))).padStart(12)} | ${whole(recovered).padStart(9)} | ${whole(fee).padStart(8)} | ${whole(net).padStart(6)} | ${whole(net - CAP_NET_USDC).padStart(9)} | ${whole(prd[0]).padStart(13)} | ${signed(recovered - prd[0]).padStart(7)} | ${whole(prd[2]).padStart(7)} | ${signed(net - prd[2]).padStart(7)} | ${`${belowSpot(r).toFixed(1)}%`.padStart(14)} | ${whole(Number(formatUnits(r.unsold, 18)))}`,
+        `${String(r.d).padStart(3)}% | ${whole(Number(formatUnits(r.sold, 18))).padStart(12)} | ${whole(recovered).padStart(9)} | ${whole(fee).padStart(8)} | ${whole(net).padStart(6)} | ${whole(prd[0]).padStart(13)} | ${signed(recovered - prd[0]).padStart(7)} | ${whole(prd[2]).padStart(7)} | ${signed(net - prd[2]).padStart(7)} | ${`${belowSpot(r).toFixed(1)}%`.padStart(14)} | ${whole(Number(formatUnits(r.unsold, 18)))}`,
       );
     }
   };

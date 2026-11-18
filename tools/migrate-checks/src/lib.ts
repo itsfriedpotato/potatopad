@@ -1,11 +1,14 @@
 import { createPublicClient, http, type PublicClient } from "viem";
 
-/** Read-only client from ARC_RPC_URL, or null with a clear message. Never prints the URL. */
-export function clientOrSkip(script: string): PublicClient | null {
+/**
+ * Read-only client from ARC_RPC_URL. Never prints the URL. Without it this exits `exitCode` (1 by default): every tool exits 0 only when
+ * every check passed, and a measurement that never ran isn't one (M1.10, R9-18). The name is kept for its six callers.
+ */
+export function clientOrSkip(script: string, exitCode = 1): PublicClient {
   const url = process.env.ARC_RPC_URL;
   if (!url) {
-    console.log(`${script}: SKIPPED. ARC_RPC_URL is not set, so nothing was measured. This is not a result.`);
-    return null;
+    console.error(`${script}: NOT RUN. ARC_RPC_URL is not set, so nothing was measured. This is not a result. Exit ${exitCode}.`);
+    process.exit(exitCode);
   }
   return createPublicClient({ transport: http(url, { retryCount: 0, timeout: 60_000 }) }) as PublicClient;
 }

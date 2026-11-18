@@ -1,6 +1,8 @@
 /**
  * Proves plan-step10 on a local anvil against a real ArgusMigration with mock tokens. No mainnet and no key. The tool
- * forks this anvil exactly as it would fork Arc. Prerequisite: `forge build` in contracts-migrate.
+ * forks this anvil exactly as it would fork Arc, through the shared startFork (M1.10 R9-26), with ARC_ANVIL set to plain anvil's full
+ * path: this chain has no USDC precompile to need arc-anvil for. Prerequisite: `forge build` in contracts-migrate, anvil on PATH (for
+ * this proof's own chain; the planner itself no longer looks anvil up on PATH).
  * prove:own-launch runs the same planner on an Arc fork, with chain 5042's pins and the real Portal 9 line.
  */
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
@@ -146,9 +148,18 @@ async function withdrawnMigration(client: PublicClient, opts: { deposit?: boolea
 // DD3: the planner needs --plan stating the owner Safe's modules. MockLaunchingSafe has none, so the plan states [].
 const noModulesPlan = join(mkdtempSync(join(tmpdir(), "step10-plan-")), "plan.json");
 writeFileSync(noModulesPlan, JSON.stringify({ allowedModules: [] }));
-function planner(rpc: string | undefined, args: string[]) {
+/** Plain anvil's full path, for the planner's fork, which no longer looks anvil up on PATH (R9-26). */
+function plainAnvil(): string {
+  if (process.env.ARC_ANVIL) return process.env.ARC_ANVIL;
+  const found = spawnSync(process.platform === "win32" ? "where" : "which", ["anvil"], { encoding: "utf8" });
+  const path = found.stdout.split(/\r?\n/).map((l) => l.trim()).find((l) => l && existsSync(l));
+  if (!path) throw new Error("anvil isn't on PATH");
+  return path;
+}
+const forkBinary = plainAnvil();
+function planner(rpc: string | undefined, args: string[], env: Record<string, string> = {}) {
   const full = args.includes("--preflight") || args.includes("--plan") ? args : [...args, "--plan", noModulesPlan];
-  const r = spawnSync(process.execPath, [...TSX_NODE, "src/plan-step10.ts", ...full], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
+  const r = spawnSync(process.execPath, [...TSX_NODE, "src/plan-step10.ts", ...full], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc, ARC_ANVIL: forkBinary, ...env }, encoding: "utf8" });
   if (rpc) assert(!(r.stdout + r.stderr).includes(rpc), "the RPC URL reached the output");
   return r;
 }
@@ -192,6 +203,57 @@ async function main() {
   assert(plan.approveSafeTxHash === wantApproveHash && plan.depositSafeTxHash === wantDepositHash && plan.safeNonce === safeNonce.toString(), "the plan's safeTxHashes aren't the Safe's own, at its nonce and the next");
   assert(good.stdout.includes(`safeTxHash ${wantApproveHash}`) && good.stdout.includes(`safeTxHash ${wantDepositHash}`) && /SIMULATED through the Safe's execTransaction/.test(good.stdout) && /approve executed through the Safe's execTransaction/.test(good.stdout) && /depositNewToken executed through the Safe's execTransaction/.test(good.stdout), "the output must print both hashes and say both ran through execTransaction");
   pass("M1.7 Q5: approve and depositNewToken run through the Safe's execTransaction on the fork, and the printed safeTxHashes are the Safe's own at nonce n and n + 1");
+
+  // ---- M1.10 R9-26: the planner forks through the shared startFork, so it needs no anvil on PATH
+  const anvilDir = dirname(forkBinary);
+  const noAnvilPath = (process.env.PATH ?? "").split(":").filter((d) => d && d !== anvilDir && !existsSync(join(d, "anvil"))).join(":");
+  const pathless = planner(rpc, baseArgs(mig, newT, HELD), { PATH: noAnvilPath });
+  assert(pathless.status === 0 && /PLAN OK: 11 of 11/.test(pathless.stdout), `with no anvil on PATH: ${pathless.status} ${pathless.stderr.slice(0, 400)}`);
+  pass("R9-26: with no anvil anywhere on PATH, the plan still forks (startFork, its binary named by path) and passes 11 of 11");
+
+  // ---- M1.10 R9-26: --verify-tx, a co-signer's check of the proposed depositNewToken
+  const proposal = (name: string, o: Record<string, unknown>) => {
+    const path = join(tmp, `deposit-${name}.json`);
+    writeFileSync(path, JSON.stringify({ to: mig, value: "0", data: plan.depositData, operation: 0, nonce: (safeNonce + 1n).toString(), ...o }));
+    return path;
+  };
+  const verified = planner(rpc, [...baseArgs(mig, newT, HELD), "--verify-tx", proposal("good", {})]);
+  assert(verified.status === 0 && verified.stdout.includes(`VERIFIED (--verify-tx`) && verified.stdout.includes(`safeTxHash ${wantDepositHash} at nonce ${safeNonce + 1n}`) && /PLAN OK: 11 of 11/.test(verified.stdout), `verify good: ${verified.status} ${verified.stderr.slice(0, 400)}`);
+  pass("R9-26 --verify-tx: the plan's own deposit, flat, at nonce n + 1: VERIFIED, simulated, and the Safe's own safeTxHash printed");
+  const builderPath = join(tmp, "deposit-builder.json");
+  writeFileSync(builderPath, JSON.stringify({ version: "1.0", chainId: "31337", createdAt: 1, meta: { name: "step 9 deposit", description: "", createdFromSafeAddress: OWNER }, transactions: [{ to: mig, value: "0", data: plan.depositData, contractMethod: null, contractInputsValues: null }] }));
+  const viaBuilder = planner(rpc, [...baseArgs(mig, newT, HELD), "--verify-tx", builderPath]);
+  assert(viaBuilder.status === 0 && /VERIFIED \(--verify-tx .*tx-builder\)/.test(viaBuilder.stdout), `verify builder: ${viaBuilder.status} ${viaBuilder.stderr.slice(0, 400)}`);
+  pass("R9-26 --verify-tx: a transaction-builder export of the same deposit: VERIFIED");
+  const depositAbi = parseAbi(["function depositNewToken(address newToken_, uint256 amount, uint256 rateWad_)"]);
+  for (const [name, o, pattern] of [
+    ["rate", { data: encodeFunctionData({ abi: depositAbi, functionName: "depositNewToken", args: [newT, HELD, BigInt(plan.rateWad) - 1n] }) }, /VERIFY_MISMATCH: .*calldata isn't this plan's depositNewToken/],
+    ["amount", { data: encodeFunctionData({ abi: depositAbi, functionName: "depositNewToken", args: [newT, HELD - 1n, BigInt(plan.rateWad)] }) }, /VERIFY_MISMATCH: .*calldata/],
+    ["nonce", { nonce: safeNonce.toString() }, /VERIFY_MISMATCH: .*its nonce is/],
+    ["to", { to: newT }, /VERIFY_MISMATCH: .*calls/],
+    ["safetxgas", { safeTxGas: "1" }, /VERIFY_MISMATCH: .*safeTxGas 1/],
+    ["refund", { gasPrice: "1" }, /VERIFY_MISMATCH: .*gasPrice 1/],
+    ["value", { value: "1" }, /VERIFY_MISMATCH: .*value 1/],
+  ] as const) {
+    const r = planner(rpc, [...baseArgs(mig, newT, HELD), "--verify-tx", proposal(name, o)]);
+    assert(r.status === 2 && pattern.test(r.stderr) && !/PLAN OK/.test(r.stdout), `verify ${name}: ${r.status} ${r.stderr.slice(0, 400)}`);
+  }
+  pass("R9-26 --verify-tx: another rate, another amount, the approve's nonce, another target, safeTxGas 1, a refund, a value: each refused, VERIFY_MISMATCH, exit 2");
+  const twoTx = join(tmp, "deposit-two.json");
+  writeFileSync(twoTx, JSON.stringify({ version: "1.0", chainId: "31337", createdAt: 1, meta: { name: "x", description: "", createdFromSafeAddress: OWNER }, transactions: [{ to: mig, value: "0", data: plan.depositData, contractMethod: null, contractInputsValues: null }, { to: mig, value: "0", data: plan.depositData, contractMethod: null, contractInputsValues: null }] }));
+  const two = planner(rpc, [...baseArgs(mig, newT, HELD), "--verify-tx", twoTx]);
+  assert(two.status === 2 && /TX_FILE: the file has 2 transactions/.test(two.stderr), `verify two: ${two.status} ${two.stderr.slice(0, 400)}`);
+  pass("R9-26 --verify-tx: a builder export with two transactions: refused, TX_FILE, exit 2");
+  const preflightVerify = planner(rpc, ["--preflight", "--migration", mig, "--safe", OWNER, "--portal", portalOf.get(mig)!, "--migration-deploy-tx", deployTxOf.get(mig)!, "--verify-tx", proposal("good", {})]);
+  assert(preflightVerify.status === 1 && /--preflight takes only/.test(preflightVerify.stderr), `preflight verify: ${preflightVerify.status}`);
+  pass("R9-26 --verify-tx with --preflight: exit 1, the preflight prints no transaction");
+  // The approve executed through the Safe first: the deposit, proposed at n + 1, is now the Safe's next transaction and still verifies.
+  const approveSnap = (await c.raw("evm_snapshot", [])) as Hex;
+  await c.tx(HOLDER, OWNER, execData(newT, plan.approveData as Hex));
+  const afterApprove = planner(rpc, [...baseArgs(mig, newT, HELD), "--verify-tx", proposal("good", {})]);
+  assert(afterApprove.status === 0 && /the approve has executed, so this deposit is the Safe's next transaction, nonce/.test(afterApprove.stdout) && afterApprove.stdout.includes(`safeTxHash ${wantDepositHash} at nonce ${safeNonce + 1n}`), `after approve: ${afterApprove.status} ${afterApprove.stderr.slice(0, 400)}`);
+  await c.raw("evm_revert", [approveSnap]);
+  pass("R9-26 --verify-tx after the approve executed through the Safe: the same proposed deposit still verifies, with the same safeTxHash");
 
   // ---- 2. the old concepts are gone
   for (const flag of ["--reserve-in-deposit", "--top-up-later", "--ack-total-reserve-bps", "--operator"]) {

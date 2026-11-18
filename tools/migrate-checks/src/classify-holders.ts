@@ -16,8 +16,10 @@
  * names used in such a review come from a public signature database, and a selector can collide.
  */
 import { readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { formatUnits, getAddress, getContractAddress, parseAbi, toFunctionSelector, type Address, type Hex, type PublicClient } from "viem";
+import { formatUnits, getAddress, getContractAddress, isAddress, parseAbi, toFunctionSelector, type Address, type Hex, type PublicClient } from "viem";
 import { clientOrSkip, fail, waitOutRateLimit, withRetry } from "./lib.js";
 
 const USDC = getAddress("0x3600000000000000000000000000000000000000");
@@ -262,11 +264,53 @@ function classify(e: Pick<Evidence, "codeShape" | "bytecodeInterfaces" | "liveAn
   return { class: "AMBIGUOUS", reason: "no positive signal from this tool" };
 }
 
+export interface ReviewRow {
+  class: string;
+  reason: string;
+}
+
+/** The by-hand review file: a header, then address,class,identity,"evidence" per line. */
+export function parseReview(text: string): Map<Address, ReviewRow> {
+  const reviewed = new Map<Address, ReviewRow>();
+  for (const line of text.trim().split("\n").slice(1)) {
+    const m = /^(0x[0-9a-fA-F]{40}),([^,]+),([^,]+),"(.*)"$/.exec(line);
+    if (!m) throw new Error(`malformed review line: ${line}`);
+    if (!isAddress(m[1], { strict: true })) throw new Error(`the review's address ${m[1]} has a wrong checksum: write it as ${getAddress(m[1].toLowerCase())} or all lower case`);
+    const address = getAddress(m[1]);
+    if (reviewed.has(address)) throw new Error(`the review names ${address} twice`);
+    reviewed.set(address, { class: m[2], reason: `${m[3]}: ${m[4]}` });
+  }
+  return reviewed;
+}
+
+/**
+ * Puts the review's verdict on each holder, over the rule's. Never throws (M1.10, R9-07): --holders lists included holders only, so a
+ * review row for an excluded pool, or for an address that holds nothing at this block, can't be among them. Those come back in
+ * `notHolders` for the caller to report. A review that contradicts a live pool answer keeps the live answer in the output and comes
+ * back in `contradictions`: the caller writes everything first, then exits 1.
+ */
+export function applyReview(evidence: Array<Pick<Evidence, "address" | "class" | "reason">>, reviewed: ReadonlyMap<Address, ReviewRow>): { notHolders: Address[]; contradictions: Array<{ address: Address; rule: string; review: string }> } {
+  const left = new Map(reviewed);
+  const contradictions: Array<{ address: Address; rule: string; review: string }> = [];
+  for (const e of evidence) {
+    const review = left.get(e.address);
+    left.delete(e.address);
+    if (!review) continue;
+    if (e.class === "PROVEN POOL OR LOCKER" && review.class !== e.class) {
+      contradictions.push({ address: e.address, rule: e.reason, review: `${review.class}: ${review.reason}` });
+      e.reason = `REVIEW CONTRADICTED: the review says ${review.class} (${review.reason}), and a live answer says ${e.reason}`;
+      continue;
+    }
+    e.class = review.class;
+    e.reason = review.reason;
+  }
+  return { notHolders: [...left.keys()], contradictions };
+}
+
 const csv = (v: string) => `"${v.replaceAll('"', "'")}"`;
 
 async function main() {
   const client = clientOrSkip("classify-holders");
-  if (!client) return;
   const { values } = parseArgs({
     options: { block: { type: "string" }, holders: { type: "string" }, token: { type: "string" }, out: { type: "string" }, logs: { type: "string" }, json: { type: "string" }, reviewed: { type: "string" } },
   });
@@ -289,28 +333,17 @@ async function main() {
     if (!ok(e)) throw new Error(`control failed: ${name}. A silent probe below would mean nothing`);
   }
 
-  const reviewed = new Map<string, { class: string; reason: string }>();
-  if (values.reviewed) {
-    for (const line of readFileSync(values.reviewed, "utf8").trim().split("\n").slice(1)) {
-      const m = /^(0x[0-9a-fA-F]{40}),([^,]+),([^,]+),"(.*)"$/.exec(line);
-      if (!m) throw new Error(`malformed review line: ${line}`);
-      reviewed.set(getAddress(m[1]), { class: m[2], reason: `${m[3]}: ${m[4]}` });
-    }
-  }
+  const reviewed = values.reviewed ? parseReview(readFileSync(values.reviewed, "utf8")) : new Map<Address, ReviewRow>();
   const evidence: Evidence[] = [];
   for (const [raw, balance] of rows) {
     const address = getAddress(raw);
     const e = await gather(client, address, token, blockNumber, flows, BigInt(balance));
     const rule = classify(e);
-    const review = reviewed.get(address);
-    if (review && rule.class === "PROVEN POOL OR LOCKER" && review.class !== rule.class) throw new Error(`review of ${address} contradicts a live answer: ${rule.reason}`);
-    const c = review ?? rule;
-    e.class = c.class;
-    e.reason = c.reason;
-    reviewed.delete(address);
+    e.class = rule.class;
+    e.reason = rule.reason;
     evidence.push(e);
   }
-  if (reviewed.size > 0) throw new Error(`the review names addresses that aren't holders: ${[...reviewed.keys()].join(" ")}`);
+  const { notHolders, contradictions } = applyReview(evidence, reviewed);
   writeFileSync(
     values.out,
     `${["address,balance,class,reason,codeBytes,codeShape,implementation,selectorCount,bytecodeInterfaces,liveAnswers,creationBlock,creationTx,creator,usdc,native,v3Positions,flow"].join()}\n` +
@@ -320,6 +353,7 @@ async function main() {
       "\n",
   );
   if (values.json) writeFileSync(values.json, `${JSON.stringify(evidence, null, 2)}\n`);
+  console.log(`written: ${values.out}${values.json ? ` and ${values.json}` : ""}, ${evidence.length} holders`);
   const totals = new Map<string, { n: number; sum: bigint }>();
   for (const e of evidence) {
     const k = `${e.class}: ${e.reason.split(":")[0].split(",")[0]}`;
@@ -331,6 +365,21 @@ async function main() {
   for (const [kind, t] of [...totals.entries()].sort((a, b) => (a[1].sum > b[1].sum ? -1 : 1))) {
     console.log(`${kind.padEnd(70)} ${String(t.n).padStart(4)} holders, ${formatUnits(t.sum, 18)} tokens`);
   }
+  // R9-07: --holders is the snapshot's included contract holders, so a reviewed address missing from it either holds nothing at this
+  // block or was excluded by the snapshot. Its balance here says which. Reported, never a failure: the review covers past blocks too.
+  if (notHolders.length > 0) {
+    console.log(`\nREVIEW ROWS NOT IN --holders: ${notHolders.length}. Each holds this much of ${token} at block ${blockNumber}:`);
+    for (const address of notHolders) {
+      const held = await withRetry(() => client.readContract({ address: token, abi: VIEWS, functionName: "balanceOf", args: [address], blockNumber }));
+      const review = reviewed.get(address)!;
+      console.log(`  ${address} ${held === 0n ? "holds 0: not a holder at this block" : `holds ${formatUnits(held, 18)}: a holder the snapshot left out, so it must be on the exclusions list. Check that it is`}. Review: ${review.class}`);
+    }
+  }
+  if (contradictions.length > 0) {
+    for (const c of contradictions) console.error(`CONTRADICTED: the review of ${c.address} says ${c.review}, and a live answer says ${c.rule}. The output keeps the live answer`);
+    throw new Error(`${contradictions.length} review rows contradict a live pool answer. The output is written: fix the review before using it`);
+  }
 }
 
-main().catch(fail);
+// Run as a script only, so the test can import the review logic.
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch(fail);

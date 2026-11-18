@@ -27,8 +27,7 @@ const POOL_ABI = [parseAbiItem("function token0() view returns (address)"), pars
 
 async function main(): Promise<void> {
   const { values } = parseArgs({ options: { block: { type: "string" }, from: { type: "string", default: "19609920" }, chunk: { type: "string", default: "100000" } } });
-  const client = clientOrSkip("explain-pool-inflow");
-  if (!client) process.exit(2);
+  const client = clientOrSkip("explain-pool-inflow", 2);
   if (!values.block || !/^\d+$/.test(values.block)) throw new Error("--block N is required");
   const to = BigInt(values.block);
   const from = BigInt(values.from!);

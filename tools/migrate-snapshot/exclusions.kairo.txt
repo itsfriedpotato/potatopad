@@ -27,7 +27,7 @@
 0x152db6379e2ee6041c4d5b5162a200c2067C0d7C # FPMM, 602 KAIRO
 0x7bA4D11C87885Df6958f423FE5dA35031123Bb74 # FPMM, 272 KAIRO
 0x2a1402ECD940a3bAF498f8ba29B58345f0A53681 # FPMM, 203 KAIRO
-0x3f0fa3bA79E1E58D831cD2d8D0FADeca7cC9aaC1 # FPMM, dust
+0x3f0fa3bA79e1E58D831cD2d8D0FADeca7cC9aaC1 # FPMM, dust
 # Singleton DEX vault: getLocker, isAppRegistered, reservesOfApp and getVaultReserve answer live; lock, settle, take, sync
 # and registerApp in its bytecode. The same role as the v4 PoolManager. 13.49 KAIRO.
 0x238a358808379702088667322f80aC48bAd5e6c4 # singleton DEX vault

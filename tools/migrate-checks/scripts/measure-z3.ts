@@ -22,6 +22,7 @@ import { parseArgs } from "node:util";
 import { concatHex, createPublicClient, encodeAbiParameters, encodeDeployData, encodeFunctionData, formatUnits, getAddress, http, keccak256, parseAbi, parseAbiParameters, type Abi, type Address, type Hex, type PublicClient } from "viem";
 import { exitAfterStopping, startArcFork } from "./arc-fork-node.js";
 import { TSX_NODE } from "./children.js";
+import { FORK_TX_GAS } from "../src/fork-sim.js";
 import { readModules } from "../src/safe-modules.js";
 import { LIVE_SAFE, livePortal9Line, PORTAL, TEAM, USDC, type SendTx } from "./portal9-line.js";
 
@@ -56,7 +57,7 @@ async function main() {
   assert((await client.getChainId()) === 5042, "not Arc");
   const raw = (method: string, params: unknown[]) => client.request({ method: method as never, params: params as never });
   const tx: SendTx = async (from, to, data, what) => {
-    const hash = (await raw("eth_sendTransaction", [{ from, ...(to ? { to } : {}), data, gas: "0x1BA8140" }])) as Hex;
+    const hash = (await raw("eth_sendTransaction", [{ from, ...(to ? { to } : {}), data, gas: FORK_TX_GAS }])) as Hex;
     const receipt = await client.waitForTransactionReceipt({ hash, timeout: 300_000 });
     assert(receipt.status === "success", `${what} reverted`);
     return receipt;

@@ -152,6 +152,15 @@ async function main() {
   const npm = (await deploy(LP_NPM, [lpPool])).address;
   await tx(DEPLOYER, npm, encodeFunctionData({ abi: LP_NPM.abi as Abi, functionName: "mint", args: [holders[5], -200, 200, 1_000n, 42n, 0n] }));
   const migLp = await deploy(MIG, [oldT, usdc, lpPool, portal, SAFE, 14n * 86_400n, 90n * 86_400n, 2500, 30n * 86_400n]);
+  // M1.10 R9-23: position 2, holders[4]'s, holding no old token and 5 raw of USDC, made unvaluable: its stored USDC value is set so high
+  // that the manager's own decreaseLiquidity overflows and reverts, as a valuation can revert for good on Arc. Pos sits at
+  // keccak(id, 1): owner and ticks, liquidity and owed0, owed1, value0, value1. value1 is checked to read 5 before it's changed.
+  await tx(DEPLOYER, npm, encodeFunctionData({ abi: LP_NPM.abi as Abi, functionName: "mint", args: [holders[4], -200, 200, 1_000n, 0n, 5n] }));
+  const posBase = BigInt(keccak256(encodeAbiParameters([{ type: "uint256" }, { type: "uint256" }], [2n, 1n])));
+  const value1Slot = toHex(posBase + 4n, { size: 32 });
+  assert(BigInt((await client.getStorageAt({ address: npm, slot: value1Slot }))!) === 5n, "the mock's Pos layout isn't the one this proof assumes");
+  await raw("anvil_setStorageAt", [npm, value1Slot, toHex(2n ** 255n, { size: 32 })]);
+  await raw("evm_mine", []);
   const snapshotBlock = await client.getBlockNumber({ cacheTime: 0 });
   // After the snapshot: must not count. A leaf at the head balance would be wrong.
   await tx(holders[2], oldT, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [holders[3], 500n * 10n ** 18n] }));
@@ -165,7 +174,7 @@ async function main() {
 
   /** A proofs.json as migrate-snapshot writes it, from these leaves, with the OpenZeppelin library. */
   const NONE_LP = { decision: "none", pool, positionManager: OUTSIDER, kairoOutsideExcluded: "0", positions: [] as unknown[], credits: [] as unknown[] };
-  const writeSnapshot = (name: string, leaves: ReadonlyArray<readonly [Address, bigint]>, o: { excluded?: bigint; excludedList?: Array<{ address: Address; balance: string; reason: string }>; totalSupply?: bigint; root?: Hex; token?: Address; chainId?: number; block?: bigint; otherLp?: unknown; reconciled?: unknown; drop?: string[] } = {}) => {
+  const writeSnapshot = (name: string, leaves: ReadonlyArray<readonly [Address, bigint]>, o: { excluded?: bigint; excludedList?: Array<{ address: Address; balance: string; reason: string }>; totalSupply?: bigint; root?: Hex; token?: Address; chainId?: number; block?: bigint; otherLp?: unknown; reconciled?: unknown; drop?: string[]; extra?: Record<string, unknown> } = {}) => {
     const tree = StandardMerkleTree.of(leaves.map(([a, b]) => [a, b.toString()]), ["address", "uint256"]);
     const included = leaves.reduce((s, [, b]) => s + b, 0n);
     const file: Record<string, unknown> = {
@@ -193,6 +202,7 @@ async function main() {
       holders: leaves.map(([a, b]) => ({ address: a, balance: b.toString(), proof: tree.getProof([a, b.toString()]) })),
       otherLp: o.otherLp ?? NONE_LP,
       reconciled: o.reconciled ?? { addresses: holders.length + 2, logs: 12 },
+      ...(o.extra ?? {}),
     };
     for (const k of o.drop ?? []) delete file[k];
     const path = join(tmp, `${name}.json`);
@@ -309,6 +319,14 @@ async function main() {
   const stolen = leaves.map(([a, b]) => [a, a === thief ? b + 42n : b] as const);
   expectRun(run(lpBase(writeSnapshot("include-owner", stolen, { excluded: excludedAt - 42n, otherLp: lpOf("1", thief, 42n) }))), 2, /SNAPSHOT_LP_CHAIN: position 1 belongs to/, "include, the real position credited to someone else: refused, SNAPSHOT_LP_CHAIN");
   expectRun(run(lpBase(writeSnapshot("include-invented", credited, { excluded: excludedAt - 42n, otherLp: lpOf("99", lpHolder, 42n) }))), 2, /SNAPSHOT_LP_CHAIN: position 99 has no owner/, "include, a position that doesn't exist: refused, SNAPSHOT_LP_CHAIN");
+  // M1.10 R9-23: position 2 reverts on its valuation. Listed as unvaluable, credited 0, it passes and is printed; unlisted, it is refused.
+  const unvaluableLp = { ...includeLp, positions: [...includeLp.positions, { tokenId: "2", owner: holders[4], kairo: "0", credited: true }] };
+  const withUnvaluable = run(lpBase(writeSnapshot("include-unvaluable", credited, { excluded: excludedAt - 42n, otherLp: unvaluableLp, extra: { unvaluable: [{ tokenId: "2", owner: holders[4], reason: "the manager's exit reverted at the snapshot block" }] } })));
+  expectRun(withUnvaluable, 0, /WARNING \(R9-23\): 1 position couldn't be valued by the manager's own exit even with recipient 0, and counts 0/, "R9-23: a position whose valuation reverts, listed as unvaluable and credited 0: passes, with a warning");
+  assert(new RegExp(`position 2 of ${holders[4]}: the snapshot says .*; this read: `).test(withUnvaluable.stdout) && /exactly these, and no other/.test(withUnvaluable.stdout), "the unvaluable position must be printed with both reads' reasons");
+  pass("R9-23: the unvaluable position is printed with the snapshot's reason and this read's own");
+  expectRun(run(lpBase(writeSnapshot("include-unvaluable-unlisted", credited, { excluded: excludedAt - 42n, otherLp: unvaluableLp }))), 2, /SNAPSHOT_LP_CHAIN: position 2 couldn't be valued .*doesn't list it as unvaluable/, "R9-23: the same position not listed as unvaluable: refused, SNAPSHOT_LP_CHAIN");
+  expectRun(run(lpBase(writeSnapshot("include-unvaluable-wrong", credited, { excluded: excludedAt - 42n, otherLp: { ...unvaluableLp, positions: [{ ...includeLp.positions[0], kairo: "0" }, unvaluableLp.positions[1]], kairoOutsideExcluded: "0" }, extra: { unvaluable: [{ tokenId: "1", owner: lpHolder, reason: "x" }, { tokenId: "2", owner: holders[4], reason: "x" }] } }))), 2, /SNAPSHOT_LP/, "R9-23: a valuable position listed as unvaluable: refused");
   expectRun(run(base({ snapshot: writeSnapshot("include-pool", credited, { excluded: excludedAt - 42n, otherLp: includeLp }) }).concat("--expected")), 2, /SNAPSHOT_LP_CHAIN: the credits come from .*sourcePool/, "include, from a pool that isn't the migration's sourcePool: refused, SNAPSHOT_LP_CHAIN");
   expectRun(run(lpBase(writeSnapshot("include-manager", credited, { excluded: excludedAt - 42n, otherLp: lpOf("1", lpHolder, 42n, { positionManager: OUTSIDER }) }))), 2, /SNAPSHOT_LP_CHAIN: position 1 has no owner/, "include, positions read from a contract that isn't the manager: refused, SNAPSHOT_LP_CHAIN");
 

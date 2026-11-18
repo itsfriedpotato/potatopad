@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { getAddress, type Address, type Hex } from "viem";
-import { ARC_V3_POSITION_MANAGER, checkBalances, checkLpAgainstChain, checkOpenCall, checkOpened, checkOtherLp, checkSnapshot, checkUri, openDepositsData, OpenRefused, OpenSimFailed, parseSnapshot, proofVerifies, standardLeaf, standardRoot, type LpReading, type OtherLp } from "./open-check-lib.js";
+import { decodeFunctionData, getAddress, type Address, type Hex } from "viem";
+import { ARC_V3_POSITION_MANAGER, checkBalances, checkLpAgainstChain, checkOpenCall, checkOpened, checkOtherLp, checkPoolAccount, checkSnapshot, checkSupply, checkUri, isRevert, NPM_ABI, openDepositsData, OpenRefused, OpenSimFailed, parseSnapshot, POOL_DUST_RAW, positionValueCalls, proofVerifies, standardLeaf, standardRoot, type LpReading, type OtherLp } from "./open-check-lib.js";
 import type { SafeTx } from "./safe-tx.js";
 
 const fixture = JSON.parse(readFileSync(new URL("../../../contracts-migrate/test/fixtures/merkle-parity.json", import.meta.url), "utf8")) as { chainId: number; token: string; snapshotBlock: string; root: Hex; holderCount: number; includedTotal: string; excludedTotal: string; totalSupply: string; holders: Array<{ address: string; balance: string; proof: Hex[] }> };
@@ -148,4 +148,124 @@ test("round 8 review: with include, every credit is re-derived from the chain, a
   chainRefused({ ...ok, readings: reading({ value: null }) });
   chainRefused({ ...ok, readings: new Map() });
   chainRefused(ok, { ...lp, positions: [...lp.positions, ...lp.positions] });
+});
+// ---- M1.10 R9-35: refusals no test exercised at b107da57
+
+test("R9-35: checkSupply refuses a recorded totalSupply the chain doesn't have, by one raw unit either way", () => {
+  checkSupply(10n ** 27n, 10n ** 27n, 5n);
+  assert.throws(() => checkSupply(10n ** 27n, 10n ** 27n + 1n, 5n), refused("SNAPSHOT_SUPPLY"));
+  assert.throws(() => checkSupply(10n ** 27n, 10n ** 27n - 1n, 5n), (e: unknown) => refused("SNAPSHOT_SUPPLY")(e) && /at block 5/.test(String(e)));
+});
+
+test("R9-35: an excluded owner's position is held to the chain: read, its owner's, in the pool, at the listed amount", () => {
+  const POOLX = getAddress("0x00000000000000000000000000000000000000d4");
+  const OWNER = getAddress("0x00000000000000000000000000000000000000a1");
+  const LOCKER = getAddress("0x00000000000000000000000000000000000000e4");
+  const lp: OtherLp = { decision: "include", pool: POOLX, positionManager: ARC_V3_POSITION_MANAGER, kairoOutsideExcluded: 42n, positions: [{ tokenId: 1n, owner: OWNER, kairo: 42n, credited: true }], credits: new Map([[OWNER, 42n]]), excludedOwnerPositions: [{ tokenId: 2n, owner: LOCKER, kairo: 90n }], statedByHand: null };
+  const readings = (r2: Partial<LpReading> | null) => new Map<bigint, LpReading>([[1n, { owner: OWNER, inPool: true, value: 42n }], ...(r2 === null ? [] : [[2n, { owner: LOCKER, inPool: true, value: 90n, ...r2 }] as [bigint, LpReading]])]);
+  const at = (r2: Partial<LpReading> | null) => ({ chainId: 5042, sourcePool: POOLX, readings: readings(r2) });
+  assert.equal(checkLpAgainstChain(lp, at({})), 2);
+  const no = (r2: Partial<LpReading> | null, pattern: RegExp) => assert.throws(() => checkLpAgainstChain(lp, at(r2)), (e: unknown) => refused("SNAPSHOT_LP_CHAIN")(e) && pattern.test(String(e)), JSON.stringify(r2, (_, v) => (typeof v === "bigint" ? `${v}` : v)));
+  no(null, /an excluded owner's\) has no owner at the snapshot block, or wasn't read/);
+  no({ owner: null }, /has no owner/);
+  no({ owner: OWNER }, /belongs to 0x0+[aA]1 at the snapshot block, and the snapshot lists it as excluded/);
+  no({ inPool: false }, /position 2 isn't in/);
+  no({ value: 89n }, /position 2 \(an excluded owner's\) gives back 89 raw at the snapshot block, and the snapshot lists 90/);
+  no({ value: null }, /position 2 \(an excluded owner's\) couldn't be valued/);
+});
+
+test("R9-35: the pool's account: an overcount is refused, rounding passes, and a stated figure passes only when it is exactly the unexplained one", () => {
+  const lp = (statedByHand: bigint | null) => ({ positions: [{ tokenId: 1n, owner: getAddress("0x00000000000000000000000000000000000000a1"), kairo: 100n, credited: true }], excludedOwnerPositions: [{ tokenId: 2n, owner: getAddress("0x00000000000000000000000000000000000000e4"), kairo: 50n }], statedByHand });
+  assert.deepEqual(checkPoolAccount(lp(null), { poolBalance: 160n, protocolFees: 10n }), { positionsTotal: 150n, unexplained: 0n, stated: false });
+  // The listed positions and fees come to more than the pool holds: one raw unit over is refused.
+  assert.throws(() => checkPoolAccount(lp(null), { poolBalance: 159n, protocolFees: 10n }), (e: unknown) => refused("SNAPSHOT_LP_CHAIN")(e) && /come to more than the pool holds \(159\)/.test(String(e)));
+  // Exactly the rounding allowance passes unstated; one more is POOL_UNEXPLAINED.
+  assert.equal(checkPoolAccount(lp(null), { poolBalance: 160n + POOL_DUST_RAW, protocolFees: 10n }).stated, false);
+  assert.equal(POOL_DUST_RAW, 1_000_000_000_000n, "migrate-snapshot's POOL_DUST_RAW, 1e12 raw");
+  const over = 160n + POOL_DUST_RAW + 1n;
+  assert.throws(() => checkPoolAccount(lp(null), { poolBalance: over, protocolFees: 10n }), (e: unknown) => refused("SNAPSHOT_LP_CHAIN")(e) && /POOL_UNEXPLAINED/.test(String(e)));
+  // Stated: exactly the figure passes and says so; any other is refused, and the refusal names what was stated.
+  assert.deepEqual(checkPoolAccount(lp(POOL_DUST_RAW + 1n), { poolBalance: over, protocolFees: 10n }), { positionsTotal: 150n, unexplained: POOL_DUST_RAW + 1n, stated: true });
+  assert.throws(() => checkPoolAccount(lp(POOL_DUST_RAW), { poolBalance: over, protocolFees: 10n }), (e: unknown) => refused("SNAPSHOT_LP_CHAIN")(e) && /and the snapshot stated 1000000000000 by hand/.test(String(e)));
+  assert.throws(() => checkPoolAccount(lp(POOL_DUST_RAW + 2n), { poolBalance: over, protocolFees: 10n }), refused("SNAPSHOT_LP_CHAIN"));
+});
+
+test("R9-35: parseSnapshot's shape rules, each refused as SNAPSHOT_FILE (or SNAPSHOT_LP / SNAPSHOT_OLD where it names one)", () => {
+  const base = JSON.parse(withRound8()) as Record<string, unknown>;
+  const lpBase = { ...NONE_LP, excludedOwnerPositions: [] as unknown[] };
+  const h0 = fixture.holders[0];
+  const variants: Array<[string, string, string]> = [
+    ["a repeated key", `{"chainId": 1, "chainId": 2}`, "SNAPSHOT_FILE"],
+    ["an array, not an object", "[]", "SNAPSHOT_FILE"],
+    ["holders not an array", JSON.stringify({ ...base, holders: {} }), "SNAPSHOT_FILE"],
+    ["a holder that isn't an object", JSON.stringify({ ...base, holders: [7] }), "SNAPSHOT_FILE"],
+    ["a holder's proof not an array", JSON.stringify({ ...base, holders: [{ ...h0, proof: "0x" }] }), "SNAPSHOT_FILE"],
+    ["a proof word that isn't 32 bytes", JSON.stringify({ ...base, holders: [{ ...h0, proof: ["0x1234"] }] }), "SNAPSHOT_FILE"],
+    ["a balance written as a number", JSON.stringify({ ...base, holders: [{ ...h0, balance: 5 }] }), "SNAPSHOT_FILE"],
+    ["a balance in hex", JSON.stringify({ ...base, holders: [{ ...h0, balance: "0x10" }] }), "SNAPSHOT_FILE"],
+    ["a holder address that isn't one", JSON.stringify({ ...base, holders: [{ ...h0, address: "0x1234" }] }), "SNAPSHOT_FILE"],
+    ["excluded not an array", JSON.stringify({ ...base, excluded: {} }), "SNAPSHOT_FILE"],
+    ["an excluded row that isn't an object", JSON.stringify({ ...base, excluded: ["x"] }), "SNAPSHOT_FILE"],
+    ["an excluded row with a stray field", JSON.stringify({ ...base, excluded: [{ ...EXCLUDED[0], note: 1 }] }), "SNAPSHOT_FILE"],
+    ["an excluded row with no reason", JSON.stringify({ ...base, excluded: [{ address: DEAD, balance: fixture.excludedTotal }] }), "SNAPSHOT_FILE"],
+    ["otherLp not an object", JSON.stringify({ ...base, otherLp: [] }), "SNAPSHOT_FILE"],
+    ["otherLp.positions not an array", JSON.stringify({ ...base, otherLp: { ...lpBase, positions: {} } }), "SNAPSHOT_FILE"],
+    ["otherLp.credits not an array", JSON.stringify({ ...base, otherLp: { ...lpBase, credits: {} } }), "SNAPSHOT_FILE"],
+    ["a position that isn't an object", JSON.stringify({ ...base, otherLp: { ...lpBase, positions: [1] } }), "SNAPSHOT_FILE"],
+    ["a position whose credited isn't a boolean", JSON.stringify({ ...base, otherLp: { ...lpBase, positions: [{ tokenId: "1", owner: DEAD, kairo: "1", credited: "yes" }] } }), "SNAPSHOT_FILE"],
+    ["a credit that isn't an object", JSON.stringify({ ...base, otherLp: { ...lpBase, credits: [1] } }), "SNAPSHOT_FILE"],
+    ["a credit amount as a number", JSON.stringify({ ...base, otherLp: { ...lpBase, credits: [{ address: DEAD, amount: 1 }] } }), "SNAPSHOT_FILE"],
+    ["one address credited twice", JSON.stringify({ ...base, otherLp: { ...lpBase, credits: [{ address: DEAD, amount: "1" }, { address: DEAD, amount: "2" }] } }), "SNAPSHOT_LP"],
+    ["excludedOwnerPositions not an array", JSON.stringify({ ...base, otherLp: { ...lpBase, excludedOwnerPositions: {} } }), "SNAPSHOT_FILE"],
+    ["an excluded owner's position that isn't an object", JSON.stringify({ ...base, otherLp: { ...lpBase, excludedOwnerPositions: [1] } }), "SNAPSHOT_FILE"],
+    ["include with no excludedOwnerPositions", JSON.stringify({ ...base, otherLp: { ...NONE_LP, decision: "include" } }), "SNAPSHOT_OLD"],
+    ["poolAccount not an object", JSON.stringify({ ...base, otherLp: { ...lpBase, poolAccount: 5 } }), "SNAPSHOT_FILE"],
+    ["poolAccount.statedByHand as a number", JSON.stringify({ ...base, otherLp: { ...lpBase, poolAccount: { statedByHand: 5 } } }), "SNAPSHOT_FILE"],
+    ["the LP pool address that isn't one", JSON.stringify({ ...base, otherLp: { ...lpBase, pool: "pool" } }), "SNAPSHOT_FILE"],
+    ["reconciled not an object", JSON.stringify({ ...base, reconciled: 5 }), "SNAPSHOT_FILE"],
+    ["reconciled.logs negative", JSON.stringify({ ...base, reconciled: { addresses: 1, logs: -1 } }), "SNAPSHOT_FILE"],
+    ["a chainId as a string", JSON.stringify({ ...base, chainId: "31337" }), "SNAPSHOT_FILE"],
+    ["a holderCount that isn't whole", JSON.stringify({ ...base, holderCount: 1.5 }), "SNAPSHOT_FILE"],
+    ["a root that isn't 32 bytes", JSON.stringify({ ...base, root: "0x12" }), "SNAPSHOT_FILE"],
+    ["a totalSupply with a sign", JSON.stringify({ ...base, totalSupply: "-1" }), "SNAPSHOT_FILE"],
+  ];
+  for (const [what, text, code] of variants) assert.throws(() => parseSnapshot(text), refused(code), what);
+  // And the ones that pass: poolAccount null or absent, statedByHand null, a lower-case address.
+  for (const ok of [{ ...lpBase, poolAccount: null }, { ...lpBase, poolAccount: { statedByHand: null } }, { ...lpBase, pool: NONE_LP.pool.toLowerCase() }]) parseSnapshot(JSON.stringify({ ...base, otherLp: ok }));
+});
+
+// ---- M1.10 R9-23, the open-check side
+
+test("R9-23: a position is valued with collect(recipient = 0), so no transfer goes to its owner, with decreaseLiquidity first only when it has liquidity", () => {
+  const legs = positionValueCalls(7n, 5n);
+  assert.equal(legs.length, 2);
+  const decrease = decodeFunctionData({ abi: NPM_ABI, data: legs[0] });
+  assert.equal(decrease.functionName, "decreaseLiquidity");
+  const collect = decodeFunctionData({ abi: NPM_ABI, data: legs[1] });
+  assert.equal(collect.functionName, "collect");
+  const params = (collect.args as unknown as [{ tokenId: bigint; recipient: Address; amount0Max: bigint; amount1Max: bigint }])[0];
+  assert.equal(params.recipient, "0x0000000000000000000000000000000000000000");
+  assert.equal(params.tokenId, 7n);
+  assert.equal(params.amount0Max, 2n ** 128n - 1n);
+  const owed = positionValueCalls(7n, 0n);
+  assert.equal(owed.length, 1, "a position with no liquidity only collects what it is owed");
+  assert.equal((decodeFunctionData({ abi: NPM_ABI, data: owed[0] }).args as unknown as [{ recipient: Address }])[0].recipient, "0x0000000000000000000000000000000000000000");
+});
+
+test("R9-23: only a revert makes a position unvaluable; an endpoint failure doesn't", () => {
+  assert.equal(isRevert({ name: "CallExecutionError", cause: { name: "ExecutionRevertedError", details: "execution reverted" } }), true);
+  assert.equal(isRevert({ name: "CallExecutionError", shortMessage: "Execution reverted with reason: STF." }), true);
+  assert.equal(isRevert({ name: "RpcRequestError", code: 3, details: "execution reverted" }), true);
+  assert.equal(isRevert({ name: "HttpRequestError", status: 503, details: "Service Unavailable" }), false);
+  assert.equal(isRevert({ name: "CallExecutionError", cause: { name: "HttpRequestError", status: 429, details: "Too Many Requests" } }), false);
+  assert.equal(isRevert({ name: "TimeoutError", shortMessage: "The request took too long to respond." }), false);
+  assert.equal(isRevert(new Error("fetch failed")), false);
+  assert.equal(isRevert(undefined), false);
+});
+
+test("R9-23: a credited position worth 0 needs no credit, as migrate-snapshot's lpCredits writes none for it", () => {
+  const holder = getAddress(fixture.holders[0].address);
+  const other = getAddress(fixture.holders[1].address);
+  const lp: OtherLp = { decision: "include", pool: getAddress(NONE_LP.pool), positionManager: ARC_V3_POSITION_MANAGER, kairoOutsideExcluded: 7n, positions: [{ tokenId: 1n, owner: holder, kairo: 7n, credited: true }, { tokenId: 2n, owner: other, kairo: 0n, credited: true }], credits: new Map([[holder, 7n]]), excludedOwnerPositions: [], statedByHand: null };
+  checkOtherLp(lp, new Set([holder, other]));
 });

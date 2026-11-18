@@ -129,8 +129,10 @@ def make_copy(dest: Path):
     if out.exists():
         os.symlink(out, dest / "contracts-migrate" / "out")
     # The unit tests read fixtures under contracts-migrate/test (the Merkle parity set, the Portal 9 bytecode, the sell floor).
-    fixtures = ROOT / "contracts-migrate" / "test" if (ROOT / "contracts-migrate" / "test").exists() else REPO / "contracts-migrate" / "test"
-    os.symlink(fixtures, dest / "contracts-migrate" / "test")
+    # and the pin tests read contracts-migrate/src and script. Taken from --root when it has them, so a before-pass sees that commit's.
+    for part in ("test", "src", "script"):
+        src_dir = ROOT / "contracts-migrate" / part if (ROOT / "contracts-migrate" / part).exists() else REPO / "contracts-migrate" / part
+        os.symlink(src_dir, dest / "contracts-migrate" / part)
 
 
 def run_tests(copy: Path, cwd: str, cmd: str, timeout: int) -> str:

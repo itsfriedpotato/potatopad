@@ -26,7 +26,7 @@ const POSITIONS = new Map<bigint, { owner: Address; value: bigint }>([[1n, { own
 const FEES = 0n;
 
 const byValue = (a: Hex, b: Hex) => (BigInt(a) < BigInt(b) ? -1 : BigInt(a) > BigInt(b) ? 1 : 0);
-function proofsJson(o: { leaves: Array<[Address, bigint]>; credits: Array<[Address, bigint]>; positions: Array<{ tokenId: bigint; owner: Address; kairo: bigint; credited: boolean }>; excludedOwnerPositions: Array<{ tokenId: bigint; owner: Address; kairo: bigint }>; poolRow: bigint; excludedRows?: Array<{ address: Address; balance: bigint; reason: string }>; supply?: bigint }): string {
+function proofsJson(o: { leaves: Array<[Address, bigint]>; credits: Array<[Address, bigint]>; positions: Array<{ tokenId: bigint; owner: Address; kairo: bigint; credited: boolean }>; excludedOwnerPositions: Array<{ tokenId: bigint; owner: Address; kairo: bigint }>; poolRow: bigint; excludedRows?: Array<{ address: Address; balance: bigint; reason: string }>; supply?: bigint; unvaluable?: unknown[]; statedByHand?: bigint }): string {
   const leaves = o.leaves.map(([address, balance]) => ({ address, balance, leaf: lib.standardLeaf(address, balance) })).sort((a, b) => byValue(a.leaf, b.leaf));
   const tree: Hex[] = new Array(2 * leaves.length - 1);
   leaves.forEach((l, i) => (tree[tree.length - 1 - i] = l.leaf));
@@ -57,22 +57,24 @@ function proofsJson(o: { leaves: Array<[Address, bigint]>; credits: Array<[Addre
       positions: o.positions.map((p) => ({ tokenId: p.tokenId.toString(), owner: p.owner, kairo: p.kairo.toString(), credited: p.credited })),
       credits: o.credits.map(([address, amount]) => ({ address, amount: amount.toString() })),
       excludedOwnerPositions: o.excludedOwnerPositions.map((p) => ({ tokenId: p.tokenId.toString(), owner: p.owner, kairo: p.kairo.toString() })),
-      poolAccount: null,
+      poolAccount: o.statedByHand === undefined ? null : { statedByHand: o.statedByHand.toString() },
     },
+    ...(o.unvaluable === undefined ? {} : { unvaluable: o.unvaluable }),
     holders: leaves.map((l, i) => ({ address: l.address, balance: l.balance.toString(), proof: proof(i) })),
   });
 }
 
 /** open-check's snapshot and LP checks, in its order, against the chain above. checkPoolAccount is called where the library has it. */
-function openCheck(text: string, chain: { wallets: ReadonlyMap<Address, bigint>; supply: bigint } = { wallets: WALLETS, supply: SUPPLY }): void {
+function openCheck(text: string, chain: { wallets: ReadonlyMap<Address, bigint>; supply: bigint; positions?: ReadonlyMap<bigint, { owner: Address; value: bigint | null }> } = { wallets: WALLETS, supply: SUPPLY }): void {
   const s = lib.parseSnapshot(text);
   lib.checkSnapshot(s, { chainId: 5042, oldToken: KAIRO, readBlock: BLOCK + 10n });
   lib.checkSupply(s.totalSupply, chain.supply, BLOCK);
   lib.checkBalances(s.holders, chain.wallets, s.otherLp.credits, BLOCK);
   lib.checkExcluded(s.excluded, chain.wallets, s.otherLp, BLOCK);
   const listed = [...s.otherLp.positions.map((p) => p.tokenId), ...((s.otherLp as { excludedOwnerPositions?: Array<{ tokenId: bigint }> }).excludedOwnerPositions ?? []).map((p) => p.tokenId)];
-  const readings = new Map(listed.map((id) => [id, { owner: POSITIONS.get(id)?.owner ?? null, inPool: POSITIONS.has(id), value: POSITIONS.get(id)?.value ?? null }]));
-  lib.checkLpAgainstChain(s.otherLp, { chainId: 5042, sourcePool: POOL, readings });
+  const chainPositions = chain.positions ?? POSITIONS;
+  const readings = new Map(listed.map((id) => [id, { owner: chainPositions.get(id)?.owner ?? null, inPool: chainPositions.has(id), value: chainPositions.get(id)?.value ?? null }]));
+  lib.checkLpAgainstChain(s.otherLp, { chainId: 5042, sourcePool: POOL, readings, unvaluable: (s as { unvaluable?: Array<{ tokenId: bigint; owner: Address }> }).unvaluable });
   const checkPoolAccount = (lib as Record<string, unknown>).checkPoolAccount as ((...a: unknown[]) => unknown) | undefined;
   checkPoolAccount?.(s.otherLp, { poolBalance: chain.wallets.get(POOL)!, protocolFees: FEES });
 }
@@ -109,4 +111,48 @@ test("tools audit round 4, M-1: under include the LP pool must be excluded. The 
   // The auditor's forgery: the pool's whole balance as a leaf (its credit 0 passes checkBalances), V dropped, the pool not excluded.
   const forged = proofsJson({ ...common, leaves: [[A, 100n * U], [L, 20n * U], [M, 20n * U], [POOL, 125n * U]], poolRow: 0n, excludedRows: [{ address: E, balance: 1n * U, reason: "a locker" }] });
   assert.throws(() => openCheck(forged, chain), refused("SNAPSHOT_LP"));
+});
+
+// ---- M1.10 R9-23: a position the manager can't value even with recipient 0 is credited 0, listed under "unvaluable", and accepted only
+// when open-check's own read is unvaluable for exactly those positions. Here M's position 3 reverts on the chain.
+const UNVALUABLE_CHAIN = { wallets: WALLETS, supply: SUPPLY, positions: new Map<bigint, { owner: Address; value: bigint | null }>([[1n, { owner: E, value: 90n * U }], [2n, { owner: L, value: 20n * U }], [3n, { owner: M, value: null }]]) };
+/** M's leaf is its wallet only; the 15 in its position stays in the pool's row, and the pool's account shows it as unexplained, stated. */
+const unvaluableFile = (o: { unvaluable?: unknown[]; p3kairo?: bigint; statedByHand?: bigint | null } = {}) =>
+  proofsJson({
+    leaves: [[A, 100n * U], [L, 20n * U], [M, 5n * U]],
+    credits: [[L, 20n * U], ...(o.p3kairo ? ([[M, o.p3kairo]] as Array<[Address, bigint]>) : [])],
+    positions: [P2, { ...P3, kairo: o.p3kairo ?? 0n }],
+    excludedOwnerPositions: [P1],
+    poolRow: 125n * U - 20n * U - (o.p3kairo ?? 0n),
+    unvaluable: "unvaluable" in o ? o.unvaluable : [{ tokenId: "3", owner: M, reason: "execution reverted: the quote token refused the transfer" }],
+    ...(o.statedByHand === null ? {} : { statedByHand: o.statedByHand ?? 15n * U }),
+  });
+
+test("R9-23: a position unvaluable on both reads is credited 0, listed, and passes; its KAIRO is the pool's stated unexplained", () => {
+  openCheck(unvaluableFile(), UNVALUABLE_CHAIN);
+  assert.deepEqual(lib.parseSnapshot(unvaluableFile()).unvaluable, [{ tokenId: 3n, owner: M, reason: "execution reverted: the quote token refused the transfer" }]);
+  // Not stated, the 15 left in the pool is unexplained, exactly as migrate-snapshot's own pool account sees it.
+  assert.throws(() => openCheck(unvaluableFile({ statedByHand: null }), UNVALUABLE_CHAIN), (e: unknown) => refused("SNAPSHOT_LP_CHAIN")(e) && /POOL_UNEXPLAINED/.test(String(e)));
+});
+
+test("R9-23: unvaluable on this read but not listed, or listed but valued on this read: refused", () => {
+  assert.throws(() => openCheck(unvaluableFile({ unvaluable: [] }), UNVALUABLE_CHAIN), (e: unknown) => refused("SNAPSHOT_LP_CHAIN")(e) && /doesn't list it as unvaluable/.test(String(e)));
+  assert.throws(() => openCheck(unvaluableFile({ unvaluable: undefined }), UNVALUABLE_CHAIN), (e: unknown) => refused("SNAPSHOT_LP_CHAIN")(e) && /doesn't list it as unvaluable/.test(String(e)));
+  // The snapshot calls position 3 unvaluable, and this read values it at 15.
+  assert.throws(() => openCheck(unvaluableFile()), (e: unknown) => refused("SNAPSHOT_LP_CHAIN")(e) && /listed as unvaluable in the snapshot, and this read values it/.test(String(e)));
+  // An excluded owner's position the same way: position 1 listed as unvaluable while the chain values it.
+  const p1 = proofsJson({ leaves: [[A, 100n * U], [L, 20n * U], [M, 20n * U]], credits: [[L, 20n * U], [M, 15n * U]], positions: [P2, P3], excludedOwnerPositions: [{ ...P1, kairo: 0n }], poolRow: 125n * U - 35n * U, unvaluable: [{ tokenId: "1", owner: E, reason: "x" }], statedByHand: 90n * U });
+  assert.throws(() => openCheck(p1), (e: unknown) => refused("SNAPSHOT_LP_CHAIN")(e) && /an excluded owner's\) is listed as unvaluable/.test(String(e)));
+});
+
+test("R9-23: the unvaluable list is held to the file: a listed position, its owner, at 0, once, in a strict shape", () => {
+  const listed = (u: unknown[], p3kairo?: bigint) => () => openCheck(unvaluableFile({ unvaluable: u, p3kairo }), UNVALUABLE_CHAIN);
+  assert.throws(listed([{ tokenId: "9", owner: M, reason: "x" }]), (e: unknown) => refused("SNAPSHOT_LP")(e) && /isn't among the file's positions/.test(String(e)));
+  assert.throws(listed([{ tokenId: "3", owner: L, reason: "x" }]), (e: unknown) => refused("SNAPSHOT_LP")(e) && /owns it/.test(String(e)));
+  assert.throws(listed([{ tokenId: "3", owner: M, reason: "x" }], 15n * U), (e: unknown) => refused("SNAPSHOT_LP")(e) && /counted at/.test(String(e)));
+  assert.throws(listed([{ tokenId: "3", owner: M, reason: "x" }, { tokenId: "3", owner: M, reason: "y" }]), (e: unknown) => refused("SNAPSHOT_LP")(e) && /twice/.test(String(e)));
+  for (const bad of [[{ tokenId: 3, owner: M, reason: "x" }], [{ tokenId: "3", owner: M }], [{ tokenId: "3", owner: M, reason: "" }], [{ tokenId: "3", owner: M, reason: "x", kairo: "0" }], [{ tokenId: "3", owner: "0xnope", reason: "x" }], ["3"]]) {
+    assert.throws(listed(bad), refused("SNAPSHOT_FILE"), JSON.stringify(bad));
+  }
+  assert.throws(() => lib.parseSnapshot(JSON.stringify({ ...JSON.parse(unvaluableFile()), unvaluable: {} })), refused("SNAPSHOT_FILE"));
 });

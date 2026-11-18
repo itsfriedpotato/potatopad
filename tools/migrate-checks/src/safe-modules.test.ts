@@ -124,3 +124,49 @@ test("tools audit round 2, L-2: a repeated allowedModules key written with a \\u
   writeFileSync(path, `{"allowedModules": [], "note": {"allowedModules": 1}}`);
   assert.deepEqual(allowedModulesFromPlanFile(path), []);
 });
+
+// ---- M1.10 R9-35: the module list's refusals that no test exercised
+
+const unreadable = (e: unknown) => e instanceof ModulesRefused && e.reason === "MODULES_UNREADABLE";
+/** A Safe whose pages are given outright, by `start`: what a broken or hostile node could answer. */
+function scripted(pages: Record<string, readonly [Address[], Address]>): PublicClient {
+  return { readContract: async (r: { args: [Address, bigint] }) => pages[getAddress(r.args[0])] ?? (() => { throw new Error("GS105"); })() } as unknown as PublicClient;
+}
+
+test("R9-35: a module listed twice, on one page or across two, is refused", async () => {
+  await assert.rejects(readModules(scripted({ [SENTINEL_MODULES]: [[a(1), a(1)], SENTINEL_MODULES] }), SAFE, 1n), (e: unknown) => unreadable(e) && /listed module 0x0+1 twice/.test(String(e)));
+  const ten = Array.from({ length: 10 }, (_, i) => a(0x100 + i));
+  // Page two starts again at the last module of page one.
+  await assert.rejects(readModules(scripted({ [SENTINEL_MODULES]: [ten, ten[9]], [ten[9]]: [[ten[9], a(0x200)], SENTINEL_MODULES] }), SAFE, 1n), (e: unknown) => unreadable(e) && /twice/.test(String(e)));
+});
+
+test("R9-35: a page that skips modules, or is empty and not the end, is refused", async () => {
+  const ten = Array.from({ length: 10 }, (_, i) => a(0x100 + i));
+  // `next` points into the page, not at its last module: the modules after it would be skipped.
+  await assert.rejects(readModules(scripted({ [SENTINEL_MODULES]: [ten, ten[4]], [ten[4]]: [ten.slice(5), SENTINEL_MODULES] }), SAFE, 1n), (e: unknown) => unreadable(e) && /isn't its last module/.test(String(e)));
+  // `next` points past the page, at a module this read never saw.
+  await assert.rejects(readModules(scripted({ [SENTINEL_MODULES]: [ten, a(0x300)], [a(0x300)]: [[], SENTINEL_MODULES] }), SAFE, 1n), unreadable);
+  await assert.rejects(readModules(scripted({ [SENTINEL_MODULES]: [[], a(0x5)] }), SAFE, 1n), (e: unknown) => unreadable(e) && /isn't its last module/.test(String(e)));
+});
+
+test("R9-35: a list that never ends is refused after 50 pages of 10, not followed for ever", async () => {
+  let n = 0;
+  const endless = { readContract: async () => { const page = Array.from({ length: 10 }, () => a(0x1000 + n++)); return [page, page[9]] as const; } } as unknown as PublicClient;
+  await assert.rejects(readModules(endless, SAFE, 1n), (e: unknown) => unreadable(e) && /more than 500 modules/.test(String(e)));
+  assert.equal(n, 500, "exactly 50 pages were read");
+  // 50 pages that do end are read whole.
+  const many = Array.from({ length: 495 }, (_, i) => a(0x2000 + i));
+  assert.equal((await readModules(fakeSafe(() => many), SAFE, 1n)).length, 495);
+});
+
+test("R9-35: allowedModules refuses a mixed-case address whose EIP-55 checksum is wrong, and takes lower case or the right checksum", () => {
+  const good = "0x9641d764fc13c8B624c04430C7356C1C7C8102e2"; // MultiSendCallOnly 1.4.1, EIP-55 as viem writes it
+  assert.equal(getAddress(good), good);
+  const flipped = good.replace("B624", "b624"); // one letter's case changed
+  assert.throws(() => parseAllowedModules({ allowedModules: [flipped] }), (e: unknown) => notStated(e) && /valid checksum/.test(String(e)));
+  assert.throws(() => parseAllowedModules({ allowedModules: [good.toUpperCase().replace("0X", "0x")] }), notStated, "all upper case is mixed case to EIP-55, and its checksum is wrong");
+  assert.deepEqual(parseAllowedModules({ allowedModules: [good.toLowerCase()] }), [good]);
+  assert.deepEqual(parseAllowedModules({ allowedModules: [good] }), [good]);
+  // The same module in two spellings is one module, named twice.
+  assert.throws(() => parseAllowedModules({ allowedModules: [good, good.toLowerCase()] }), (e: unknown) => notStated(e) && /twice/.test(String(e)));
+});

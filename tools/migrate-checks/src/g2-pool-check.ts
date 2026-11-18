@@ -68,7 +68,6 @@ async function creationBlock(client: PublicClient, address: Address, head: bigin
 
 async function main() {
   const client = clientOrSkip("g2-pool-check");
-  if (!client) return;
   const { values } = parseArgs({
     options: {
       block: { type: "string" },

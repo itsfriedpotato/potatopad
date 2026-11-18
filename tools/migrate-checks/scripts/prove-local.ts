@@ -121,17 +121,17 @@ async function main() {
   const three = Number(/\n  3: (\d+), /.exec(g1.stdout)?.[1] ?? 0);
   assert(two >= 99 && three <= 1 && two + three === 100, `expected 100 intervals of 2 seconds (at most one stretched to 3), got ${two} + ${three}`);
 
-  // ---- both skip cleanly with no URL, and say that nothing was measured
+  // ---- with no URL both exit 1 and say that nothing was measured (M1.10, R9-18: a measurement that never ran isn't a pass)
   for (const script of ["g1-block-timing", "g2-pool-check"]) {
     const skipped = run(script, [], { ARC_RPC_URL: undefined });
-    assert(skipped.status === 0 && skipped.stdout.includes("SKIPPED"), `${script} should skip without ARC_RPC_URL`);
+    assert(skipped.status === 1 && (skipped.stdout + skipped.stderr).includes("NOT RUN. ARC_RPC_URL is not set"), `${script} should exit 1 without ARC_RPC_URL, got ${skipped.status}`);
   }
 
   // ---- a dead endpoint fails loudly and does not print its URL
   const dead = run("g1-block-timing", [], { ARC_RPC_URL: "http://127.0.0.1:1/SECRETKEY" });
   assert(dead.status === 1 && !(dead.stdout + dead.stderr).includes("SECRETKEY"), "a failing endpoint leaked its URL or passed");
 
-  console.log("\nPROOF PASSED: G2 confirm, not-determinable and refute paths; G1 counts on a known population; skips; no URL leak.");
+  console.log("\nPROOF PASSED: G2 confirm, not-determinable and refute paths; G1 counts on a known population; exit 1 with no URL; no URL leak.");
 }
 
 main()

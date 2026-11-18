@@ -11,7 +11,6 @@ const MINIMUM_BLOCKS = 2000;
 
 async function main() {
   const client = clientOrSkip("g1-block-timing");
-  if (!client) return;
   const { values } = parseArgs({ options: { blocks: { type: "string", default: String(MINIMUM_BLOCKS) }, concurrency: { type: "string", default: "20" } } });
   const count = BigInt(values.blocks!);
   const concurrency = Number(values.concurrency);
