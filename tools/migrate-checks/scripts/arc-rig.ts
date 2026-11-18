@@ -18,9 +18,10 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { concatHex, encodeAbiParameters, encodeDeployData, encodeFunctionData, getAddress, keccak256, parseAbi, parseAbiParameters, parseEventLogs, type Abi, type Address, type Hex, type PublicClient, type TransactionReceipt } from "viem";
-import { execThroughSafe } from "../src/fork-sim.js";
+import { mineLaunchSalts, type SaltReads } from "../src/build-launch-lib.js";
+import { assertWithinGasCap, execThroughSafe, FORK_TX_GAS, measureThroughSafe } from "../src/fork-sim.js";
 import { readModules } from "../src/safe-modules.js";
-import { plainCall, SAFE_ABI, type SafeCall } from "../src/safe-tx.js";
+import { plainCall, SAFE_ABI, safeTxGasFromMeasured, type SafeCall } from "../src/safe-tx.js";
 import { exitAfterStopping, startArcFork, stopArcFork } from "./arc-fork-node.js";
 import { TSX_NODE } from "./children.js";
 import { LIVE_BLOCK, LIVE_SAFE, livePortal9Line, PORTAL, TEAM, USDC, type SendTx } from "./portal9-line.js";
@@ -71,8 +72,11 @@ export async function startRig() {
   assert((await client.getChainId()) === 5042, "not Arc");
   const raw = (method: string, params: unknown[]) => client.request({ method: method as never, params: params as never }) as Promise<unknown>;
   const send = async (from: Address, to: Address | null, data: Hex) => {
-    const hash = (await raw("eth_sendTransaction", [{ from, ...(to ? { to } : {}), data, gas: "0x1BA8140" }])) as Hex;
-    return client.waitForTransactionReceipt({ hash, timeout: 900_000 });
+    // R9-19: Arc's per-transaction cap, as fork-sim sends.
+    const hash = (await raw("eth_sendTransaction", [{ from, ...(to ? { to } : {}), data, gas: FORK_TX_GAS }])) as Hex;
+    const receipt = await client.waitForTransactionReceipt({ hash, timeout: 900_000 });
+    assertWithinGasCap(receipt);
+    return receipt;
   };
   const tx: SendTx = async (from, to, data, what) => {
     const receipt = await send(from, to, data);
@@ -95,6 +99,12 @@ export async function startRig() {
   };
   /** Through the Safe's real execTransaction, with its owners' approvals. Returns the receipt even if it reverted. */
   const safeCall = async (safe: Address, call: SafeCall) => (await execThroughSafe(raw, client, safe, call)).receipt;
+  /** R9-09: the safeTxGas build-launch would set for `call`: 1.2x what it uses through the Safe here, measured on a snapshot and undone. */
+  const safeTxGasFor = async (safe: Address, call: SafeCall) => {
+    const m = await measureThroughSafe(raw, client, safe, call);
+    assert(m.outcome === "success", `measuring safeTxGas: the call didn't succeed through the Safe (${m.outcome}, gas ${m.gasUsed})`);
+    return { safeTxGas: safeTxGasFromMeasured(m.gasUsed), gasUsed: m.gasUsed };
+  };
   const safeExec = async (safe: Address, to: Address, data: Hex, what: string) => {
     const r = await safeCall(safe, plainCall(to, data, 0));
     assert(r.status === "success", `${what} reverted through the Safe`);
@@ -157,6 +167,8 @@ export async function startRig() {
   /** Runs a tool against this fork as if it were Arc. Fails the proof if the upstream URL reaches its output. Adds the rig's --plan (DD3) where it's due. */
   const SAFE_TX_TOOLS = new Set(["open-check", "bundle-sell", "plan-step10", "sell-floor"]);
   const tool = (script: string, args: string[], o: { noPlan?: boolean } = {}) => {
+    // R9-18: the tools refuse a head over 60 s old. A proof's last block may be older than that, so a fresh empty one is mined first.
+    mineNow(rpcUrl);
     const needsPlan = SAFE_TX_TOOLS.has(script) && !args.includes("--plan") && !args.includes("--preflight") && !args.includes("--rehearsal") && !o.noPlan;
     const full = needsPlan ? [...args, "--plan", planFile] : args;
     const r = spawnSync(process.execPath, [...TSX_NODE, `src/${script}.ts`, ...full], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpcUrl }, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
@@ -172,33 +184,49 @@ export async function startRig() {
     await raw("anvil_setStorageAt", [firstSafe, SINGLETON_SLOT, `0x${singleton.slice(2).toLowerCase().padStart(64, "0")}`]);
     return async () => void (await raw("anvil_setStorageAt", [firstSafe, SINGLETON_SLOT, before]));
   };
-  return { DEPLOYER_ADDRESS: DEPLOYER, allowedModules, planFile, setSafeSingleton, deployMigrationData, openDepositsData, client, raw, tx, send, balance, newSafe, safeCall, safeExec, fundUsdc, line, portal, hookFactory, lineControl, firstSafe, setLineSafe, newOpenMigration, passWindow, whaleSells, dealKairo, tool, TEAM, rpcUrl };
+  return { DEPLOYER_ADDRESS: DEPLOYER, allowedModules, planFile, setSafeSingleton, deployMigrationData, openDepositsData, client, raw, tx, send, balance, newSafe, safeCall, safeExec, safeTxGasFor, fundUsdc, line, portal, hookFactory, lineControl, firstSafe, setLineSafe, newOpenMigration, passWindow, whaleSells, dealKairo, tool, TEAM, rpcUrl };
 }
 
 export type Rig = Awaited<ReturnType<typeof startRig>>;
 
-/** Salts for a launch by `launcher`, mined the way the Portal's hook needs. `wantQuoteFirst` picks the pool's orientation. */
+/**
+ * Mines one empty block on the LOCAL fork, synchronously, so a tool run next sees a head as fresh as Arc's (R9-18: 60 s). It's a child
+ * process because the tools run through spawnSync, which a pending RPC call can't interleave with. Loopback only: nothing here can reach
+ * ARC_RPC_URL.
+ */
+export function mineNow(rpcUrl: string): void {
+  const host = new URL(rpcUrl).hostname;
+  if (host !== "127.0.0.1" && host !== "localhost") throw new Error("mineNow: a loopback fork only");
+  const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "evm_mine", params: [] });
+  const r = spawnSync(process.execPath, ["-e", `fetch(${JSON.stringify(rpcUrl)}, { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(body)} }).then((r) => r.json()).then((j) => process.exit(j.error ? 1 : 0), () => process.exit(1))`], { encoding: "utf8", env: {} });
+  if (r.status !== 0) throw new Error(`mineNow: evm_mine on the fork failed: ${r.stderr.slice(0, 200)}`);
+}
+
+/**
+ * Salts for a launch by `launcher`, mined by build-launch's own miner (src/build-launch-lib.ts), so the proofs, rehearse:live and
+ * build-launch mine one way. `wantQuoteFirst` picks the pool's orientation; `skip` drops tokens a proof has already used.
+ */
 export async function mineLaunch(r: Rig, launcher: Address, a: { name: string; symbol: string; sellTax?: number; buyTax?: number; alloc?: readonly [number, number, number, number]; wantQuoteFirst?: boolean; skip?: ReadonlySet<string> }) {
   const buyTax = a.buyTax ?? 100;
   const sellTax = a.sellTax ?? 100;
   const alloc = a.alloc ?? ([10_000, 0, 0, 0] as const);
-  let tokenSalt: Hex = "0x";
-  let token: Address = ZERO;
-  for (let i = 0n; ; i++) {
-    tokenSalt = keccak256(encodeAbiParameters(parseAbiParameters("string,uint256,address"), [a.symbol, i, launcher]));
-    token = await r.client.readContract({ address: r.portal, abi: PORTAL, functionName: "predictToken", args: [launcher, tokenSalt, a.name, a.symbol] });
-    const quoteFirst = BigInt(USDC) < BigInt(token);
-    if ((a.wantQuoteFirst === undefined || a.wantQuoteFirst === quoteFirst) && !a.skip?.has(token)) break;
-  }
-  const partsSalt = keccak256(encodeAbiParameters(parseAbiParameters("string,string,address"), ["parts", `${a.symbol}${tokenSalt}`, launcher]));
+  const salts = await mineLaunchSalts(rigSaltReads(r.client, r.portal), { chainId: 5042, portal: r.portal, hookFactory: r.hookFactory, launcher, name: a.name, symbol: a.symbol, quote: USDC, buyTaxBps: buyTax, sellTaxBps: sellTax }, { wantQuoteFirst: a.wantQuoteFirst, skip: a.skip ? (t) => a.skip!.has(t) : undefined });
   const [terms, seed] = await r.client.readContract({ address: r.portal, abi: PORTAL, functionName: "previewTerms", args: [USDC, buyTax, sellTax, alloc] });
-  const initHash = await r.client.readContract({ address: r.portal, abi: PORTAL, functionName: "hookInitCodeHash", args: [launcher, partsSalt, USDC, buyTax, sellTax] });
-  let hookSalt: Hex = "0x";
-  for (let i = 0n; ; i++) {
-    hookSalt = `0x${i.toString(16).padStart(64, "0")}`;
-    if (BigInt(keccak256(concatHex(["0xff", r.hookFactory, hookSalt, initHash]))) % 16384n === 0x28ecn) break;
-  }
-  return { token, tokenSalt, partsSalt, hookSalt, terms, seed, alloc, buyTax, sellTax };
+  return { token: salts.token, tokenSalt: salts.tokenSalt, partsSalt: salts.partsSalt, hookSalt: salts.hookSalt, terms, seed, alloc, buyTax, sellTax };
 }
+
+/** The Portal's predictions and the code check, at the fork's latest block. */
+export function rigSaltReads(client: PublicClient, portal: Address): SaltReads {
+  return {
+    predictToken: (launcher, tokenSalt, name, symbol) => client.readContract({ address: portal, abi: PORTAL, functionName: "predictToken", args: [launcher, tokenSalt, name, symbol] }),
+    predictEscrow: (launcher, partsSalt) => client.readContract({ address: portal, abi: PORTAL_PREDICT_ESCROW, functionName: "predictEscrow", args: [launcher, partsSalt] }),
+    hookInitCodeHash: (launcher, partsSalt, quote, buy, sell) => client.readContract({ address: portal, abi: PORTAL, functionName: "hookInitCodeHash", args: [launcher, partsSalt, quote, buy, sell] }),
+    hasCode: async (address) => {
+      const code = await client.getCode({ address });
+      return code !== undefined && code !== "0x";
+    },
+  };
+}
+const PORTAL_PREDICT_ESCROW = parseAbi(["function predictEscrow(address,bytes32) view returns (address)"]);
 
 export { SAFE_ABI, plainCall };

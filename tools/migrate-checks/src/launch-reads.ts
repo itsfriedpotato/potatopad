@@ -1,0 +1,55 @@
+/**
+ * The chain reads runbook step 8 needs, shared by check-launch (--tx, --approve, --step7) and build-launch so both read the sale, the
+ * fee and the symbols the same way. Read-only, at the read block. The rules themselves are in check-launch-lib.ts and own-launch.ts.
+ */
+import { TransactionReceiptNotFoundError, getAddress, parseAbi, type Address, type Hex, type PublicClient } from "viem";
+import { checkFeeTransfer, LaunchRefused, type FeePlan } from "./check-launch-lib.js";
+import { withRetry } from "./lib.js";
+import { checkSale, checkUnsoldHeld, OwnLaunchRefused, type LaunchLog } from "./own-launch.js";
+import { QUOTE_SYMBOLS } from "./token-text.js";
+
+export const USDC: Address = getAddress("0x3600000000000000000000000000000000000000");
+const MIGRATION = parseAbi(["function phase() view returns (uint8)"]);
+const ERC20 = parseAbi(["function balanceOf(address) view returns (uint256)", "function symbol() view returns (string)"]);
+const POOL_TOKEN0 = parseAbi(["function token0() view returns (address)"]);
+
+export const logsOf = (logs: ReadonlyArray<{ address: Address; topics: readonly Hex[]; data: Hex; logIndex: number }>): LaunchLog[] => logs.map((l) => ({ address: l.address, topics: l.topics, data: l.data, logIndex: l.logIndex }));
+
+/** The sale's own Swap log, read the way plan-step10 will read it at step 9. Returns what it paid the Safe, and where it sits on the chain. */
+export async function readSale(client: PublicClient, plan: Pick<FeePlan, "saleTx" | "migration" | "safe">, block: bigint, sale: { sourcePool: Address; oldToken: Address; quoteToken: Address; withdrawn: bigint; deposited: bigint; ackSold?: bigint }): Promise<{ proceeds: bigint; blockNumber: bigint; transactionIndex: number }> {
+  let receipt;
+  try {
+    receipt = await withRetry(() => client.getTransactionReceipt({ hash: plan.saleTx }));
+  } catch (error) {
+    if (error instanceof TransactionReceiptNotFoundError) throw new OwnLaunchRefused("SALE_TX", `the endpoint has no mined transaction ${plan.saleTx}`);
+    throw error;
+  }
+  if (receipt.blockNumber > block) throw new OwnLaunchRefused("SALE_TX", `the sale's block ${receipt.blockNumber} is past the read block ${block}`);
+  const poolToken0 = await withRetry(() => client.readContract({ address: sale.sourcePool, abi: POOL_TOKEN0, functionName: "token0", blockNumber: block }));
+  const phaseAtSaleBlock = await withRetry(() => client.readContract({ address: plan.migration, abi: MIGRATION, functionName: "phase", blockNumber: receipt.blockNumber }));
+  if (sale.ackSold !== undefined) checkUnsoldHeld(sale.ackSold, await withRetry(() => client.readContract({ address: sale.oldToken, abi: ERC20, functionName: "balanceOf", args: [plan.safe], blockNumber: receipt.blockNumber })), plan.saleTx);
+  const proceeds = checkSale({ hash: plan.saleTx, status: receipt.status, blockNumber: receipt.blockNumber, transactionIndex: receipt.transactionIndex, logs: logsOf(receipt.logs), owner: plan.safe, sourcePool: sale.sourcePool, oldToken: sale.oldToken, quoteToken: sale.quoteToken, poolToken0, withdrawnAmount: sale.withdrawn, totalDeposited: sale.deposited, ackBelowWithdrawn: sale.ackSold, phaseAtSaleBlock, launch: { blockNumber: block + 1n, transactionIndex: 0 } });
+  return { proceeds, blockNumber: receipt.blockNumber, transactionIndex: receipt.transactionIndex };
+}
+
+/** BB2: the fee is read from step 7's own receipt, so no balance can stand in for it, and nothing can state it away. */
+export async function readFeePaid(client: PublicClient, plan: Pick<FeePlan, "feeTx" | "safe" | "feeWallet">, block: bigint, fee: bigint, sale: { blockNumber: bigint; transactionIndex: number }): Promise<void> {
+  const notPaid = `Step 7 comes first: run --step7, have the Safe execute it, and put that hash in the plan as feeTx`;
+  if (plan.feeTx === null) throw new LaunchRefused("FEE_NOT_PAID", `the plan has no feeTx. ${notPaid}`);
+  const hash = plan.feeTx;
+  let receipt;
+  try {
+    receipt = await withRetry(() => client.getTransactionReceipt({ hash }));
+  } catch (error) {
+    if (error instanceof TransactionReceiptNotFoundError) throw new LaunchRefused("FEE_NOT_PAID", `the endpoint has no mined transaction ${hash}. ${notPaid}`);
+    throw error;
+  }
+  checkFeeTransfer({ hash, status: receipt.status, blockNumber: receipt.blockNumber, transactionIndex: receipt.transactionIndex, logs: logsOf(receipt.logs) }, { safe: plan.safe, feeWallet: plan.feeWallet, usdc: USDC, fee, sale, readBlock: block });
+}
+
+/** R9-14: what a new symbol must not read as: the old token's symbol, and the module's quote symbols plus the quote's own, read on chain. */
+export async function readSymbolContext(client: PublicClient, oldToken: Address, quote: Address, block: bigint): Promise<{ oldSymbol: string; quoteSymbols: string[] }> {
+  const sym = (address: Address) => withRetry(() => client.readContract({ address, abi: ERC20, functionName: "symbol", blockNumber: block }));
+  const [oldSymbol, quoteSymbol] = await Promise.all([sym(oldToken), sym(quote)]);
+  return { oldSymbol, quoteSymbols: [...QUOTE_SYMBOLS, quoteSymbol] };
+}

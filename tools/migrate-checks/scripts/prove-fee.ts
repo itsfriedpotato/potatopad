@@ -28,7 +28,7 @@ async function main() {
     writeFileSync(p, typeof o === "string" ? o : JSON.stringify(o, (_, v) => (typeof v === "bigint" ? v.toString() : v)));
     return p;
   };
-  const plain = (to: Address, data: Hex, operation = 0, value = 0n): SafeCall => ({ to, value, data, operation, safeTxGas: 0n, baseGas: 0n, gasPrice: 0n, gasToken: ZERO, refundReceiver: ZERO });
+  const plain = (to: Address, data: Hex, operation = 0, value = 0n, safeTxGas = 0n): SafeCall => ({ to, value, data, operation, safeTxGas, baseGas: 0n, gasPrice: 0n, gasToken: ZERO, refundReceiver: ZERO });
   const transferData = (to: Address, amount: bigint) => encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [to, amount] });
   const refused = (res: { status: number | null; stderr: string; stdout: string }, code: string, what: string) => assert(res.status === 2 && res.stderr.includes(code), `${what}: exit ${res.status}, wanted 2 and ${code}. ${res.stderr.slice(0, 320)}`);
   const scenario = async (name: string, body: () => Promise<void>) => {
@@ -50,14 +50,16 @@ async function main() {
   await r.raw("anvil_setBalance", [DEPOSITOR, "0x3635C9ADC5DEA00000"]);
   const { mig, deployTx } = await r.newOpenMigration(safe, 1n, DEPOSITOR);
   await r.passWindow();
-  const bundleArgs = (extra: string[] = []) => ["--migration", mig, "--safe", safe, "--portal", portal, "--migration-deploy-tx", deployTx, "--recent-reference-blocks", "1", ...extra];
+  const bundleArgs = (extra: string[] = []) => ["--migration", mig, "--safe", safe, "--portal", portal, "--migration-deploy-tx", deployTx, ...extra];
   const batchJson = join(tmp, "batch.json");
   const printed = tool("bundle-sell", bundleArgs(["--json", batchJson]));
   assert(printed.status === 0, `bundle-sell: exit ${printed.status}, ${printed.stderr}`);
   const batch = JSON.parse(readFileSync(batchJson, "utf8"));
   const verify = (o: unknown) => tool("bundle-sell", bundleArgs(["--verify-tx", write(o)]));
   const parts = { migration: mig, safe, kairo: KAIRO, usdc: USDC, router: ROUTER, fee: 10_000, amount: BigInt(batch.amount), minOut: BigInt(batch.minOut), deadline: BigInt(batch.deadline) };
-  const flatBatch = (over: Partial<typeof parts> = {}) => ({ to: batch.multiSend, value: "0", data: bundleCall(batch.multiSend, bundleLegs({ ...parts, ...over })).data, operation: 1, nonce: batch.nonce });
+  // R9-09 (agent T2's bundle-sell): the batch carries its measured safeTxGas, which --verify-tx re-measures.
+  const saleGas = BigInt(batch.safeTxGas ?? 0);
+  const flatBatch = (over: Partial<typeof parts> = {}) => ({ to: batch.multiSend, value: "0", data: bundleCall(batch.multiSend, bundleLegs({ ...parts, ...over })).data, operation: 1, nonce: batch.nonce, ...(batch.safeTxGas !== undefined ? { safeTxGas: String(batch.safeTxGas) } : {}) });
 
   // ---- BB1, while the sale hasn't happened
   await scenario("BB1-1 the removed flag, in either form, is refused by name", async () => {
@@ -118,7 +120,7 @@ async function main() {
     assert(stated.status === 0, `stated: exit ${stated.status}, ${stated.stderr.slice(0, 300)}`);
     assert(stated.stdout.includes(batch.safeTxHash), "the same batch must give the same hash");
     assert(stated.stdout.includes("STATED BY HAND: --ack-batch-sells-less 1"), "no marker");
-    const ran = await r.safeCall(safe, plain(batch.multiSend, batch.data, 1));
+    const ran = await r.safeCall(safe, plain(batch.multiSend, batch.data, 1, 0n, saleGas));
     assert(ran.status === "success" && (await balance(KAIRO, safe)) === 1n, "the batch should run, and the unit stay in the Safe");
   });
   await scenario("E-M-1b a batch selling less than the depositors recorded is refused, whatever is stated", async () => {
@@ -174,18 +176,21 @@ async function main() {
   });
 
   // ---- the sale, then BB2
-  const sale = await r.safeCall(safe, plain(batch.multiSend, batch.data, 1));
+  const sale = await r.safeCall(safe, plain(batch.multiSend, batch.data, 1, 0n, saleGas));
   assert(sale.status === "success", "the sale");
   const proceeds = await balance(USDC, safe);
   assert(proceeds === BigInt(batch.expectedOut), "the sale paid other than its math");
   const fee = (proceeds * 250n) / 10_000n;
   console.log(`  the sale paid ${proceeds} raw USDC, so the fee is ${fee} raw`);
 
-  const planObject = (o: Record<string, unknown> = {}) => ({ name: "Kairo Reborn", symbol: "KAIRO2", payoutWallet: TEAM, feeWallet: FEE_WALLET, migration: mig, migrationDeployTx: deployTx, safe, portal, saleTx: sale.transactionHash, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1000000", maxLaunchFeeRaw: "2000000", deadlineWindowSeconds: "86400", snipeList: [], allowedModules: r.allowedModules, ...o });
+  const planObject = (o: Record<string, unknown> = {}) => ({ name: "Kairo Reborn", symbol: "KAIRO2", payoutWallet: TEAM, feeWallet: FEE_WALLET, migration: mig, migrationDeployTx: deployTx, safe, portal, saleTx: sale.transactionHash, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1000000", maxLaunchFeeRaw: "2000000", deadlineWindowSeconds: "3600", snipeList: [], allowedModules: r.allowedModules, ...o });
   const step7 = (o: unknown, plan: Record<string, unknown> = {}, extra: string[] = []) => tool("check-launch", ["--step7", write(o), "--plan", write(planObject(plan)), ...extra]);
   const flatFee = (data: Hex, o: Record<string, unknown> = {}) => ({ to: USDC, value: "0", data, operation: 0, ...o });
-  /** The launch's calldata for what the Safe holds now, approved. `leave` stays in the Safe. */
-  const launchFile = async (leave = 0n) => {
+  /**
+   * The launch's calldata for what the Safe holds now, approved. `leave` stays in the Safe. R9-09: with `measure`, its safeTxGas is 1.2x
+   * its gas through the Safe here; otherwise a plausible one, for cases refused before check-launch's simulation.
+   */
+  const launchFile = async (leave = 0n, measure = false) => {
     const held = await balance(USDC, safe);
     const m = await mineLaunch(r, safe, { name: "Kairo Reborn", symbol: "KAIRO2" });
     const [terms, seed, , launchFee, price] = await client.readContract({ address: portal, abi: PORTAL, functionName: "previewTerms", args: [USDC, 100, 100, [10_000, 0, 0, 0]] });
@@ -193,7 +198,8 @@ async function main() {
     await r.safeExec(safe, USDC, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [portal, held] }), "approve");
     const curve = openingBuyCurve({ token: m.token, quote: USDC, priceUsd: price, decimals: 6, seed, openingBuy: buy, buyTaxBps: 100 });
     const data = encodeFunctionData({ abi: PORTAL_LAUNCH, functionName: "launch", args: [{ name: "Kairo Reborn", symbol: "KAIRO2", tokenSalt: m.tokenSalt, hookSalt: m.hookSalt, partsSalt: m.partsSalt, buyTaxBps: 100, sellTaxBps: 100, alloc: [10_000, 0, 0, 0], quote: USDC, payout: { mode: 0, wallet: TEAM, split: [], provider: `0x${"0".repeat(64)}`, subject: 0n }, snipeList: [], openingBuyQuote: buy, openingBuyRecipient: safe, minTokensOut: curve.tokensOut, devLock: { lockBps: 0, firstUnlockAfter: 0, interval: 0, count: 0 }, maxSeedQuote: seed, expectedTermsHash: terms, deadline: (await client.getBlock()).timestamp + 3600n, maxLaunchFee: launchFee }] });
-    return { data, token: m.token, file: write({ to: portal, value: "0", data, operation: 0 }) };
+    const safeTxGas = measure ? (await r.safeTxGasFor(safe, plain(portal, data))).safeTxGas : 12_000_000n;
+    return { data, token: m.token, safeTxGas, file: write({ to: portal, value: "0", data, operation: 0, safeTxGas: safeTxGas.toString() }) };
   };
   const check = (file: string, plan: Record<string, unknown>, extra: string[] = []) => tool("check-launch", ["--tx", file, "--plan", write(planObject(plan)), ...extra]);
   const pay = async (to: Address, amount: bigint) => (await r.safeExec(safe, USDC, transferData(to, amount), "a transfer")).transactionHash;
@@ -209,11 +215,11 @@ async function main() {
     assert(ok.stdout.includes(`= ${(Number(fee) / 1e6).toString()} USDC`) && ok.stdout.includes("safeTxHash"), "the summary should state the fee and the hash");
     const feeTx = (await r.safeExec(safe, USDC, proposed.data, "the fee")).transactionHash;
     assert((await balance(USDC, FEE_WALLET)) === fee, "the fee wallet");
-    const l = await launchFile();
+    const l = await launchFile(0n, true);
     const passed = check(l.file, { feeTx });
     assert(passed.status === 0, `the launch: exit ${passed.status}, ${passed.stderr.slice(0, 300)}`);
     assert(passed.stdout.includes(`exactly ${(Number(fee) / 1e6).toString()} USDC to the plan's fee wallet ${FEE_WALLET}`), "the summary should state the fee was traced");
-    const landed = await r.safeCall(safe, plain(portal, l.data));
+    const landed = await r.safeCall(safe, plain(portal, l.data, 0, 0n, l.safeTxGas));
     const plan = tool("plan-step10", ["--migration", mig, "--new-token", l.token, "--new-tokens-held", (await balance(l.token, safe)).toString(), "--safe", safe, "--portal", portal, "--migration-deploy-tx", deployTx, "--sale-tx", sale.transactionHash, "--launch-tx", landed.transactionHash]);
     assert(plan.status === 0 && plan.stdout.includes("PLAN OK"), `plan: exit ${plan.status}, ${plan.stderr.slice(0, 300)}`);
   });

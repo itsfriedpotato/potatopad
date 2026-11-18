@@ -19,6 +19,8 @@
     "prove:own-launch": "tsx scripts/prove-own-launch.ts",
     "measure:z3": "tsx scripts/measure-z3.ts",
     "check-launch": "tsx src/check-launch.ts",
+    "build-launch": "tsx src/build-launch.ts",
+    "prove:build-launch": "tsx scripts/prove-build-launch.ts",
     "bundle-sell": "tsx src/bundle-sell.ts",
     "prove:check-launch": "tsx scripts/prove-check-launch.ts",
     "prove:bundle-sell": "tsx scripts/prove-bundle-sell.ts",

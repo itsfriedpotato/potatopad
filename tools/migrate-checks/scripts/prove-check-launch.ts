@@ -3,6 +3,8 @@
  * a real 2-of-2 Safe, and the runbook's own steps: bundle-sell's batch (5, 6), the 2.5% (7), the approval, then the launch (8) and the planner
  * (9), the last two from the exact bytes check-launch passed. The correct plan passes. Each refusal comes from its own mutated transaction.
  * The sale's size is written into the fork, as forge's `deal` does, because real holders can't all be made to deposit.
+ * M1.10: the launch carries safeTxGas, 1.2x its gas measured through the Safe here (R9-09); the approval is exactly the spend (R9-10);
+ * the deadline window is at most an hour (R9-18).
  */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -33,14 +35,17 @@ async function main() {
   await r.passWindow();
 
   let fileNo = 0;
-  const planObject = (o: Record<string, unknown> = {}) => ({ name: NAME, symbol: SYMBOL, payoutWallet: TEAM, feeWallet: FEE_WALLET, feeTx: `0x${"cd".repeat(32)}`, migration: mig, migrationDeployTx: deployTx, safe, portal, saleTx: `0x${"ab".repeat(32)}`, slippageMarginBps: MARGIN, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1000000", maxLaunchFeeRaw: "2000000", deadlineWindowSeconds: "86400", snipeList: [], allowedModules: r.allowedModules, ...o });
+  const planObject = (o: Record<string, unknown> = {}) => ({ name: NAME, symbol: SYMBOL, payoutWallet: TEAM, feeWallet: FEE_WALLET, feeTx: `0x${"cd".repeat(32)}`, migration: mig, migrationDeployTx: deployTx, safe, portal, saleTx: `0x${"ab".repeat(32)}`, slippageMarginBps: MARGIN, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1000000", maxLaunchFeeRaw: "2000000", deadlineWindowSeconds: "3600", snipeList: [], allowedModules: r.allowedModules, ...o });
   const write = (o: unknown) => {
     const path = join(tmp, `f${fileNo++}.json`);
     writeFileSync(path, typeof o === "string" ? o : JSON.stringify(o, (_, v) => (typeof v === "bigint" ? v.toString() : v)));
     return path;
   };
   const check = (txObject: unknown, planO: Record<string, unknown>, extra: string[] = []) => tool("check-launch", ["--tx", write(txObject), "--plan", write(planObject(planO)), ...extra]);
-  const flat = (data: Hex, o: Record<string, unknown> = {}) => ({ to: portal, value: "0", data, operation: 0, ...o });
+  // R9-09: refusal cases carry a plausible safeTxGas (they're refused before the simulation); passing cases carry their own measurement.
+  let GAS = 12_000_000n;
+  const flat = (data: Hex, o: Record<string, unknown> = {}) => ({ to: portal, value: "0", data, operation: 0, safeTxGas: GAS.toString(), ...o });
+  const measured = async (data: Hex) => (await r.safeTxGasFor(safe, { to: portal, value: 0n, data, operation: 0, safeTxGas: 0n, baseGas: 0n, gasPrice: 0n, gasToken: "0x0000000000000000000000000000000000000000", refundReceiver: "0x0000000000000000000000000000000000000000" })).safeTxGas;
 
   // ---- before the sale: the launch would be for good, and the planner would refuse it
   const early = await mineLaunch(r, safe, { name: NAME, symbol: SYMBOL });
@@ -53,11 +58,11 @@ async function main() {
 
   // ---- steps 5 and 6: bundle-sell's own batch, through the real Safe
   const bundleJson = join(tmp, "bundle.json");
-  const bundled = tool("bundle-sell", ["--migration", mig, "--safe", safe, "--portal", portal, "--migration-deploy-tx", deployTx, "--recent-reference-blocks", "1", "--json", bundleJson]);
+  const bundled = tool("bundle-sell", ["--migration", mig, "--safe", safe, "--portal", portal, "--migration-deploy-tx", deployTx, "--json", bundleJson]);
   assert(bundled.status === 0, `bundle-sell: exit ${bundled.status}, ${bundled.stderr}`);
   const batch = JSON.parse(readFileSync(bundleJson, "utf8"));
   const ZERO = "0x0000000000000000000000000000000000000000" as Address;
-  const sale = await r.safeCall(safe, { to: batch.multiSend, value: 0n, data: batch.data, operation: 1, safeTxGas: 0n, baseGas: 0n, gasPrice: 0n, gasToken: ZERO, refundReceiver: ZERO });
+  const sale = await r.safeCall(safe, { to: batch.multiSend, value: 0n, data: batch.data, operation: 1, safeTxGas: BigInt(batch.safeTxGas ?? 0), baseGas: 0n, gasPrice: 0n, gasToken: ZERO, refundReceiver: ZERO });
   assert(sale.status === "success", "the bundled sale reverted");
   const proceeds = await balance(USDC, safe);
   assert(proceeds === BigInt(batch.expectedOut), "the bundled sale paid other than its math");
@@ -117,6 +122,7 @@ async function main() {
   // ---- passes, in both orientations and both file forms
   const jsonOut = join(tmp, "ok.json");
   const passes = await build({}, true);
+  GAS = await measured(passes.data);
   const ok1 = check(flat(passes.data), planBase, ["--json", jsonOut]);
   assert(ok1.status === 0, `the correct launch should pass: exit ${ok1.status}, ${ok1.stderr}${ok1.stdout}`);
   assert(!ok1.stdout.includes("NOT PINNED") && ok1.stdout.includes("Pinned (PRD v1.9 DD2)") && ok1.stdout.includes("modules (DD3)"), "DD2/DD3: the pins and the module set are printed, and nothing says unpinned");
@@ -125,16 +131,23 @@ async function main() {
   assert(out.curveTokensOut === out.simulatedTokensOut, "the curve and the fork disagree");
   pass(`the correct launch, quote as currency0, 2 of 2 owners: passes. Curve ${out.curveTokensOut} = fork ${out.simulatedTokensOut}, to the raw unit`);
   const other = await build({}, false);
-  const ok2 = check(flat(other.data), planBase);
+  const ok2 = check(flat(other.data, { safeTxGas: (await measured(other.data)).toString() }), planBase);
   assert(ok2.status === 0, `the other orientation should pass: exit ${ok2.status}, ${ok2.stderr}`);
   pass("the correct launch, quote as currency1: passes, the curve matches the fork");
   const builderForm = (data: Hex, o: Record<string, unknown> = {}, top: Record<string, unknown> = {}) => ({ version: "1.0", chainId: "5042", createdAt: 1, meta: { name: "launch", createdFromSafeAddress: safe }, transactions: [{ to: portal, value: "0", data, contractMethod: null, contractInputsValues: null, ...o }], ...top });
-  const ok3 = check(builderForm(passes.data), planBase);
+  refused(check(builderForm(passes.data), planBase), "SAFE_TX_GAS", "a transaction-builder export without --safe-tx-gas: it can't carry one (R9-09)");
+  const ok3 = check(builderForm(passes.data), planBase, ["--safe-tx-gas", GAS.toString()]);
   assert(ok3.status === 0, `the transaction-builder form should pass: exit ${ok3.status}, ${ok3.stderr}`);
   const nonce = await client.readContract({ address: safe, abi: SAFE_ABI, functionName: "nonce" });
-  const expectedHash = await client.readContract({ address: safe, abi: SAFE_ABI, functionName: "getTransactionHash", args: [portal, 0n, passes.data, 0, 0n, 0n, 0n, ZERO, ZERO, nonce] });
+  const expectedHash = await client.readContract({ address: safe, abi: SAFE_ABI, functionName: "getTransactionHash", args: [portal, 0n, passes.data, 0, GAS, 0n, 0n, ZERO, ZERO, nonce] });
   assert(ok3.stdout.includes(expectedHash), "the printed safeTxHash isn't the Safe's own");
-  pass("a transaction-builder export of the same bytes: passes, and the printed safeTxHash is the Safe's own");
+  assert(ok1.stdout.includes(expectedHash), "the flat file's printed safeTxHash isn't the Safe's own, with its safeTxGas");
+  pass(`a transaction-builder export of the same bytes with --safe-tx-gas ${GAS}: passes, and the printed safeTxHash is the Safe's own for that safeTxGas, in both forms`);
+  refused(check(flat(passes.data, { safeTxGas: "0" }), planBase), "SAFE_TX_GAS", "safeTxGas 0, which leaves a reverted signed launch replayable (R9-09)");
+  refused(check(flat(passes.data, { safeTxGas: (GAS / 2n).toString() }), planBase), "SAFE_TX_GAS", "safeTxGas under 1.1x this signer's own measurement (R9-09)");
+  refused(check(flat(passes.data, { safeTxGas: (16_777_216n - 399_999n).toString() }), planBase), "SAFE_TX_GAS", "safeTxGas that doesn't fit Arc's cap with the Safe's headroom (R9-09)");
+  assert(ok1.stdout.includes("ExecutionFailure receipt means"), "the re-sign rule isn't printed");
+  pass("the summary says an ExecutionFailure receipt means re-sign");
 
   // ---- each rule, one mutated transaction
   const base = passes;
@@ -167,7 +180,8 @@ async function main() {
   await expectRefused({ payout: { mode: 1, wallet: ZERO, split: [{ wallet: TEAM, bps: 5_000 }, { wallet: STRANGER, bps: 5_000 }] } }, "PAYOUT_NOT_TEAM", "a split payout");
   await expectRefused({ name: "Kairo Rebörn" }, "NAME_NOT_PLAN", "a look-alike name");
   await expectRefused({ symbol: "KAIRO2​" }, "SYMBOL_NOT_PLAN", "a symbol with a hidden character");
-  await expectRefused({ symbol: "USDC" }, "SYMBOL_IS_QUOTE", "an admitted quote's symbol", { symbol: "USDC" });
+  await expectRefused({ symbol: "USDC" }, "SYMBOL_FLAGGED", "an admitted quote's symbol in the plan (R9-14: refused before the Portal's own check)", { symbol: "USDC" });
+  await expectRefused({ symbol: "kairo" }, "SYMBOL_FLAGGED", "a plan symbol that reads as the old token's (R9-14)", { symbol: "kairo" });
   await expectRefused({ expectedTermsHash: keccak256("0x01") }, "TERMS_HASH", "a terms hash from other terms");
   await expectRefused({ maxSeedQuote: 2_000_000n }, "SEED_BOUND", "maxSeedQuote above the plan's bound");
   await expectRefused({ maxLaunchFee: 3_000_000n }, "FEE_BOUND", "maxLaunchFee above the plan's bound");
@@ -176,7 +190,8 @@ async function main() {
   await expectRefused({ deadline: headTime + 86_401n }, "DEADLINE_TOO_FAR", "a deadline past the plan's window");
   await expectRefused({ snipeList: [STRANGER] }, "SNIPE_LIST", "a snipe list the plan doesn't list");
   refused(check(flat((await build({ snipeList: [STRANGER] }, true)).data), { ...planBase, snipeList: [] }), "SNIPE_LIST", "a snipe entry, with the plan's list empty");
-  const listed = check(flat((await build({ snipeList: [STRANGER] }, true)).data), { ...planBase, snipeList: [STRANGER] });
+  const sniped = await build({ snipeList: [STRANGER] }, true);
+  const listed = check(flat(sniped.data, { safeTxGas: (await measured(sniped.data)).toString() }), { ...planBase, snipeList: [STRANGER] });
   assert(listed.status === 0, `a snipe list the plan lists should pass: exit ${listed.status}, ${listed.stderr}`);
   pass("a snipe list the plan lists: passes");
 
@@ -198,6 +213,10 @@ async function main() {
   let id = (await r.raw("evm_snapshot", [])) as Hex;
   await r.safeExec(safe, USDC, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [portal, net - 1n] }), "a short approval");
   refused(check(flat(base.data), planBase), "ALLOWANCE_SHORT", "an approval one raw unit short");
+  await r.raw("evm_revert", [id]);
+  id = (await r.raw("evm_snapshot", [])) as Hex;
+  await r.safeExec(safe, USDC, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [portal, net + 1n] }), "a long approval");
+  refused(check(flat(base.data), planBase), "ALLOWANCE_NOT_SPEND", "an approval one raw unit above the spend (R9-10)");
   await r.raw("evm_revert", [id]);
 
   id = (await r.raw("evm_snapshot", [])) as Hex;
@@ -221,10 +240,10 @@ async function main() {
   refused(check(flat(base.data), planBase), "OVERSPEND", "the fee rose after building: the old buy can't be paid");
   const withFee = await build({}, true);
   assert(withFee.params.maxLaunchFee === 1_000_000n && withFee.params.openingBuyQuote === net - withFee.params.maxSeedQuote - 1_000_000n, "the fee case's buy");
-  const feeOk = check(flat(withFee.data), planBase);
+  const feeOk = check(flat(withFee.data, { safeTxGas: (await measured(withFee.data)).toString() }), planBase);
   assert(feeOk.status === 0, `a launch with a nonzero fee should pass: exit ${feeOk.status}, ${feeOk.stderr}`);
   pass("a real nonzero launch fee, rebuilt: passes, and all of it adds up on the fork");
-  const lowBound = check(flat(withFee.data), { ...planBase, maxLaunchFeeRaw: "999999" });
+  const lowBound = check(flat(withFee.data, { safeTxGas: (await measured(withFee.data)).toString() }), { ...planBase, maxLaunchFeeRaw: "999999" });
   assert(lowBound.status === 2 && lowBound.stderr.includes("FEE_BOUND"), `FEE_BOUND: ${lowBound.status} ${lowBound.stderr}`);
   pass("the same fee, above what the plan states: FEE_BOUND");
   const drifted = await build({ expectedTermsHash: base.params.expectedTermsHash }, true);
@@ -235,8 +254,9 @@ async function main() {
   refused2(check(flat((await build({ hookSalt: keccak256("0x02") }, true)).data), planBase), "SIM_REVERTED", "a hook salt that isn't mined: the launch reverts on the fork", 3);
 
   // ---- step 8 and 9: the exact bytes, then the planner
-  const landed = await r.safeCall(safe, { to: portal, value: 0n, data: base.data, operation: 0, safeTxGas: 0n, baseGas: 0n, gasPrice: 0n, gasToken: ZERO, refundReceiver: ZERO });
+  const landed = await r.safeCall(safe, { to: portal, value: 0n, data: base.data, operation: 0, safeTxGas: GAS, baseGas: 0n, gasPrice: 0n, gasToken: ZERO, refundReceiver: ZERO });
   assert(landed.status === "success", "the checked launch reverted through the real Safe");
+  console.log(`  the launch used ${landed.gasUsed} gas through the real Safe with safeTxGas ${GAS}: ${(Number((landed.gasUsed * 10_000n) / 16_777_216n) / 100).toFixed(2)}% of Arc's cap`);
   const held = await balance(base.token, safe);
   assert(BigInt(out.simulatedTokensOut) === held, `the Safe holds ${held}, and the check said ${out.simulatedTokensOut}`);
   assert((await balance(USDC, safe)) === 0n, "the Safe should hold no USDC");

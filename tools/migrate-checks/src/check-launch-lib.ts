@@ -14,7 +14,8 @@ import { parseAllowedModules, repeatedJsonKey } from "./safe-modules.js";
 import { decodeFunctionData, encodeFunctionData, getAddress, isAddress, parseAbi, toEventSelector, type Address, type Hex } from "viem";
 import { LAUNCH_SELECTOR, LAUNCH_WITH_PERMIT_SELECTOR, SAFE_EXECUTION_FAILURE_TOPIC, SAFE_EXECUTION_SUCCESS_TOPIC, type LaunchLog } from "./own-launch.js";
 import { portalPinProblem } from "./migration-checks.js";
-import { refundProblem, type SafeTx } from "./safe-tx.js";
+import { refundProblem, safeTxGasProblem, type SafeTx } from "./safe-tx.js";
+import { checkSymbol } from "./token-text.js";
 
 export type LaunchCode =
   | "NOT_PORTAL"
@@ -33,6 +34,7 @@ export type LaunchCode =
   | "OVERSPEND"
   | "USDC_NOT_FROM_SALE"
   | "ALLOWANCE_SHORT"
+  | "ALLOWANCE_NOT_SPEND"
   | "RECIPIENT_NOT_SAFE"
   | "MIN_OUT_TOO_LOW"
   | "MIN_OUT_ABOVE_CURVE"
@@ -44,6 +46,7 @@ export type LaunchCode =
   | "NAME_NOT_PLAN"
   | "SYMBOL_NOT_PLAN"
   | "SYMBOL_IS_QUOTE"
+  | "SYMBOL_FLAGGED"
   | "TERMS_HASH"
   | "SEED_BOUND"
   | "FEE_BOUND"
@@ -64,7 +67,11 @@ export type LaunchCode =
   | "FEE_ORDER"
   | "FEE_EXECUTION"
   | "FEE_TX_RECORDED"
-  | "SAFE_USDC_NOT_SALE";
+  | "SAFE_USDC_NOT_SALE"
+  | "APPROVE_NOT_USDC"
+  | "APPROVE_NOT_APPROVE"
+  | "APPROVE_WRONG_SPENDER"
+  | "APPROVE_WRONG_AMOUNT";
 
 export class LaunchRefused extends Error {
   constructor(
@@ -88,7 +95,8 @@ function decodeLaunchParams(data: Hex) {
 
 /** Runbook step 8's hard limits. Nothing in a plan file can widen them. */
 export const MAX_MARGIN_BPS = 100;
-export const MAX_DEADLINE_WINDOW_SECONDS = 7n * 86_400n;
+/** R9-18: an hour, as the sale's own window. A signed launch stays executable until its deadline. */
+export const MAX_DEADLINE_WINDOW_SECONDS = 3_600n;
 const ARC_USDC = getAddress("0x3600000000000000000000000000000000000000");
 const ZERO_ADDRESS = getAddress("0x0000000000000000000000000000000000000000");
 const DEAD_ADDRESS = getAddress("0x000000000000000000000000000000000000dEaD");
@@ -119,7 +127,27 @@ export interface LaunchPlan {
 
 const PLAN_KEYS = ["name", "symbol", "payoutWallet", "feeWallet", "feeTx", "migration", "migrationDeployTx", "safe", "portal", "saleTx", "slippageMarginBps", "alloc", "maxSeedQuoteRaw", "maxLaunchFeeRaw", "deadlineWindowSeconds", "snipeList", "allowedModules"];
 
+/**
+ * R9-05: step 7 (--fee-expected, --step7) needs the fee wallet (O3) and not the new token's name, symbol or payout wallet, which may
+ * not be settled before the sale. Step 8 (build-launch, check-launch --approve and --tx) needs all of them: `parsePlan`.
+ */
+export interface FeePlan extends Omit<LaunchPlan, "name" | "symbol" | "payoutWallet"> {
+  name: string | null;
+  symbol: string | null;
+  payoutWallet: Address | null;
+}
+
+/** Step 8's plan: every field, and the fee wallet's and Z1's checks against the payout wallet. */
 export function parsePlan(text: string): LaunchPlan {
+  return readPlan(text, true) as LaunchPlan;
+}
+
+/** Step 7's plan: name, symbol and payoutWallet may be absent (or null). Whatever is stated is still checked. */
+export function parseFeePlan(text: string): FeePlan {
+  return readPlan(text, false);
+}
+
+function readPlan(text: string, launch: boolean): FeePlan {
   const no = (why: string): never => {
     throw new LaunchRefused("PLAN_FILE", why);
   };
@@ -136,6 +164,8 @@ export function parsePlan(text: string): LaunchPlan {
   if (typeof o !== "object" || o === null || Array.isArray(o)) return no("the plan isn't a JSON object");
   const stray = Object.keys(o).filter((k) => !PLAN_KEYS.includes(k));
   if (stray.length > 0) no(`the plan has fields this tool doesn't know: ${stray.join(", ")}`);
+  const absent = (k: string) => o[k] === undefined || o[k] === null;
+  const later = (k: string) => (launch ? no(`${k} is required at step 8 (R9-05: only step 7 may run without it)`) : null);
   const addr = (k: string): Address => (typeof o[k] === "string" && isAddress(o[k] as string, { strict: true }) ? getAddress(o[k] as string) : no(`${k} must be an address, with a valid checksum if it's mixed case`));
   const hash = (k: string): Hex => (typeof o[k] === "string" && /^0x[0-9a-fA-F]{64}$/.test(o[k] as string) ? ((o[k] as string).toLowerCase() as Hex) : no(`${k} must be a transaction hash`));
   const raw = (k: string): bigint => (typeof o[k] === "string" && /^\d+$/.test(o[k] as string) ? BigInt(o[k] as string) : no(`${k} must be whole base units, as a string of digits`));
@@ -145,26 +175,27 @@ export function parsePlan(text: string): LaunchPlan {
   const alloc = o.alloc;
   if (!Array.isArray(alloc) || alloc.length !== 4 || alloc.some((n) => !Number.isInteger(n) || n < 0 || n > 10_000)) no("alloc must be the four lanes: creator, burn, dividends, liquidity");
   const window = raw("deadlineWindowSeconds");
-  if (window === 0n || window > MAX_DEADLINE_WINDOW_SECONDS) no(`deadlineWindowSeconds must be from 1 to ${MAX_DEADLINE_WINDOW_SECONDS}`);
+  if (window === 0n || window > MAX_DEADLINE_WINDOW_SECONDS) no(`deadlineWindowSeconds must be from 1 to ${MAX_DEADLINE_WINDOW_SECONDS} (R9-18: a signed launch stays executable until its deadline)`);
   const snipes = o.snipeList ?? [];
-  if (!Array.isArray(snipes) || snipes.some((a) => typeof a !== "string" || !isAddress(a, { strict: true }))) no("snipeList must be a list of addresses");
+  if (!Array.isArray(snipes) || snipes.some((a) => typeof a !== "string" || !isAddress(a, { strict: true }))) no("snipeList must be a list of addresses, each with a valid checksum if it's mixed case");
   const safe = addr("safe");
-  const payoutWallet = addr("payoutWallet");
+  const payoutWallet = absent("payoutWallet") ? later("payoutWallet") : addr("payoutWallet");
   if (payoutWallet === safe) no("payoutWallet is the Safe. Z1 says the KAIRO team's wallet is the creator of record");
-  if (o.feeWallet === undefined || o.feeWallet === null) no("feeWallet is required: the address the 2.5% must go to (BB2, O3)");
+  if (absent("feeWallet")) no("feeWallet is required: the address the 2.5% must go to (BB2, O3)");
   const feeWallet = addr("feeWallet");
   const migration = addr("migration");
   const portal = addr("portal");
   // Y2 says a separate fee wallet. Any of these is a mistake that would pass every later check: the money would still leave the Safe to "the plan's" wallet.
-  const notFee: ReadonlyArray<[string, Address]> = [["the Safe", safe], ["the KAIRO team's payout wallet", payoutWallet], ["the migration", migration], ["the Portal", portal], ["USDC", ARC_USDC], ["the zero address", ZERO_ADDRESS], ["the burn address", DEAD_ADDRESS]];
-  for (const [what, address] of notFee) if (feeWallet === address) no(`feeWallet is ${what}. Y2 says a separate fee wallet`);
+  // R9-05: step 7 can run before the payout wallet is known, so step 8 repeats this check with it.
+  const notFee: ReadonlyArray<[string, Address | null]> = [["the Safe", safe], ["the KAIRO team's payout wallet", payoutWallet], ["the migration", migration], ["the Portal", portal], ["USDC", ARC_USDC], ["the zero address", ZERO_ADDRESS], ["the burn address", DEAD_ADDRESS]];
+  for (const [what, address] of notFee) if (address !== null && feeWallet === address) no(`feeWallet is ${what}. Y2 says a separate fee wallet`);
   return {
     allowedModules: parseAllowedModules(o),
-    name: text_("name"),
-    symbol: text_("symbol"),
+    name: absent("name") ? later("name") : text_("name"),
+    symbol: absent("symbol") ? later("symbol") : text_("symbol"),
     payoutWallet,
     feeWallet,
-    feeTx: o.feeTx === undefined || o.feeTx === null ? null : hash("feeTx"),
+    feeTx: absent("feeTx") ? null : hash("feeTx"),
     migration,
     migrationDeployTx: hash("migrationDeployTx"),
     safe,
@@ -179,6 +210,12 @@ export function parsePlan(text: string): LaunchPlan {
   };
 }
 
+/** R9-14: the plan's symbol, refused on any flag from token-text's checkSymbol. `oldSymbol` and the quote's symbol are read on chain. */
+export function checkLaunchSymbol(symbol: string, o: { oldSymbol: string; quoteSymbols: readonly string[] }): void {
+  const { flags, reasons } = checkSymbol(symbol, o);
+  if (flags.length > 0) throw new LaunchRefused("SYMBOL_FLAGGED", `the plan's symbol ${JSON.stringify(symbol)} is flagged ${flags.join(", ")}: ${reasons.join("; ")}. Portal 9's own guard is an exact byte match, so holders would see a symbol that isn't what it reads as. Choose another (R9-14)`);
+}
+
 // ---- the call itself
 
 /** What can be judged from the transaction alone: where it goes, how, and that it decodes one way. Returns the launch's parameters. */
@@ -190,7 +227,10 @@ export function decodeLaunchCall(tx: SafeTx, i: { planPortal: Address; migration
   if (tx.value !== 0n) throw new LaunchRefused("NONZERO_VALUE", `the value is ${tx.value}. It must be 0: on Arc the native value is USDC, and launch doesn't take any`);
   const refunds = refundProblem(tx);
   if (refunds) throw new LaunchRefused("REFUND_FIELDS", refunds);
-  if (tx.safeTxGas !== 0n) throw new LaunchRefused("SAFE_TX_GAS", `safeTxGas is ${tx.safeTxGas}. It must be 0. Otherwise, once signed, anyone can execute it with too little gas: the launch fails inside, the outer transaction succeeds, and the nonce is used, so everyone signs again`);
+  // R9-09: the launch carries safeTxGas, about 1.2x what build-launch measured on a fork, so a failure inside uses the nonce instead of
+  // leaving the signed launch replayable until its deadline. 0 is refused here; the simulation re-measures and holds the rest to 1.1x.
+  const gas = safeTxGasProblem(tx.safeTxGas, 0n);
+  if (gas) throw new LaunchRefused("SAFE_TX_GAS", `${gas}. build-launch sets it from its fork measurement`);
   if (tx.nonce !== null && tx.nonce !== i.safeNonce) throw new LaunchRefused("STALE_NONCE", `the transaction's Safe nonce is ${tx.nonce}, and the Safe is at ${i.safeNonce}. Anything queued before it would change what's checked here. Run this when it's next`);
   const selector = tx.data.slice(0, 10).toLowerCase();
   if (selector === LAUNCH_WITH_PERMIT_SELECTOR) throw new LaunchRefused("LAUNCH_WITH_PERMIT", `this is launchWithPermit. Z2 requires launch, with the Safe as msg.sender. A permit makes the Safe the launcher for whoever relays it`);
@@ -259,11 +299,10 @@ export function checkLaunchTerms(p: LaunchParams, plan: LaunchPlan, r: LaunchRea
   const left = r.safeUsdc - spent;
   if (left !== (stated.usdcLeft ?? 0n)) throw no("USDC_LEFT_OVER", `the Safe holds ${r.safeUsdc} raw USDC and the launch spends ${spent} (opening buy ${p.openingBuyQuote} + seed ${r.seed} + fee ${r.launchFee}), which leaves ${left}. Y3 and Y4 say none is left: openingBuyQuote should be ${r.safeUsdc - r.seed - r.launchFee}. If this is a stranger's money sent to the Safe, it can stay there: state it exactly with --ack-usdc-left`);
   // What the sale left must go in. Anything the Safe holds beyond that is someone else's money, and it can stay, if stated.
-  const saleAfterFee = r.saleProceeds - (r.saleProceeds * FEE_BPS) / 10_000n;
-  const saleDifference = spent - saleAfterFee;
-  const abs = saleDifference < 0n ? -saleDifference : saleDifference;
-  if (stated.usdcVsSale !== undefined ? stated.usdcVsSale !== saleDifference : abs > SALE_DUST_RAW) throw no("USDC_NOT_FROM_SALE", `the sale paid ${r.saleProceeds} raw USDC, which leaves ${saleAfterFee} after the 2.5% fee, and the launch would spend ${spent}: ${saleDifference} from that. Above it, the fee hasn't gone out (step 7), or the Safe holds other money, and the launch would sweep it into the dev buy. Below it, some of the sale's money went elsewhere. Find out which. If this is really right, work out the exact difference and state it with --ack-usdc-vs-sale`);
-  if (r.allowance < spent) throw no("ALLOWANCE_SHORT", `the Safe has approved ${r.allowance} raw USDC to the Portal, and the launch pulls ${spent}. It would revert. Approve exactly ${spent} as its own Safe transaction first, then run this again`);
+  const { saleAfterFee, saleDifference } = saleDifferenceFor(spent, r.saleProceeds, stated.usdcVsSale);
+  if (r.allowance < spent) throw no("ALLOWANCE_SHORT", `the Safe has approved ${r.allowance} raw USDC to the Portal, and the launch pulls ${spent}. It would revert. Approve exactly ${spent} as its own Safe transaction first (check-launch --approve), then run this again`);
+  // R9-10: what the launch doesn't pull stays approved to the Portal afterwards, so the approval is the spend and nothing more.
+  if (r.allowance > spent) throw no("ALLOWANCE_NOT_SPEND", `the Safe has approved ${r.allowance} raw USDC to the Portal, and the launch pulls ${spent}: ${r.allowance - spent} would stay approved after it. Approve exactly ${spent} (check-launch --approve), then run this again`);
   if (!same(p.openingBuyRecipient, r.safe)) throw no("RECIPIENT_NOT_SAFE", `openingBuyRecipient is ${p.openingBuyRecipient}, not the Safe ${r.safe}. The whole dev buy would go there, and the depositors' rate comes from what the Safe holds`);
   const count = p.devLock.count;
   if (count !== 0 || p.devLock.lockBps !== 0 || p.devLock.firstUnlockAfter !== 0 || p.devLock.interval !== 0) throw no("DEV_LOCK", `the dev lock is ${p.devLock.lockBps} bps over ${count} tranches. Runbook step 8 has none: locked tokens never reach the Safe, so they'd never reach depositors`);
@@ -291,6 +330,55 @@ export function checkLaunchTerms(p: LaunchParams, plan: LaunchPlan, r: LaunchRea
   const got = p.snipeList.map((a) => getAddress(a)).sort();
   if (got.length !== want.length || got.some((a, i) => a !== want[i])) throw no("SNIPE_LIST", `the snipe list has ${got.length} entries (${got.join(", ") || "none"}), and the plan lists ${want.length}. Listed origins skip the launch window's surcharge`);
   return { spent, left, saleAfterFee, saleDifference, minAllowed };
+}
+
+/** The launch's spend against what the sale left after the 2.5%: within dust, or exactly the stated difference. */
+function saleDifferenceFor(spent: bigint, saleProceeds: bigint, usdcVsSale: bigint | undefined): { saleAfterFee: bigint; saleDifference: bigint } {
+  const saleAfterFee = saleProceeds - (saleProceeds * FEE_BPS) / 10_000n;
+  const saleDifference = spent - saleAfterFee;
+  const abs = saleDifference < 0n ? -saleDifference : saleDifference;
+  if (usdcVsSale !== undefined ? usdcVsSale !== saleDifference : abs > SALE_DUST_RAW) throw new LaunchRefused("USDC_NOT_FROM_SALE", `the sale paid ${saleProceeds} raw USDC, which leaves ${saleAfterFee} after the 2.5% fee, and the launch would spend ${spent}: ${saleDifference} from that. Above it, the fee hasn't gone out (step 7), or the Safe holds other money, and the launch would sweep it into the dev buy. Below it, some of the sale's money went elsewhere. Find out which. If this is really right, work out the exact difference and state it with --ack-usdc-vs-sale`);
+  return { saleAfterFee, saleDifference };
+}
+
+// ---- R9-10: runbook step 8's approval, its own Safe transaction before the launch
+
+const APPROVE_ERC20 = parseAbi(["function approve(address spender, uint256 amount) returns (bool)"]);
+const APPROVE_SELECTOR = "0x095ea7b3";
+
+export function approveData(portal: Address, amount: bigint): Hex {
+  return encodeFunctionData({ abi: APPROVE_ERC20, functionName: "approve", args: [portal, amount] });
+}
+
+/** What the launch will spend: all the Safe's USDC but what's stated (Y3, Y4), held to what the sale left after the 2.5%. */
+export function approveSpend(a: { safeUsdc: bigint; usdcLeft?: bigint; saleProceeds: bigint; usdcVsSale?: bigint }): { spend: bigint; saleAfterFee: bigint; saleDifference: bigint } {
+  const left = a.usdcLeft ?? 0n;
+  if (left > a.safeUsdc) throw new LaunchRefused("USDC_LEFT_OVER", `--ack-usdc-left ${left} is more than the ${a.safeUsdc} raw USDC the Safe holds`);
+  const spend = a.safeUsdc - left;
+  return { spend, ...saleDifferenceFor(spend, a.saleProceeds, a.usdcVsSale) };
+}
+
+/** The approval must be USDC.approve(the Portal, exactly the spend) from the Safe, a plain CALL with safeTxGas 0, and nothing else. */
+export function checkApproveCall(tx: SafeTx, i: { usdc: Address; portal: Address; spend: bigint; safeNonce: bigint }): void {
+  const no = (code: LaunchCode, why: string) => new LaunchRefused(code, why);
+  if (tx.to !== getAddress(i.usdc)) throw no("APPROVE_NOT_USDC", `the transaction goes to ${tx.to}, not USDC ${i.usdc}`);
+  if (tx.operation !== 0) throw no("DELEGATECALL", `the operation is ${tx.operation}. It must be 0, CALL`);
+  if (tx.value !== 0n) throw no("NONZERO_VALUE", `the value is ${tx.value}. It must be 0: on Arc the native value is USDC`);
+  const refunds = refundProblem(tx);
+  if (refunds) throw no("REFUND_FIELDS", refunds);
+  if (tx.safeTxGas !== 0n) throw no("SAFE_TX_GAS", `safeTxGas is ${tx.safeTxGas}. The approval keeps 0: a failed approval then reverts whole, and nothing is spent by it`);
+  if (tx.nonce !== null && tx.nonce !== i.safeNonce) throw no("STALE_NONCE", `the transaction's Safe nonce is ${tx.nonce}, and the Safe is at ${i.safeNonce}. Run this when it's next`);
+  if (tx.data.slice(0, 10).toLowerCase() !== APPROVE_SELECTOR) throw no("APPROVE_NOT_APPROVE", `the selector is ${tx.data.slice(0, 10)}, not approve(address,uint256) ${APPROVE_SELECTOR}`);
+  let spender: Address;
+  let amount: bigint;
+  try {
+    [spender, amount] = decodeFunctionData({ abi: APPROVE_ERC20, data: tx.data }).args;
+  } catch {
+    throw no("NON_CANONICAL_CALLDATA", "the calldata doesn't decode as approve(address,uint256)");
+  }
+  if (approveData(spender, amount).toLowerCase() !== tx.data.toLowerCase()) throw no("NON_CANONICAL_CALLDATA", "re-encoding the decoded approve doesn't give these exact bytes");
+  if (getAddress(spender) !== getAddress(i.portal)) throw no("APPROVE_WRONG_SPENDER", `the approval is for ${getAddress(spender)}, not the Portal ${i.portal}`);
+  if (amount !== i.spend) throw no("APPROVE_WRONG_AMOUNT", `the approval is ${amount} raw USDC, and the launch spends exactly ${i.spend}: ${amount > i.spend ? `${amount - i.spend} too much, which would stay approved to the Portal after the launch` : `${i.spend - amount} too little, so the launch would revert`}`);
 }
 
 // ---- BB2: runbook step 7, the 2.5%

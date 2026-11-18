@@ -14,6 +14,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { concatHex, decodeFunctionData, encodeAbiParameters, encodeDeployData, encodeFunctionData, getAddress, keccak256, parseAbi, parseAbiParameters, parseEventLogs, type Abi, type Address, type Hex, type TransactionReceipt } from "viem";
 import { LAUNCHED_TOPIC, PORTAL_EVENTS } from "../src/own-launch.js";
+import { firstHookSalt } from "../src/build-launch-lib.js";
+import { assertWithinGasCap, FORK_TX_GAS } from "../src/fork-sim.js";
 import { exitAfterStopping, startArcFork } from "./arc-fork-node.js";
 import { TSX_NODE } from "./children.js";
 import { readModules } from "../src/safe-modules.js";
@@ -76,8 +78,11 @@ async function main() {
   assert((await client.getChainId()) === 5042, "not Arc");
   const raw = (method: string, params: unknown[]) => client.request({ method: method as never, params: params as never });
   const send = async (from: Address, to: Address | null, data: Hex) => {
-    const hash = (await raw("eth_sendTransaction", [{ from, ...(to ? { to } : {}), data, gas: "0x1BA8140" }])) as Hex;
-    return client.waitForTransactionReceipt({ hash, timeout: 300_000 });
+    // R9-19: Arc's per-transaction cap, as fork-sim sends, and asserted.
+    const hash = (await raw("eth_sendTransaction", [{ from, ...(to ? { to } : {}), data, gas: FORK_TX_GAS }])) as Hex;
+    const receipt = await client.waitForTransactionReceipt({ hash, timeout: 300_000 });
+    assertWithinGasCap(receipt);
+    return receipt;
   };
   const tx: SendTx = async (from, to, data, what) => {
     const receipt = await send(from, to, data);
@@ -155,11 +160,7 @@ async function main() {
     const partsSalt = keccak256(encodeAbiParameters(parseAbiParameters("string,string,address"), ["parts", symbol, launcher]));
     const [terms, seed] = await client.readContract({ address: portal, abi: PORTAL, functionName: "previewTerms", args: [quote, 100, sellTax, alloc] });
     const initHash = await client.readContract({ address: portal, abi: PORTAL, functionName: "hookInitCodeHash", args: [launcher, partsSalt, quote, 100, sellTax] });
-    let hookSalt: Hex = "0x";
-    for (let i = 0n; ; i++) {
-      hookSalt = `0x${i.toString(16).padStart(64, "0")}`;
-      if (BigInt(keccak256(concatHex(["0xff", hookFactory, hookSalt, initHash]))) % 16384n === 0x28ecn) break;
-    }
+    const { hookSalt } = firstHookSalt(hookFactory, initHash);
     const head = await client.getBlock();
     const params = { name, symbol, tokenSalt, hookSalt, partsSalt, buyTaxBps: 100, sellTaxBps: sellTax, alloc, quote, payout: { mode: 0, wallet: o.payoutWallet ?? TEAM, split: [], provider: `0x${"0".repeat(64)}` as Hex, subject: 0n }, snipeList: [], openingBuyQuote: o.openingBuy ?? OPENING_BUY, openingBuyRecipient: o.recipient ?? launcher, minTokensOut: 1n, devLock: o.devLock ?? { lockBps: 0, firstUnlockAfter: 0, interval: 0, count: 0 }, maxSeedQuote: seed, expectedTermsHash: terms, deadline: o.deadline ?? head.timestamp + 86_400n * 10n, maxLaunchFee: 0n } as const;
     const data = encodeFunctionData({ abi: PORTAL, functionName: "launch", args: [params as never] });
@@ -208,6 +209,8 @@ async function main() {
   const planner = async (args: string[], o: { keepLineSafe?: boolean } = {}) => {
     if (!o.keepLineSafe) await setLineSafe(getAddress(args[args.indexOf("--safe") + 1]));
     const full = args.includes("--preflight") || args.includes("--plan") ? args : [...args, "--plan", planFile];
+    // R9-18: the tools refuse a head over 60 s old; an empty block first, as Arc always has a recent one.
+    await raw("evm_mine", []);
     const r = spawnSync(process.execPath, [...TSX_NODE, "src/plan-step10.ts", ...full], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
     assert(!(r.stdout + r.stderr).includes(upstream), "the upstream URL reached the output");
     return r;
@@ -561,6 +564,7 @@ async function main() {
   // ---- round 4 M-1: --preflight, in any phase, before anything irreversible
   const preflightArgs = (m: Address) => ["--preflight", "--migration", m, "--safe", migInfo.get(m)!.safe, "--portal", portal, "--migration-deploy-tx", migInfo.get(m)!.deployTx];
   await setLineSafe(safe);
+  await raw("evm_mine", []);
   const preflightGood = spawnSync(process.execPath, [...TSX_NODE, "src/plan-step10.ts", ...preflightArgs(mig)], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
   assert(preflightGood.status === 0 && /PREFLIGHT OK/.test(preflightGood.stdout), `preflight: ${preflightGood.status} ${preflightGood.stderr}`);
   assert(/phase 2 /.test(preflightGood.stdout) && /claimDuration 7776000 s, 90 days/.test(preflightGood.stdout) && !/NOT PINNED/.test(preflightGood.stdout) && /Pinned \(PRD v1\.9 DD2\)/.test(preflightGood.stdout), "round 5 M-2: preflight must print the phase, every immutable and the Portal caveat");
@@ -571,8 +575,10 @@ async function main() {
   needs(await planner(preflightArgs(mig), { keepLineSafe: true }), /LINE_SAFE_NOT_PINNED/, "round 4 M-1 / DD2: --preflight with the line naming another Safe: refused before anything irreversible");
   await setLineSafe(safe);
   needs(await planner(preflightArgs(forged), { keepLineSafe: true }), /MIGRATION_PROVENANCE/, "round 4 M-1: --preflight on the forgery: refused");
+  await raw("evm_mine", []);
   const preflightMixed = spawnSync(process.execPath, [...TSX_NODE, "src/plan-step10.ts", ...preflightArgs(mig), "--new-token", token], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
   assert(preflightMixed.status === 1, `--preflight with a plan's inputs: ${preflightMixed.status}`);
+  await raw("evm_mine", []);
   const preflightAck = spawnSync(process.execPath, [...TSX_NODE, "src/plan-step10.ts", ...preflightArgs(mig), "--ack-dev-buy-short", "1"], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
   assert(preflightAck.status === 1, `--preflight with a statement: ${preflightAck.status}`);
   pass("--preflight with a plan's inputs: exit 1");

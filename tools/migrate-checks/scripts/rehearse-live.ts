@@ -9,15 +9,19 @@
  * What it does, in runbook order (PRD v1.9 section 5):
  *   0. Forks Arc at a recent block (default: the head less 5, read from ARC_RPC_URL) with arc-anvil, behind the read-only relay.
  *   1. Re-measures the pool and section 4's table at that block (step 1), by real sales and launches on throwaway fork states.
- *   2. Snapshots KAIRO at that block with tools/migrate-snapshot, arc-chain's exclusions and --other-lp include (O13). Read-only,
- *      against ARC_RPC_URL itself, as the operator runs it.
+ *   2. Snapshots KAIRO at that block with tools/migrate-snapshot, arc-chain's exclusions and --other-lp include (O13), then runs
+ *      classify-holders on the snapshot's holder-contracts.csv with holder-review.kairo.csv (R9-19, R9-07). Read-only, against
+ *      ARC_RPC_URL itself, as the operator runs them.
  *   3. Deploys ArgusMigration through script/DeployArgusMigration.s.sol's chain-5042 path (forge script, broadcast to the LOCAL fork
  *      only), owner = the pinned Safe, Portal = the pinned Portal. plan-step10 --preflight. open-check, then openDeposits through the
  *      Safe's real execTransaction.
  *   4. Five or more real holders, impersonated on the fork, deposit with their proofs from proofs.json.
  *   5-6. Past the deposit window: preflight again, bundle-sell, each other signer's --verify-tx, the batch through execTransaction.
  *   7. The 2.5% fee to a test fee wallet: check-launch --fee-expected, --step7, through execTransaction.
- *   8. The exact USDC approval, the launch on the live Portal with the live launch fee, check-launch --tx, through execTransaction.
+ *   8. build-launch, as the operator runs it (R9-03): its salts mined at step 3, before the sale; at step 8 launch.json, the exact USDC
+ *      approval and the transaction-builder export from the live balances. check-launch --approve, the approval, check-launch --tx
+ *      (one signer on each file form), then the launch through execTransaction with build-launch's measured safeTxGas (R9-09). The
+ *      launch's gas and its share of Arc's 16,777,216 cap are printed. Every fork transaction is sent with that cap (R9-19).
  *   9. plan-step10, then its approve and depositNewToken through execTransaction, safeTxHashes compared with the Safe's own.
  *  10. On-time claims, a late claim with late-quote's minimums, a warp past day 90, the late claim refused, burnAll.
  * Every tool prints its pass line on the right input, and at least one wrong input per tool is refused.
@@ -33,18 +37,20 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { concatHex, createPublicClient, encodeAbiParameters, encodeFunctionData, formatUnits, getAddress, http, keccak256, parseAbi, parseAbiParameters, parseEventLogs, type Abi, type Address, type Hex, type PublicClient, type TransactionReceipt } from "viem";
+import { concatHex, createPublicClient, decodeFunctionData, encodeAbiParameters, encodeFunctionData, formatUnits, getAddress, http, keccak256, parseAbi, parseAbiParameters, parseEventLogs, type Abi, type Address, type Hex, type PublicClient, type TransactionReceipt } from "viem";
 import { PORTAL_LAUNCH, type LaunchParams } from "../src/check-launch-lib.js";
-import { execThroughSafe } from "../src/fork-sim.js";
+import { launchData, launchParamsFrom, mineLaunchSalts, minTokensOutFor } from "../src/build-launch-lib.js";
+import { assertWithinGasCap, execThroughSafe, FORK_TX_GAS } from "../src/fork-sim.js";
 import { quoteLateClaim } from "../src/late-quote-lib.js";
 import { openingBuyCurve } from "../src/launch-curve.js";
 import { ARC_OWNER_SAFE, ARC_PORTAL } from "../src/migration-checks.js";
 import { GUARD_SLOT, HANDLER_SLOT, MODULE_GUARD_SLOT, readModules } from "../src/safe-modules.js";
-import { plainCall, SAFE_ABI, type SafeCall } from "../src/safe-tx.js";
+import { ARC_TX_GAS_CAP, plainCall, SAFE_ABI, safeExecutionOutcome, type SafeCall } from "../src/safe-tx.js";
 import { scrubbedEnv } from "../src/rpc-relay.js";
 import { exitAfterStopping, startArcFork } from "./arc-fork-node.js";
 import { forgeScript, scriptEnv as sharedScriptEnv, withForkBroadcast } from "./deploy-script.js";
 import { TSX_NODE } from "./children.js";
+import { mineNow, rigSaltReads } from "./arc-rig.js";
 import { LIVE_HOOK_FACTORY, PORTAL, TEAM } from "./portal9-line.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -77,6 +83,9 @@ const EXTSLOAD = parseAbi(["function extsload(bytes32 slot) view returns (bytes3
 const RECORD = parseAbi(["function launches(address token) view returns ((address hook, address escrow, address locker, address quote, bytes32 poolId, uint256 positionId, int24 tickStart, int24 tickBond, bool tokenIsToken0))"]); // the 9-field LaunchRecord, as check-launch.ts:42 reads it
 
 let failures = 0;
+/** R9-19: the real launch's gas on the fork, printed in the last line with its share of Arc's cap. */
+let launchGasUsed = 0n;
+const decodeLaunch = (data: Hex): LaunchParams => decodeFunctionData({ abi: PORTAL_LAUNCH, data }).args[0];
 /** Tools audit round 1, L-3: anything not run is named in the last line, and the exit code is then 2, never a pass. */
 const skipped: string[] = [];
 /** Statements an operator supplied by hand: listed in the last line, since each is a judgment the run didn't verify. */
@@ -106,8 +115,11 @@ async function main() {
   assert((await client.getChainId()) === 5042, "not Arc");
   const raw = (method: string, params: unknown[]) => client.request({ method: method as never, params: params as never }) as Promise<unknown>;
   const send = async (from: Address, to: Address | null, data: Hex, value = 0n) => {
-    const hash = (await raw("eth_sendTransaction", [{ from, ...(to ? { to } : {}), data, gas: "0x1BA8140", ...(value ? { value: `0x${value.toString(16)}` } : {}) }])) as Hex;
-    return client.waitForTransactionReceipt({ hash, timeout: 900_000 });
+    // R9-19: Arc's per-transaction cap, as fork-sim sends, and asserted on every receipt.
+    const hash = (await raw("eth_sendTransaction", [{ from, ...(to ? { to } : {}), data, gas: FORK_TX_GAS, ...(value ? { value: `0x${value.toString(16)}` } : {}) }])) as Hex;
+    const receipt = await client.waitForTransactionReceipt({ hash, timeout: 900_000 });
+    assertWithinGasCap(receipt);
+    return receipt;
   };
   const tx = async (from: Address, to: Address | null, data: Hex, what: string) => {
     const r = await send(from, to, data);
@@ -121,6 +133,7 @@ async function main() {
   const safeRun = async (call: SafeCall, what: string) => {
     const e = await execThroughSafe(raw as never, client, SAFE, call);
     assert(e.receipt.status === "success", `${what}: the Safe's execTransaction reverted`);
+    assert(safeExecutionOutcome(e.receipt, SAFE) !== "failed-inside", `${what}: the Safe logged ExecutionFailure (the nonce is used: re-sign)`);
     const ok = parseEventLogs({ abi: parseAbi(["event ExecutionSuccess(bytes32 indexed txHash, uint256 payment)"]), logs: e.receipt.logs.filter((l) => getAddress(l.address) === SAFE) });
     assert(ok.length === 1, `${what}: the Safe logged no ExecutionSuccess`);
     log(`   executed through the real Safe's execTransaction, owners ${e.signers.join(" and ")} approving (threshold ${e.signers.length}): ${e.receipt.transactionHash}`);
@@ -129,6 +142,8 @@ async function main() {
   const toolRun = (script: string, args: string[]): SpawnSyncReturns<string> => {
     // The tools get the loopback fork as ARC_RPC_URL and never see the upstream URL, so there is nothing of it to leak here (tools audit
     // round 2, L-3c: an assertion that couldn't fail is gone). The snapshot runs below do get ARC_RPC_URL, and are checked.
+    // R9-18: the tools refuse a head over 60 s old, so an empty block is mined first: on Arc a block is never that far away.
+    mineNow(rpcUrl);
     return spawnSync(process.execPath, [...TSX_NODE, `src/${script}.ts`, ...args], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpcUrl }, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   };
   const passes = (r: SpawnSyncReturns<string>, line: RegExp, what: string) => {
@@ -198,32 +213,13 @@ async function main() {
     throw new Error("KAIRO's balance slot wasn't found");
   };
 
-  /** Mines a launch's salts for `launcher`, the way the Portal's hook needs (scripts/arc-rig.ts mineLaunch). */
-  const minted = new Set<string>();
-  const mine = async (launcher: Address, symbol: string) => {
-    let tokenSalt: Hex = "0x";
-    let token: Address = "0x0000000000000000000000000000000000000000";
-    for (let i = 0n; ; i++) {
-      tokenSalt = keccak256(encodeAbiParameters(parseAbiParameters("string,uint256,address"), [symbol, i, launcher]));
-      token = await client.readContract({ address: ARC_PORTAL, abi: PORTAL, functionName: "predictToken", args: [launcher, tokenSalt, NAME, symbol] });
-      if (!minted.has(token)) break;
-    }
-    minted.add(token);
-    const partsSalt = keccak256(encodeAbiParameters(parseAbiParameters("string,string,address"), ["parts", `${symbol}${tokenSalt}`, launcher]));
-    const initHash = await client.readContract({ address: ARC_PORTAL, abi: PORTAL, functionName: "hookInitCodeHash", args: [launcher, partsSalt, USDC, 100, 100] });
-    let hookSalt: Hex = "0x";
-    for (let i = 0n; ; i++) {
-      hookSalt = `0x${i.toString(16).padStart(64, "0")}`;
-      if (BigInt(keccak256(concatHex(["0xff", LIVE_HOOK_FACTORY, hookSalt, initHash]))) % 16384n === 0x28ecn) break;
-    }
-    return { token, tokenSalt, partsSalt, hookSalt };
-  };
-  const launchParams = async (symbol: string, openingBuy: bigint, o: { payout?: Address; minOut?: bigint } = {}) => {
-    const m = await mine(SAFE, symbol);
+  /** The table's launches, built by build-launch's own code (src/build-launch-lib.ts). Step 8's real launch goes through the build-launch command. */
+  const launchParams = async (symbol: string, openingBuy: bigint, o: { minOut?: bigint } = {}) => {
+    const m = await mineLaunchSalts(rigSaltReads(client, ARC_PORTAL), { chainId: 5042, portal: ARC_PORTAL, hookFactory: LIVE_HOOK_FACTORY, launcher: SAFE, name: NAME, symbol, quote: USDC, buyTaxBps: 100, sellTaxBps: 100 });
     const [terms, s, , fee, price] = await client.readContract({ address: ARC_PORTAL, abi: PORTAL, functionName: "previewTerms", args: [USDC, 100, 100, [10_000, 0, 0, 0]] });
     const curve = openingBuyCurve({ token: m.token, quote: USDC, priceUsd: price, decimals: 6, seed: s, openingBuy, buyTaxBps: 100 });
-    const params: LaunchParams = { name: NAME, symbol, tokenSalt: m.tokenSalt, hookSalt: m.hookSalt, partsSalt: m.partsSalt, buyTaxBps: 100, sellTaxBps: 100, alloc: [10_000, 0, 0, 0], quote: USDC, payout: { mode: 0, wallet: o.payout ?? TEAM, split: [], provider: `0x${"0".repeat(64)}`, subject: 0n }, snipeList: [], openingBuyQuote: openingBuy, openingBuyRecipient: SAFE, minTokensOut: o.minOut ?? (curve.tokensOut * 9_950n + 9_999n) / 10_000n, devLock: { lockBps: 0, firstUnlockAfter: 0, interval: 0, count: 0 }, maxSeedQuote: s, expectedTermsHash: terms, deadline: (await client.getBlock()).timestamp + 3_600n, maxLaunchFee: fee };
-    return { token: m.token, params, data: encodeFunctionData({ abi: PORTAL_LAUNCH, functionName: "launch", args: [params] }), curve, seed: s, fee };
+    const params: LaunchParams = launchParamsFrom({ salts: m, plan: { safe: SAFE, payoutWallet: TEAM, alloc: [10_000, 0, 0, 0], snipeList: [] }, openingBuy, minTokensOut: o.minOut ?? minTokensOutFor(curve.tokensOut, 50), seed: s, launchFee: fee, termsHash: terms, deadline: (await client.getBlock()).timestamp + 3_600n });
+    return { token: m.token, params, data: launchData(params), curve, seed: s, fee };
   };
   /** The new token's spot price in raw USDC per whole token, from its v4 pool's slot0 (StateLibrary: pools at slot 6). */
   const spotUsdcPerToken = async (token: Address) => {
@@ -273,6 +269,16 @@ async function main() {
   assert(BigInt(proofs.snapshotBlock) === block && getAddress(proofs.token) === KAIRO, "the snapshot is for another block or token");
   const holders: Array<{ address: Address; balance: bigint; proof: Hex[] }> = proofs.holders.map((h: { address: string; balance: string; proof: Hex[] }) => ({ address: getAddress(h.address), balance: BigInt(h.balance), proof: h.proof }));
   const depositable = BigInt(proofs.includedTotal);
+  // R9-19, R9-07: classify-holders on the snapshot's contract holders, as the runbook's step 2 runs it, read-only against ARC_RPC_URL.
+  {
+    const classified = spawnSync(process.execPath, [...TSX_NODE, "src/classify-holders.ts", "--block", block.toString(), "--holders", join(snapDir, "holder-contracts.csv"), "--token", KAIRO, "--out", join(out, "classify-holders.csv"), "--reviewed", "holder-review.kairo.csv"], { cwd: root, env: process.env, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+    assert(!(classified.stdout + classified.stderr).includes(upstream), "the URL reached classify-holders' output");
+    if (classified.status !== 0) {
+      failures++;
+      throw new Error(`REHEARSAL FAILED: classify-holders at block ${block}: exit ${classified.status}\n${classified.stderr.slice(-1500)}\n${classified.stdout.slice(-1500)}`);
+    }
+    log(`   PASS classify-holders at block ${block} (exit 0): ${classified.stdout.trim().split("\n").slice(-3).join(" | ").slice(0, 400)}`);
+  }
   log(`   ${holders.length} holders, ${fmt(depositable, 18)} KAIRO depositable (included), ${fmt(BigInt(proofs.excludedTotal), 18)} excluded, supply ${fmt(BigInt(proofs.totalSupply), 18)}; root ${proofs.root}; other-LP decision ${proofs.otherLp?.decision}, ${Object.keys(proofs.otherLp?.credits ?? {}).length} credits`);
 
   // ================================================================ step 1 (needs the depositable total): the table
@@ -335,7 +341,7 @@ async function main() {
     log(`   Late claims (1,000,000 KAIRO, 100 bps margins): ${lateRange.map((x) => `${x.d} turnout ${x.pct}%`).join(", ")} of the on-time rate.`);
     write("table.json", { block: block.toString(), depositable: depositable.toString(), table, lateRange });
   }
-  // The tools refuse a head more than 600 s old (STALE_HEAD), as they should on launch day. The fork keeps block N's clock, so the
+  // The tools refuse a head more than 60 s old (STALE_HEAD, R9-18), as they should on launch day. The fork keeps block N's clock, so the
   // clock moves to now before the runbook starts, as arc-rig.ts does for every proof. The state is still block N's.
   {
     const forkTime = (await client.getBlock()).timestamp;
@@ -343,7 +349,7 @@ async function main() {
     if (now > forkTime) {
       await raw("evm_setNextBlockTimestamp", [Number(now)]);
       await raw("evm_mine", []);
-      log(`   the fork's clock moved from block ${block}'s time to now (+${now - forkTime} s), so the tools' 600 s head-age check sees a current head. The state is block ${block}'s.`);
+      log(`   the fork's clock moved from block ${block}'s time to now (+${now - forkTime} s), so the tools' 60 s head-age check sees a current head. The state is block ${block}'s.`);
       if (now - forkTime > 3_600n) stated.push(`the fork's clock was moved forward ${now - forkTime} s to now: the state is block ${block}'s, read ${(now - forkTime) / 60n} minutes before the tools ran`);
     }
   }
@@ -368,9 +374,14 @@ async function main() {
   assert(deployReceipt.status === "success" && getAddress(deployReceipt.contractAddress!) === mig, "the deployment's receipt");
   log(`   ArgusMigration ${mig}, deployment ${deployTx} (block ${deployReceipt.blockNumber}), owner ${await mread<Address>(mig, "owner")}, portal ${await mread<Address>(mig, "portal")}`);
 
-  const plan: Record<string, unknown> = { name: NAME, symbol: SYMBOL, payoutWallet: TEAM, feeWallet: FEE_WALLET, migration: mig, migrationDeployTx: deployTx, safe: SAFE, portal: ARC_PORTAL, saleTx: `0x${"0".repeat(64)}`, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1000000", maxLaunchFeeRaw: "2000000", deadlineWindowSeconds: "86400", snipeList: [], allowedModules: modules };
+  const plan: Record<string, unknown> = { name: NAME, symbol: SYMBOL, payoutWallet: TEAM, feeWallet: FEE_WALLET, migration: mig, migrationDeployTx: deployTx, safe: SAFE, portal: ARC_PORTAL, saleTx: `0x${"0".repeat(64)}`, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1000000", maxLaunchFeeRaw: "2000000", deadlineWindowSeconds: "3600", snipeList: [], allowedModules: modules };
   const planFile = () => write("plan.json", plan);
   planFile();
+  // R9-03, R9-05: the launch's salts are mined now, before the sale, from the name, symbol, Safe, quote and taxes alone. The name,
+  // ticker and payout wallet here are the rehearsal's placeholders, as the runbook's dry run uses.
+  const saltsJson = join(out, "salts.json");
+  passes(toolRun("build-launch", ["--mine-salts", "--plan", planFile(), "--out", saltsJson]), /SALTS WRITTEN/, "build-launch --mine-salts (step 3, before the sale)");
+  refused(toolRun("build-launch", ["--mine-salts", "--plan", write("plan-kairo.json", { ...plan, symbol: "kairo" }), "--out", join(out, "salts-kairo.json")]), /SYMBOL_FLAGGED/, "build-launch for a symbol that reads as KAIRO (R9-14)");
   const common = ["--migration", mig, "--safe", SAFE, "--portal", ARC_PORTAL, "--migration-deploy-tx", deployTx];
   passes(toolRun("plan-step10", ["--preflight", ...common]), /PREFLIGHT OK/, "plan-step10 --preflight (step 3)");
   refused(toolRun("plan-step10", ["--preflight", ...common.map((v) => (v === SAFE ? other : v))]), /SAFE_NOT_PINNED/, "plan-step10 --preflight with another --safe");
@@ -423,9 +434,11 @@ async function main() {
   const lowTurnout = /LOW TURNOUT/.test(bundled.stdout);
   const b = JSON.parse(readFileSync(batchFull, "utf8"));
   const nonceNow = await client.readContract({ address: SAFE, abi: SAFE_ABI, functionName: "nonce" });
-  const proposed = write("proposed.json", { to: b.multiSend, value: "0", data: b.data, operation: 1, nonce: nonceNow.toString() });
+  // R9-09 (agent T2's bundle-sell): the batch carries its measured safeTxGas, in batch-full.json as safeTxGas.
+  const saleGas = BigInt(b.safeTxGas ?? 0);
+  const proposed = write("proposed.json", { to: b.multiSend, value: "0", data: b.data, operation: 1, nonce: nonceNow.toString(), ...(b.safeTxGas !== undefined ? { safeTxGas: String(b.safeTxGas) } : {}) });
   for (const signer of ["second", "third"]) passes(toolRun("bundle-sell", [...common, "--verify-tx", proposed, "--plan", planFile()]), /safeTxHash/, `bundle-sell --verify-tx, the ${signer} signer`);
-  const tampered = write("proposed-tampered.json", { to: b.multiSend, value: "0", data: (b.data as string).replace(BigInt(b.minOut).toString(16).padStart(64, "0"), (BigInt(b.minOut) - 1n).toString(16).padStart(64, "0")), operation: 1, nonce: nonceNow.toString() });
+  const tampered = write("proposed-tampered.json", { to: b.multiSend, value: "0", data: (b.data as string).replace(BigInt(b.minOut).toString(16).padStart(64, "0"), (BigInt(b.minOut) - 1n).toString(16).padStart(64, "0")), operation: 1, nonce: nonceNow.toString(), ...(b.safeTxGas !== undefined ? { safeTxGas: String(b.safeTxGas) } : {}) });
   refused(toolRun("bundle-sell", [...common, "--verify-tx", tampered, "--plan", planFile()]), /FLOOR_TOO_WIDE|VERIFY_MISMATCH/, "bundle-sell --verify-tx on a batch whose minOut is one raw unit lower");
   refused(toolRun("bundle-sell", [...common, "--verify-tx", proposed, "--plan", write("plan-nomods.json", { allowedModules: [] })]), /MODULES_NOT_STATED/, "bundle-sell --verify-tx with a plan stating [] (DD3)");
   // sell-floor is the runbook's fallback at step 6, when the migration is already Withdrawn. Tools audit round 2, L-3a: its pass line is
@@ -439,7 +452,7 @@ async function main() {
     assert((await raw("evm_revert", [branch])) === true, "the fork didn't return from sell-floor's branch");
   }
   const usdcBeforeSale = await bal(USDC, SAFE);
-  const sale = await safeRun({ to: getAddress(b.multiSend), value: 0n, data: b.data, operation: 1, safeTxGas: 0n, baseGas: 0n, gasPrice: 0n, gasToken: "0x0000000000000000000000000000000000000000", refundReceiver: "0x0000000000000000000000000000000000000000" }, "the bundled sale");
+  const sale = await safeRun({ to: getAddress(b.multiSend), value: 0n, data: b.data, operation: 1, safeTxGas: saleGas, baseGas: 0n, gasPrice: 0n, gasToken: "0x0000000000000000000000000000000000000000", refundReceiver: "0x0000000000000000000000000000000000000000" }, "the bundled sale");
   const proceeds = (await bal(USDC, SAFE)) - usdcBeforeSale;
   const withdrawn = await mread<bigint>(mig, "withdrawnAmount");
   log(`   Withdrawn: ${fmt(withdrawn, 18)} KAIRO withdrawn and sold for ${fmt(proceeds, 6)} USDC (${proceeds} raw; the batch's math said ${b.expectedOut}, minOut ${b.minOut})${lowTurnout ? "; bundle-sell printed LOW TURNOUT" : ""}`);
@@ -452,7 +465,10 @@ async function main() {
   head(`runbook step 7: 2.5% to the TEST fee wallet ${FEE_WALLET}, as its own Safe transaction`);
   const ackLeft = ["--ack-usdc-left", safeUsdc0.toString()];
   const feeJson = join(out, "fee.json");
-  passes(toolRun("check-launch", ["--fee-expected", "--plan", planFile(), "--json", feeJson, ...ackLeft]), /transfer|FEE|safeTxHash/i, "check-launch --fee-expected (the proposer)");
+  // R9-05: step 7 runs on a plan without the name, symbol and payout wallet, which may not be settled before the sale.
+  const { name: _n, symbol: _s, payoutWallet: _p, ...feeOnly } = plan;
+  void _n, _s, _p;
+  passes(toolRun("check-launch", ["--fee-expected", "--plan", write("plan-fee-only.json", feeOnly), "--json", feeJson, ...ackLeft]), /transfer|FEE|safeTxHash/i, "check-launch --fee-expected (the proposer), on a plan with no name, symbol or payout wallet (R9-05)");
   for (const signer of ["first", "second"]) passes(toolRun("check-launch", ["--step7", feeJson, "--plan", planFile(), ...ackLeft]), /safeTxHash/, `check-launch --step7, the ${signer} signer (the Safe's own ${fmt(safeUsdc0, 6)} USDC stated with --ack-usdc-left)`);
   refused(toolRun("check-launch", ["--step7", feeJson, "--plan", write("plan-otherfee.json", { ...plan, feeWallet: STRANGER }), ...ackLeft]), /FEE_WRONG_RECIPIENT/, "check-launch --step7 against a plan naming another fee wallet");
   refused(toolRun("check-launch", ["--step7", feeJson, "--plan", planFile()]), /SAFE_USDC_NOT_SALE/, "check-launch --step7 without stating the Safe's own 30 USDC");
@@ -462,31 +478,53 @@ async function main() {
   assert((await bal(USDC, FEE_WALLET)) === feeRaw, "the fee wallet");
   plan.feeTx = feeExec.transactionHash;
 
-  // ================================================================ step 8: the launch
-  head("runbook step 8: the exact approval, then the launch on the live Portal");
+  // ================================================================ step 8: the launch, built by build-launch
+  head("runbook step 8: build-launch from the live balances, the exact approval, then the launch on the live Portal");
   const safeUsdcNow = await bal(USDC, SAFE);
   const spend = safeUsdcNow - safeUsdc0; // everything but the Safe's own money: the sale less the fee
   const openingBuy = spend - seed - launchFee;
   log(`   the live launch fee is ${launchFee} raw (${fmt(launchFee, 6)} USDC); seed ${seed} raw; the opening buy is ${openingBuy} raw (${fmt(openingBuy, 6)} USDC)`);
-  await safeRun(plainCall(USDC, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [ARC_PORTAL, spend] }), 0), "approve(Portal, exactly what the launch spends)");
-  const launch = await launchParams(SYMBOL, openingBuy);
-  const launchJson = write("launch.json", { to: ARC_PORTAL, value: "0", data: launch.data, operation: 0 });
+  const launchJson = join(out, "launch.json");
+  const approveJson = join(out, "approve.json");
+  const builderJson = join(out, "launch.builder.json");
+  refused(toolRun("build-launch", ["--plan", write("plan-nopayout.json", { ...plan, payoutWallet: undefined }), "--salts", saltsJson, "--out", launchJson, ...ackLeft]), /PLAN_FILE/, "build-launch on a plan without the payout wallet (R9-05: step 8 needs it)");
+  refused(toolRun("build-launch", ["--plan", write("plan-fee-is-payout.json", { ...plan, payoutWallet: FEE_WALLET }), "--salts", saltsJson, "--out", launchJson, ...ackLeft]), /PLAN_FILE/, "build-launch on a plan whose payout wallet is the fee wallet (R9-05)");
+  refused(toolRun("build-launch", ["--plan", write("plan-othername.json", { ...plan, name: `${NAME}!` }), "--salts", saltsJson, "--out", launchJson, ...ackLeft]), /SALTS_MISMATCH/, "build-launch with salts mined for another name");
+  const built = toolRun("build-launch", ["--plan", planFile(), "--salts", saltsJson, "--out", launchJson, "--approve-json", approveJson, "--builder-json", builderJson, ...ackLeft]);
+  passes(built, /BUILD-LAUNCH OK/, "build-launch (the proposer)");
+  const measuredLine = built.stdout.split("\n").find((l) => /the launch used \d+ gas with safeTxGas 0/.test(l)) ?? "";
+  log(`   ${measuredLine.trim()}`);
+  const launchT = JSON.parse(readFileSync(launchJson, "utf8"));
+  const launchGas = BigInt(launchT.safeTxGas);
+  for (const signer of ["first", "second"]) passes(toolRun("check-launch", ["--approve", approveJson, "--plan", planFile(), ...ackLeft]), /CHECK-LAUNCH APPROVE OK/, `check-launch --approve, the ${signer} signer (R9-10)`);
+  const approveT = JSON.parse(readFileSync(approveJson, "utf8"));
+  refused(toolRun("check-launch", ["--approve", write("approve-plus-one.json", { ...approveT, data: encodeFunctionData({ abi: ERC20, functionName: "approve", args: [ARC_PORTAL, spend + 1n] }) }), "--plan", planFile(), ...ackLeft]), /APPROVE_WRONG_AMOUNT/, "check-launch --approve on an approval one raw unit above the spend");
+  await safeRun(plainCall(USDC, approveT.data, 0), "approve(Portal, exactly what the launch spends)");
   const supplyAck = (r: SpawnSyncReturns<string>) => /--ack-safe-supply-bps (\d+)/.exec(r.stderr + r.stdout)?.[1];
-  let launchCheck = toolRun("check-launch", ["--tx", launchJson, "--plan", planFile(), ...ackLeft]);
+  const checkJson = join(out, "check-launch-tx.json");
+  let launchCheck = toolRun("check-launch", ["--tx", launchJson, "--plan", planFile(), ...ackLeft, "--json", checkJson]);
   const launchSupply = supplyAck(launchCheck);
   if (launchCheck.status !== 0 && launchSupply) {
     log(`   check-launch asks for --ack-safe-supply-bps ${launchSupply}: the Safe would hold under 70% of the new supply at this turnout. Stated exactly, as an operator would after reading it.`);
-    launchCheck = toolRun("check-launch", ["--tx", launchJson, "--plan", planFile(), ...ackLeft, "--ack-safe-supply-bps", launchSupply]);
+    launchCheck = toolRun("check-launch", ["--tx", launchJson, "--plan", planFile(), ...ackLeft, "--ack-safe-supply-bps", launchSupply, "--json", checkJson]);
   }
-  passes(launchCheck, /safeTxHash/, "check-launch --tx (each signer)");
+  passes(launchCheck, /safeTxHash/, "check-launch --tx on build-launch's launch.json (the first signer)");
   const supplyArgs = launchSupply ? ["--ack-safe-supply-bps", launchSupply] : [];
-  const wrongPayout = await launchParams(SYMBOL, openingBuy, { payout: STRANGER });
-  refused(toolRun("check-launch", ["--tx", write("launch-wrong.json", { to: ARC_PORTAL, value: "0", data: wrongPayout.data, operation: 0 }), "--plan", planFile(), ...ackLeft, ...supplyArgs]), /PAYOUT_NOT_TEAM/, "check-launch on a launch paying a stranger as creator");
+  passes(toolRun("check-launch", ["--tx", builderJson, "--safe-tx-gas", launchGas.toString(), "--plan", planFile(), ...ackLeft, ...supplyArgs]), /CHECK-LAUNCH OK/, "check-launch --tx on build-launch's transaction-builder export with --safe-tx-gas (the second signer)");
+  const params = decodeLaunch(launchT.data);
+  const wrongPayout = launchData({ ...params, payout: { ...params.payout, wallet: STRANGER } });
+  refused(toolRun("check-launch", ["--tx", write("launch-wrong.json", { ...launchT, data: wrongPayout }), "--plan", planFile(), ...ackLeft, ...supplyArgs]), /PAYOUT_NOT_TEAM/, "check-launch on a launch paying a stranger as creator");
+  refused(toolRun("check-launch", ["--tx", write("launch-gas0.json", { ...launchT, safeTxGas: "0" }), "--plan", planFile(), ...ackLeft, ...supplyArgs]), /SAFE_TX_GAS/, "check-launch on the launch with safeTxGas 0 (R9-09)");
   refused(toolRun("check-launch", ["--tx", launchJson, "--plan", write("plan-launch-nomods.json", { ...plan, allowedModules: [] }), ...ackLeft, ...supplyArgs]), /MODULES_NOT_STATED/, "check-launch with a plan stating [] (DD3)");
-  const launched = await safeRun(plainCall(ARC_PORTAL, launch.data, 0), "the launch");
+  const token = getAddress((await client.readContract({ address: ARC_PORTAL, abi: PORTAL, functionName: "predictToken", args: [SAFE, params.tokenSalt, params.name, params.symbol] })) as Address);
+  const launched = await safeRun(plainCall(ARC_PORTAL, launchT.data, 0, launchGas), "the launch, with build-launch's safeTxGas");
+  const launch = { token };
   const held = await bal(launch.token, SAFE);
-  assert(held === launch.curve.tokensOut, "the dev buy isn't the curve's");
+  const curveOut = BigInt(JSON.parse(readFileSync(checkJson, "utf8")).curveTokensOut);
+  assert(held === curveOut, "the dev buy isn't the curve's");
   assert((await bal(USDC, SAFE)) === safeUsdc0, "the Safe's own USDC moved");
+  launchGasUsed = launched.gasUsed;
+  log(`   the launch used ${launched.gasUsed} gas, ${(Number((launched.gasUsed * 10_000n) / ARC_TX_GAS_CAP) / 100).toFixed(2)}% of Arc's ${ARC_TX_GAS_CAP} per-transaction cap (safeTxGas ${launchGas})`);
   log(`   launched ${launch.token}; the Safe holds ${fmt(held, 18)} (${(Number((held * 10_000n) / TOTAL_SUPPLY_NEW) / 100).toFixed(2)}% of supply), exactly the curve; the Safe's own ${fmt(safeUsdc0, 6)} USDC is still there`);
   log("   step 9b: there is none. PRD v1.4 Y4 and X1 removed it (the dev buy goes straight to the Safe, and there is no leftover USDC). Checked above: the opening buy's recipient is the Safe, and the Safe ends with exactly its own USDC.");
 
@@ -601,7 +639,7 @@ async function main() {
     process.exitCode = 2;
     return;
   }
-  console.log(`\nREHEARSAL PASSED at Arc block ${block}: every runbook step through the tools, every pass line printed, and every wrong input refused.${stated.length > 0 ? ` STATED BY HAND, not verified by this run: ${stated.join("; ")}.` : ""} Re-run on launch day: npm run rehearse:live`);
+  console.log(`\nREHEARSAL PASSED at Arc block ${block}: every runbook step through the tools, every pass line printed, and every wrong input refused. The launch used ${launchGasUsed} gas, ${(Number((launchGasUsed * 10_000n) / ARC_TX_GAS_CAP) / 100).toFixed(2)}% of Arc's cap.${stated.length > 0 ? ` STATED BY HAND, not verified by this run: ${stated.join("; ")}.` : ""} Re-run on launch day: npm run rehearse:live`);
 }
 
 main()

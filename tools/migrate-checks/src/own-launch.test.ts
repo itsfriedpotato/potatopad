@@ -282,3 +282,32 @@ test("the planned calldata must name the event's token, byte for byte", () => {
   assertPlannedTokenIsLaunched(encodeFunctionData({ abi, functionName: "depositNewToken", args: [TOKEN, 1n, 1n] }), e.tokenTopic);
   assert.throws(() => assertPlannedTokenIsLaunched(encodeFunctionData({ abi, functionName: "depositNewToken", args: [OTHER, 1n, 1n] }), e.tokenTopic), /PLANNED_TOKEN_MISMATCH/);
 });
+
+// ---- M1.10, R9-35: signed values and refusals no test pinned
+import { keccak256 } from "viem";
+test("R9-35: the launch pool key is the dynamic-fee flag 0x800000 and tick spacing 200, as R-5 rebuilds it", () => {
+  // Written out by hand, not from the module's constants: currency0, currency1, fee, tickSpacing, hooks.
+  const lo = BigInt(USDC) < BigInt(TOKEN) ? USDC : TOKEN;
+  const hi = lo === USDC ? TOKEN : USDC;
+  const w = (x: Address | number) => (typeof x === "number" ? x.toString(16) : x.slice(2).toLowerCase()).padStart(64, "0");
+  const key = (fee: number, spacing: number) => keccak256(`0x${w(lo)}${w(hi)}${w(fee)}${w(spacing)}${w(HOOK)}` as Hex);
+  assert.equal(launchPoolId(TOKEN, USDC, HOOK), key(0x800000, 200));
+  assert.notEqual(launchPoolId(TOKEN, USDC, HOOK), key(0x800000, 60), "spacing 60");
+  assert.notEqual(launchPoolId(TOKEN, USDC, HOOK), key(10_000, 200), "a static fee");
+});
+
+test("R9-35: an undecodable MultiSend call isn't counted as the launch, in the input or in the Safe's own log", () => {
+  const MULTI_SEND_SELECTOR = multiData(leg(PORTAL, LAUNCH_CALL)).slice(0, 10) as Hex;
+  // The multiSend selector over bytes that don't decode as multiSend(bytes).
+  const garbage = `${MULTI_SEND_SELECTOR}${"ff".repeat(40)}` as Hex;
+  refuses(input({ data: exec(MULTI_SEND_TARGET, garbage, 1) }), "NOT_EXECUTED_BY_SAFE");
+  // multiSend(bytes) whose legs run past their own length.
+  const launchLeg = leg(PORTAL, LAUNCH_CALL);
+  const cut = encodeFunctionData({ abi: SAFE_ABI, functionName: "multiSend", args: [launchLeg.slice(0, launchLeg.length - 2) as Hex] });
+  refuses(input({ data: exec(MULTI_SEND_TARGET, cut, 1) }), "NOT_EXECUTED_BY_SAFE");
+  refuses(input({ to: STRANGER, logs: [multisigLog(MULTI_SEND_TARGET, garbage, 1, 1), ...GOOD_LOGS()] }), "NOT_EXECUTED_BY_SAFE");
+});
+
+test("R9-35: a sale that paid 0 of the quote token is refused", () => {
+  assert.throws(() => checkSale(sale({ logs: [paidLog(), swapLog({ amount0: 0n })] })), /Z2 SALE_TX.*paid no quote token/);
+});

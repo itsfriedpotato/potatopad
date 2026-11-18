@@ -39,10 +39,10 @@ test("Y3, Y4: all the USDC, minus exactly the seed and the fee", () => {
   assert.throws(() => checkLaunchTerms(params({ openingBuyQuote: 989_991n }), plan, read()), code("OVERSPEND"));
   assert.throws(() => checkLaunchTerms(params({ openingBuyQuote: 0n }), plan, read()), code("NO_DEV_BUY"));
   // A stranger's dust gets past only as the exact number, and only up to dust.
-  assert.doesNotThrow(() => checkLaunchTerms(params({ openingBuyQuote: 989_989n }), plan, read(), { usdcLeft: 1n }));
+  assert.doesNotThrow(() => checkLaunchTerms(params({ openingBuyQuote: 989_989n }), plan, read({ allowance: 989_999n }), { usdcLeft: 1n }));
   assert.throws(() => checkLaunchTerms(params({ openingBuyQuote: 989_989n }), plan, read(), { usdcLeft: 2n }), code("USDC_LEFT_OVER"));
   // A stranger's gift beyond the sale's money can stay, if stated. Holding back the sale's own money can't.
-  const gift = read({ safeUsdc: 995_000n, allowance: 995_000n, saleProceeds: read().saleProceeds });
+  const gift = read({ safeUsdc: 995_000n, allowance: 990_000n, saleProceeds: read().saleProceeds });
   assert.equal(checkLaunchTerms(params(), plan, { ...gift, safeUsdc: 990_000n + 5_000_000n }, { usdcLeft: 5_000_000n }).left, 5_000_000n);
   const big = read({ safeUsdc: 3_000_000n, allowance: 3_000_000n, saleProceeds: 3_076_923n });
   assert.throws(() => checkLaunchTerms(params({ openingBuyQuote: 1_000_000n - 10n }), plan, big, { usdcLeft: 2_000_000n }), code("USDC_NOT_FROM_SALE"));
@@ -92,7 +92,7 @@ test("each term refuses by its own name", () => {
   assert.doesNotThrow(() => checkLaunchTerms(params({ snipeList: [a(10), a(9)] }), { ...plan, snipeList: [a(9), a(10)] }, read()));
 });
 
-const safeTx = (o: Partial<SafeTx> = {}): SafeTx => ({ to: PORTAL, value: 0n, data: encodeFunctionData({ abi: PORTAL_LAUNCH, functionName: "launch", args: [params()] }), operation: 0, nonce: 5n, safeTxGas: 0n, baseGas: 0n, gasPrice: 0n, gasToken: "0x0000000000000000000000000000000000000000" as Address, refundReceiver: "0x0000000000000000000000000000000000000000", form: "flat", ...o });
+const safeTx = (o: Partial<SafeTx> = {}): SafeTx => ({ to: PORTAL, value: 0n, data: encodeFunctionData({ abi: PORTAL_LAUNCH, functionName: "launch", args: [params()] }), operation: 0, nonce: 5n, safeTxGas: 5_000_000n, baseGas: 0n, gasPrice: 0n, gasToken: "0x0000000000000000000000000000000000000000" as Address, refundReceiver: "0x0000000000000000000000000000000000000000", form: "flat", ...o });
 const ctx = (o: { pin?: Address } = {}) => ({ planPortal: PORTAL, migrationPortal: PORTAL, pin: o.pin === undefined ? PORTAL : o.pin, usdc: USDC, safeNonce: 5n });
 
 test("the call: where it goes, how, and that it reads one way", () => {
@@ -105,7 +105,7 @@ test("the call: where it goes, how, and that it reads one way", () => {
   assert.throws(() => decodeLaunchCall(safeTx({ value: 1n }), ctx()), code("NONZERO_VALUE"));
   assert.throws(() => decodeLaunchCall(safeTx({ gasPrice: 1n }), ctx()), code("REFUND_FIELDS"));
   assert.throws(() => decodeLaunchCall(safeTx({ refundReceiver: a(9) }), ctx()), code("REFUND_FIELDS"));
-  assert.throws(() => decodeLaunchCall(safeTx({ safeTxGas: 1n }), ctx()), code("SAFE_TX_GAS"));
+  assert.throws(() => decodeLaunchCall(safeTx({ safeTxGas: 0n }), ctx()), code("SAFE_TX_GAS"));
   assert.throws(() => decodeLaunchCall(safeTx({ nonce: 6n }), ctx()), code("STALE_NONCE"));
   assert.throws(() => decodeLaunchCall(safeTx({ data: "0xdeadbeef" }), ctx()), code("NOT_LAUNCH"));
   assert.throws(() => decodeLaunchCall(safeTx({ data: `${LAUNCH_SELECTOR}00` as Hex }), ctx()), code("NON_CANONICAL_CALLDATA"));
@@ -215,4 +215,144 @@ test("tools audit round 2, L-2: check-launch's plan refuses a repeated key writt
   const text = JSON.stringify(good).replace('"feeWallet":', `"feeWallet":"${a(0x777)}","\\u0066eeWallet":`);
   assert.equal((JSON.parse(text) as { feeWallet: string }).feeWallet, a(0x500), "JSON.parse keeps the second, escaped one");
   assert.throws(() => parsePlan(text), code("PLAN_FILE"));
+});
+
+// ---- M1.10. New functions are read through the namespace, so a test of one that doesn't exist yet fails on its own, not the file.
+import * as lib from "./check-launch-lib.js";
+const GOOD_PLAN = { name: "K", symbol: "K", payoutWallet: TEAM, feeWallet: a(0x500), migration: a(0x400), migrationDeployTx: ZERO32, safe: SAFE, portal: PORTAL, saleTx: ZERO32, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1", maxLaunchFeeRaw: "1", deadlineWindowSeconds: "60", snipeList: [], allowedModules: [] };
+const lower = (x: Address) => x.toLowerCase();
+/** A mixed-case spelling whose checksum is wrong: the EIP-55 form with one letter's case flipped. */
+const badChecksum = (x: Address) => {
+  const i = [...x].findIndex((ch, k) => k > 1 && /[a-fA-F]/.test(ch));
+  return x.slice(0, i) + (x[i] === x[i].toUpperCase() ? x[i].toLowerCase() : x[i].toUpperCase()) + x.slice(i + 1);
+};
+const MIXED = getAddress("0x3f0fa3bA79E1E58D831cD2d8D0FADeca7cC9aaC1");
+
+test("R9-18: a signed launch's deadline window is at most 3,600 s, as the sale's", () => {
+  assert.equal(lib.MAX_DEADLINE_WINDOW_SECONDS, 3_600n);
+  assert.equal(parsePlan(JSON.stringify({ ...GOOD_PLAN, deadlineWindowSeconds: "3600" })).deadlineWindowSeconds, 3_600n);
+  assert.throws(() => parsePlan(JSON.stringify({ ...GOOD_PLAN, deadlineWindowSeconds: "3601" })), code("PLAN_FILE"));
+});
+
+test("R9-09: the launch's safeTxGas must be stated, and fit Arc's cap: 0 is refused", () => {
+  assert.throws(() => decodeLaunchCall(safeTx({ safeTxGas: 0n }), ctx()), code("SAFE_TX_GAS"), "0");
+  assert.equal(decodeLaunchCall(safeTx({ safeTxGas: 5_000_000n }), ctx()).symbol, "KAI");
+  assert.throws(() => decodeLaunchCall(safeTx({ safeTxGas: 16_777_216n - 400_000n + 1n }), ctx()), code("SAFE_TX_GAS"), "over the cap with the Safe's headroom");
+  assert.equal(decodeLaunchCall(safeTx({ safeTxGas: 16_777_216n - 400_000n }), ctx()).symbol, "KAI");
+  // The fee keeps safeTxGas 0 (outside R9-09).
+  const fee = (o: Partial<SafeTx>): SafeTx => ({ to: USDC, value: 0n, data: feeTransferData(a(0x500), 25n), operation: 0, nonce: 3n, safeTxGas: 0n, baseGas: 0n, gasPrice: 0n, gasToken: a(0), refundReceiver: a(0), form: "flat", ...o });
+  assert.doesNotThrow(() => checkFeeCall(fee({}), { usdc: USDC, feeWallet: a(0x500), fee: 25n, safeNonce: 3n }));
+});
+
+test("R9-10: at the launch, the Portal's allowance is exactly the spend: more is refused too", () => {
+  assert.throws(() => checkLaunchTerms(params(), plan, read({ allowance: 990_001n })), code("ALLOWANCE_NOT_SPEND"));
+  assert.throws(() => checkLaunchTerms(params(), plan, read({ allowance: 2n ** 256n - 1n })), code("ALLOWANCE_NOT_SPEND"), "unlimited");
+  assert.throws(() => checkLaunchTerms(params(), plan, read({ allowance: 989_999n })), code("ALLOWANCE_SHORT"));
+  assert.doesNotThrow(() => checkLaunchTerms(params(), plan, read({ allowance: 990_000n })));
+});
+
+test("R9-10: check-launch --approve: USDC.approve(the Portal, exactly the spend), a plain CALL, the next nonce, safeTxGas 0", () => {
+  const SPEND = 990_000n;
+  const tx = (o: Partial<SafeTx> = {}): SafeTx => ({ to: USDC, value: 0n, data: lib.approveData(PORTAL, SPEND), operation: 0, nonce: 7n, safeTxGas: 0n, baseGas: 0n, gasPrice: 0n, gasToken: a(0), refundReceiver: a(0), form: "flat", ...o });
+  const i = { usdc: USDC, portal: PORTAL, spend: SPEND, safeNonce: 7n };
+  assert.doesNotThrow(() => lib.checkApproveCall(tx(), i));
+  const cases: Array<[Partial<SafeTx>, string]> = [
+    [{ to: a(9) }, "APPROVE_NOT_USDC"],
+    [{ operation: 1 }, "DELEGATECALL"],
+    [{ value: 1n }, "NONZERO_VALUE"],
+    [{ gasPrice: 1n }, "REFUND_FIELDS"],
+    [{ safeTxGas: 1n }, "SAFE_TX_GAS"],
+    [{ nonce: 8n }, "STALE_NONCE"],
+    [{ data: feeTransferData(PORTAL, SPEND) }, "APPROVE_NOT_APPROVE"],
+    [{ data: lib.approveData(a(9), SPEND) }, "APPROVE_WRONG_SPENDER"],
+    [{ data: lib.approveData(PORTAL, SPEND + 1n) }, "APPROVE_WRONG_AMOUNT"],
+    [{ data: lib.approveData(PORTAL, SPEND - 1n) }, "APPROVE_WRONG_AMOUNT"],
+    [{ data: lib.approveData(PORTAL, 2n ** 256n - 1n) }, "APPROVE_WRONG_AMOUNT"],
+    [{ data: `${lib.approveData(PORTAL, SPEND)}00` as Hex }, "NON_CANONICAL_CALLDATA"],
+  ];
+  for (const [o, c] of cases) assert.throws(() => lib.checkApproveCall(tx(o), i), code(c), c);
+});
+
+test("R9-10: the approval's spend is the Safe's USDC less what's stated, and it must be what the sale left after the 2.5%", () => {
+  const proceeds = (990_000n * 10_000n) / 9_750n;
+  assert.equal(lib.approveSpend({ safeUsdc: 990_000n, saleProceeds: proceeds }).spend, 990_000n);
+  assert.equal(lib.approveSpend({ safeUsdc: 995_000n, usdcLeft: 5_000n, saleProceeds: proceeds }).spend, 990_000n);
+  assert.throws(() => lib.approveSpend({ safeUsdc: 990_000n + 2_000_000n, saleProceeds: proceeds }), code("USDC_NOT_FROM_SALE"));
+  assert.throws(() => lib.approveSpend({ safeUsdc: 1n, usdcLeft: 2n, saleProceeds: proceeds }), code("USDC_LEFT_OVER"));
+});
+
+test("R9-05: step 7's plan needs no name, symbol or payout wallet; the fee wallet stays required", () => {
+  const { name: _n, symbol: _s, payoutWallet: _p, ...feeOnly } = GOOD_PLAN;
+  const p = lib.parseFeePlan(JSON.stringify(feeOnly));
+  assert.equal(p.feeWallet, a(0x500));
+  assert.equal(p.name, null);
+  assert.equal(p.payoutWallet, null);
+  assert.equal(lib.parseFeePlan(JSON.stringify(GOOD_PLAN)).payoutWallet, TEAM);
+  const { feeWallet: _f, ...noFee } = feeOnly;
+  assert.throws(() => lib.parseFeePlan(JSON.stringify(noFee)), code("PLAN_FILE"), "no fee wallet");
+  // What is stated is still checked.
+  assert.throws(() => lib.parseFeePlan(JSON.stringify({ ...feeOnly, payoutWallet: a(0x500) })), code("PLAN_FILE"), "fee wallet = payout wallet");
+  assert.throws(() => lib.parseFeePlan(JSON.stringify({ ...feeOnly, payoutWallet: SAFE })), code("PLAN_FILE"), "Z1");
+  assert.throws(() => lib.parseFeePlan(JSON.stringify({ ...feeOnly, name: "" })), code("PLAN_FILE"), "an empty name");
+  // Every step-8 mode still needs all three, and repeats the fee wallet's check.
+  for (const k of ["name", "symbol", "payoutWallet"] as const) {
+    const { [k]: _gone, ...missing } = GOOD_PLAN;
+    assert.throws(() => parsePlan(JSON.stringify(missing)), code("PLAN_FILE"), k);
+  }
+  assert.throws(() => parsePlan(JSON.stringify({ ...GOOD_PLAN, payoutWallet: a(0x500) })), code("PLAN_FILE"), "launch: fee wallet = payout wallet");
+  assert.throws(() => parsePlan(JSON.stringify({ ...GOOD_PLAN, payoutWallet: SAFE })), code("PLAN_FILE"), "launch: Z1");
+});
+
+test("R9-14: a plan symbol with any flag is refused: invisible characters, the old symbol, a quote's", () => {
+  const o = { oldSymbol: "KAIRO", quoteSymbols: ["USDC", "EURC"] };
+  assert.doesNotThrow(() => lib.checkLaunchSymbol("KAIROR", o));
+  for (const s of ["KAIRO​2", "KAIRO 2", "kairo", "ＫＡＩＲＯ", "usdc", "EURC", "K\u{e0041}", ""]) assert.throws(() => lib.checkLaunchSymbol(s, o), code("SYMBOL_FLAGGED"), JSON.stringify(s));
+});
+
+test("R9-35: the step-7 fee's denominator is 10,000 (250 bps)", () => {
+  assert.equal(feeFor(10_000n), 250n);
+  assert.equal(feeFor(39_999n), 999n);
+  assert.equal(feeFor(40_000n), 1_000n);
+  assert.equal(feeFor(31_764_800_000n), 794_120_000n);
+  assert.equal(feeFor(39n), 0n);
+});
+
+test("R9-35: wrong-checksum addresses in the plan's wallets, the snipe list and allowedModules are refused; all-lower-case passes", () => {
+  const withMixed = { ...GOOD_PLAN };
+  for (const k of ["payoutWallet", "feeWallet", "migration", "safe", "portal"] as const) {
+    assert.doesNotThrow(() => parsePlan(JSON.stringify({ ...withMixed, [k]: k === "feeWallet" ? MIXED : withMixed[k] })), k);
+    const value = k === "feeWallet" ? MIXED : MIXED;
+    assert.throws(() => parsePlan(JSON.stringify({ ...withMixed, [k]: badChecksum(value) })), code("PLAN_FILE"), `${k} with a wrong checksum`);
+    if (k !== "safe") assert.doesNotThrow(() => parsePlan(JSON.stringify({ ...withMixed, [k]: k === "feeWallet" ? lower(MIXED) : lower(withMixed[k] as Address) })), `${k} lower-case`);
+  }
+  assert.deepEqual(parsePlan(JSON.stringify({ ...GOOD_PLAN, snipeList: [MIXED] })).snipeList, [MIXED]);
+  assert.throws(() => parsePlan(JSON.stringify({ ...GOOD_PLAN, snipeList: [badChecksum(MIXED)] })), code("PLAN_FILE"), "snipe list");
+  assert.deepEqual(parsePlan(JSON.stringify({ ...GOOD_PLAN, allowedModules: [MIXED] })).allowedModules, [MIXED]);
+  assert.throws(() => parsePlan(JSON.stringify({ ...GOOD_PLAN, allowedModules: [badChecksum(MIXED)] })), (e: unknown) => e instanceof ModulesRefused, "allowedModules");
+});
+
+test("R9-35: a fee transaction moving USDC twice is refused even when each transfer is exactly the fee", () => {
+  const FEE_WALLET = a(0x500);
+  const word = (x: Address) => `0x${x.slice(2).toLowerCase().padStart(64, "0")}` as Hex;
+  const TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef" as Hex;
+  const OK = keccak256(new TextEncoder().encode("ExecutionSuccess(bytes32,uint256)"));
+  const FAIL = keccak256(new TextEncoder().encode("ExecutionFailure(bytes32,uint256)"));
+  const transfer = (logIndex: number) => ({ address: USDC, topics: [TRANSFER, word(SAFE), word(FEE_WALLET)] as Hex[], data: `0x${(25n).toString(16).padStart(64, "0")}` as Hex, logIndex });
+  const ended = (topic: Hex, logIndex: number) => ({ address: SAFE, topics: [topic] as Hex[], data: "0x" as Hex, logIndex });
+  const r = (logs: ReturnType<typeof transfer>[]) => ({ hash: ZERO32, status: "success" as const, blockNumber: 10n, transactionIndex: 1, logs });
+  const i = { safe: SAFE, feeWallet: FEE_WALLET, usdc: USDC, fee: 25n, sale: { blockNumber: 10n, transactionIndex: 0 }, readBlock: 20n };
+  assert.throws(() => checkFeeTransfer(r([transfer(0), transfer(1), ended(OK, 2)]), i), (e: unknown) => e instanceof LaunchRefused && e.code === "FEE_WRONG_AMOUNT" && e.message.includes("2 times"));
+  // R9-35: an ExecutionFailure right after the transfer, and a success later in the same transaction, is a failure.
+  assert.throws(() => checkFeeTransfer(r([transfer(0), ended(FAIL, 1), ended(OK, 2)]), i), code("FEE_EXECUTION"));
+  // A success logged before the transfer belongs to another execution.
+  assert.throws(() => checkFeeTransfer(r([ended(OK, 0), transfer(1)]), i), code("FEE_EXECUTION"));
+});
+
+test("R9-35: each dev-lock field alone is refused, and a dropped snipe origin is refused", () => {
+  for (const devLock of [{ lockBps: 1, firstUnlockAfter: 0, interval: 0, count: 0 }, { lockBps: 0, firstUnlockAfter: 1, interval: 0, count: 0 }, { lockBps: 0, firstUnlockAfter: 0, interval: 1, count: 0 }, { lockBps: 0, firstUnlockAfter: 0, interval: 0, count: 1 }]) assert.throws(() => checkLaunchTerms(params({ devLock }), plan, read()), code("DEV_LOCK"), JSON.stringify(devLock));
+  const listed = { ...plan, snipeList: [a(9), a(10)] };
+  assert.doesNotThrow(() => checkLaunchTerms(params({ snipeList: [a(9), a(10)] }), listed, read()));
+  assert.throws(() => checkLaunchTerms(params({ snipeList: [a(9)] }), listed, read()), code("SNIPE_LIST"), "one dropped");
+  assert.throws(() => checkLaunchTerms(params({ snipeList: [a(9), a(11)] }), listed, read()), code("SNIPE_LIST"), "one swapped");
+  assert.throws(() => checkLaunchTerms(params({ snipeList: [a(9), a(9)] }), listed, read()), code("SNIPE_LIST"), "one repeated in place of another");
 });

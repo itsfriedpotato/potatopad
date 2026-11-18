@@ -2,7 +2,17 @@
  * AA3: the pre-sign check for runbook step 8. It decodes the exact Safe transaction, checks every term against the plan and the
  * read block, then runs it through the Safe's real execTransaction on a local fork. Read-only: every send goes to the local fork.
  *
- *   ARC_RPC_URL=... npx tsx src/check-launch.ts --tx launch.json --plan plan.json [--block N] [--ack-usdc-left <raw>] [--ack-usdc-vs-sale=<signed raw>] [--ack-sale-below-withdrawn <raw>] [--ack-safe-supply-bps N] [--json path]
+ *   ARC_RPC_URL=... npx tsx src/check-launch.ts --tx launch.json --plan plan.json [--block N] [--safe-tx-gas N] [--ack-usdc-left <raw>] [--ack-usdc-vs-sale=<signed raw>] [--ack-sale-below-withdrawn <raw>] [--ack-safe-supply-bps N] [--json path]
+ *
+ * R9-03: build-launch writes launch.json. R9-09: the launch carries safeTxGas, about 1.2x the gas build-launch measured on a fork;
+ * --tx re-measures on its own fork and refuses one under 1.1x that, or 0, or one that doesn't fit Arc's cap. A flat file carries it;
+ * a transaction-builder export can't, so pass it as --safe-tx-gas (what the Safe app's advanced parameters must say). Once signed,
+ * an ExecutionFailure receipt means the launch failed inside and used the nonce: everyone re-signs.
+ *
+ * R9-10, step 8's approval, its own Safe transaction just before the launch: --approve <file> requires USDC.approve(the Portal,
+ * exactly what the launch will spend), checks it like the others and simulates it. --tx then refuses any other allowance.
+ *
+ *   ... src/check-launch.ts --approve approve.json --plan plan.json [--block N] [--ack-usdc-left <raw>] [--ack-usdc-vs-sale=<signed raw>] [--ack-sale-below-withdrawn <raw>]
  *
  * BB2, runbook step 7, before the launch: --fee-expected prints the exact transfer and, with --json, writes it as a flat Safe transaction. --step7 <file> checks a
  * proposed transfer against the plan's fee wallet and the sale's measured proceeds, and simulates it. The bundled sale's signers can't check this, because the
@@ -11,25 +21,29 @@
  *   ... src/check-launch.ts --fee-expected --plan plan.json [--json fee.json]
  *   ... src/check-launch.ts --step7 fee.json --plan plan.json [--block N] [--ack-usdc-left <raw>] [--ack-sale-below-withdrawn <raw>]
  *
- * --tx is a flat { to, value, data, operation, nonce } or a Safe transaction-builder export with one transaction. --plan is below in README.md.
+ * --tx, --approve and --step7 take a flat { to, value, data, operation, nonce, safeTxGas } or a Safe transaction-builder export with one
+ * transaction. --plan is below in README.md. R9-05: --fee-expected and --step7 accept a plan without name, symbol and payoutWallet;
+ * --approve and --tx need all of it, and repeat the fee wallet's checks against the payout wallet.
  *
  * Exit codes: 0 every check passed; 1 bad input or RPC failure; 2 refused, with a named reason; 3 the simulation disagreed.
  * With no ARC_RPC_URL this exits 1: a missing check must not look like a pass.
  */
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { TransactionReceiptNotFoundError, createPublicClient, decodeEventLog, encodeFunctionData, formatUnits, getAddress, http, keccak256, parseAbi, toBytes, type Address, type Hex, type PublicClient } from "viem";
-import { execThroughSafe, ForkFailed, startFork, stopFork } from "./fork-sim.js";
+import { createPublicClient, decodeEventLog, formatUnits, getAddress, http, keccak256, parseAbi, toBytes, type Address, type Hex, type PublicClient } from "viem";
+import { execThroughSafe, ForkFailed, measureThroughSafe, startFork, stopFork } from "./fork-sim.js";
 import { safeMessage, withRetry } from "./lib.js";
 import { openingBuyCurve } from "./launch-curve.js";
-import { checkFeeCall, checkFeeTransfer, checkLaunchSimulation, checkLaunchTerms, checkUsdcBeforeFee, decodeLaunchCall, feeFor, feeTransferData, LaunchRefused, LaunchSimFailed, parsePlan, type LaunchPlan, type LaunchStated } from "./check-launch-lib.js";
+import { approveSpend, checkApproveCall, checkFeeCall, checkFeeTransfer, checkLaunchSimulation, checkLaunchSymbol, checkLaunchTerms, checkUsdcBeforeFee, decodeLaunchCall, feeFor, feeTransferData, LaunchRefused, LaunchSimFailed, parseFeePlan, parsePlan, type FeePlan, type LaunchPlan, type LaunchStated } from "./check-launch-lib.js";
+import { logsOf, readFeePaid, readSale, readSymbolContext } from "./launch-reads.js";
 import { ARC_PORTAL, migrationProblem, migrationSummary } from "./migration-checks.js";
 import { modulesLines, ModulesRefused, requireStatedModules } from "./safe-modules.js";
-import { checkDevBuySpend, checkOwnLaunch, checkSale, checkUnsoldHeld, LAUNCHED_TOPIC, OwnLaunchRefused, PORTAL_EVENTS, type LaunchLog, type LaunchRecord } from "./own-launch.js";
-import { parseSafeTxFile, readSafeTxHash, SAFE_ABI, TxFileRefused } from "./safe-tx.js";
+import { checkDevBuySpend, checkOwnLaunch, LAUNCHED_TOPIC, OwnLaunchRefused, PORTAL_EVENTS, type LaunchRecord } from "./own-launch.js";
+import { ARC_TX_GAS_CAP, parseSafeTxFile, readSafeTxHash, SAFE_ABI, safeExecutionOutcome, safeTxGasProblem, TxFileRefused, type SafeTx } from "./safe-tx.js";
 import { checkHoldingsComplete, MIN_SAFE_SUPPLY_BPS, PlanRefused } from "./step10-plan.js";
 
-const MAX_HEAD_AGE_SECONDS = 600n;
+/** R9-18: the head must be at most a minute old, as --block may lag it by about a minute. */
+const MAX_HEAD_AGE_SECONDS = 60n;
 /** --block may be this far behind the head: about a minute on Arc. */
 const MAX_BLOCKS_BEHIND = 120n;
 const PHASE_WITHDRAWN = 2;
@@ -46,51 +60,18 @@ const ERC20 = parseAbi(["function balanceOf(address) view returns (uint256)", "f
 const HOOK = parseAbi(["function bonded() view returns (bool)"]);
 const POOL_TOKEN0 = parseAbi(["function token0() view returns (address)"]);
 
-const logsOf = (logs: ReadonlyArray<{ address: Address; topics: readonly Hex[]; data: Hex; logIndex: number }>): LaunchLog[] => logs.map((l) => ({ address: l.address, topics: l.topics, data: l.data, logIndex: l.logIndex }));
-
-/** The sale's own Swap log, read the way plan-step10 will read it at step 9. Returns what it paid the Safe, and where it sits on the chain. */
-async function readSale(client: PublicClient, plan: LaunchPlan, block: bigint, sale: { sourcePool: Address; oldToken: Address; quoteToken: Address; withdrawn: bigint; deposited: bigint; ackSold?: bigint }): Promise<{ proceeds: bigint; blockNumber: bigint; transactionIndex: number }> {
-  let receipt;
-  try {
-    receipt = await withRetry(() => client.getTransactionReceipt({ hash: plan.saleTx }));
-  } catch (error) {
-    if (error instanceof TransactionReceiptNotFoundError) throw new OwnLaunchRefused("SALE_TX", `the endpoint has no mined transaction ${plan.saleTx}`);
-    throw error;
-  }
-  if (receipt.blockNumber > block) throw new OwnLaunchRefused("SALE_TX", `the sale's block ${receipt.blockNumber} is past the read block ${block}`);
-  const poolToken0 = await withRetry(() => client.readContract({ address: sale.sourcePool, abi: POOL_TOKEN0, functionName: "token0", blockNumber: block }));
-  const phaseAtSaleBlock = await withRetry(() => client.readContract({ address: plan.migration, abi: MIGRATION, functionName: "phase", blockNumber: receipt.blockNumber }));
-  if (sale.ackSold !== undefined) checkUnsoldHeld(sale.ackSold, await withRetry(() => client.readContract({ address: sale.oldToken, abi: ERC20, functionName: "balanceOf", args: [plan.safe], blockNumber: receipt.blockNumber })), plan.saleTx);
-  const proceeds = checkSale({ hash: plan.saleTx, status: receipt.status, blockNumber: receipt.blockNumber, transactionIndex: receipt.transactionIndex, logs: logsOf(receipt.logs), owner: plan.safe, sourcePool: sale.sourcePool, oldToken: sale.oldToken, quoteToken: sale.quoteToken, poolToken0, withdrawnAmount: sale.withdrawn, totalDeposited: sale.deposited, ackBelowWithdrawn: sale.ackSold, phaseAtSaleBlock, launch: { blockNumber: block + 1n, transactionIndex: 0 } });
-  return { proceeds, blockNumber: receipt.blockNumber, transactionIndex: receipt.transactionIndex };
-}
-
-/** BB2: the fee is read from step 7's own receipt, so no balance can stand in for it, and nothing can state it away. */
-async function readFeePaid(client: PublicClient, plan: LaunchPlan, block: bigint, fee: bigint, sale: { blockNumber: bigint; transactionIndex: number }): Promise<void> {
-  const notPaid = `Step 7 comes first: run --step7, have the Safe execute it, and put that hash in the plan as feeTx`;
-  if (plan.feeTx === null) throw new LaunchRefused("FEE_NOT_PAID", `the plan has no feeTx. ${notPaid}`);
-  const hash = plan.feeTx;
-  let receipt;
-  try {
-    receipt = await withRetry(() => client.getTransactionReceipt({ hash }));
-  } catch (error) {
-    if (error instanceof TransactionReceiptNotFoundError) throw new LaunchRefused("FEE_NOT_PAID", `the endpoint has no mined transaction ${hash}. ${notPaid}`);
-    throw error;
-  }
-  checkFeeTransfer({ hash, status: receipt.status, blockNumber: receipt.blockNumber, transactionIndex: receipt.transactionIndex, logs: logsOf(receipt.logs) }, { safe: plan.safe, feeWallet: plan.feeWallet, usdc: USDC, fee, sale, readBlock: block });
-}
-
 async function main(): Promise<number> {
   // Before parsing, so that a refused flag can't leave an older pass behind.
   process.argv.forEach((arg, i) => {
     const path = arg === "--json" ? process.argv[i + 1] : arg.startsWith("--json=") ? arg.slice("--json=".length) : undefined;
     if (path) rmSync(path, { force: true });
   });
-  const { values } = parseArgs({ options: { tx: { type: "string" }, step7: { type: "string" }, "fee-expected": { type: "boolean" }, plan: { type: "string" }, block: { type: "string" }, "ack-usdc-left": { type: "string" }, "ack-usdc-vs-sale": { type: "string" }, "ack-sale-below-withdrawn": { type: "string" }, "ack-safe-supply-bps": { type: "string" }, json: { type: "string" } } });
+  const { values } = parseArgs({ options: { tx: { type: "string" }, approve: { type: "string" }, step7: { type: "string" }, "fee-expected": { type: "boolean" }, plan: { type: "string" }, block: { type: "string" }, "safe-tx-gas": { type: "string" }, "ack-usdc-left": { type: "string" }, "ack-usdc-vs-sale": { type: "string" }, "ack-sale-below-withdrawn": { type: "string" }, "ack-safe-supply-bps": { type: "string" }, json: { type: "string" } } });
   const url = process.env.ARC_RPC_URL;
   if (!url) throw new Error("ARC_RPC_URL is not set, so nothing was checked. Do not sign");
   if (!values.plan) throw new Error("--plan is required");
-  if ([values.tx !== undefined, values.step7 !== undefined, values["fee-expected"] === true].filter(Boolean).length !== 1) throw new Error("exactly one of --tx, --step7 and --fee-expected is required");
+  if ([values.tx !== undefined, values.approve !== undefined, values.step7 !== undefined, values["fee-expected"] === true].filter(Boolean).length !== 1) throw new Error("exactly one of --tx, --approve, --step7 and --fee-expected is required");
+  if (values["safe-tx-gas"] !== undefined && (values.tx === undefined || !/^\d+$/.test(values["safe-tx-gas"]))) throw new Error("--safe-tx-gas is the launch's (--tx), in digits: the fee and the approval keep 0");
   if (values.block !== undefined && !/^\d+$/.test(values.block)) throw new Error("--block must be digits only");
   const leftText = values["ack-usdc-left"];
   if (leftText !== undefined && !/^\d+$/.test(leftText)) throw new Error("--ack-usdc-left must be whole raw USDC, digits only");
@@ -100,7 +81,10 @@ async function main(): Promise<number> {
   const ackSold = values["ack-sale-below-withdrawn"] === undefined ? undefined : BigInt(values["ack-sale-below-withdrawn"]);
   const ackSupply = values["ack-safe-supply-bps"] === undefined ? undefined : BigInt(values["ack-safe-supply-bps"]);
   const stated: LaunchStated = { usdcLeft: leftText === undefined ? undefined : BigInt(leftText), usdcVsSale: saleText === undefined ? undefined : BigInt(saleText) };
-  const plan = parsePlan(readFileSync(values.plan, "utf8"));
+  // R9-05: step 7 runs before the name, symbol and payout wallet need to be settled; step 8 needs them all.
+  const step8 = values.tx !== undefined || values.approve !== undefined;
+  const planText = readFileSync(values.plan, "utf8");
+  const plan: FeePlan = step8 ? parsePlan(planText) : parseFeePlan(planText);
 
   const client = createPublicClient({ transport: http(url, { retryCount: 0, timeout: 60_000 }) }) as PublicClient;
   const chainId = await withRetry(() => client.getChainId());
@@ -129,7 +113,7 @@ async function main(): Promise<number> {
   const usdcAt = (who: Address) => withRetry(() => client.readContract({ address: USDC, abi: ERC20, functionName: "balanceOf", args: [who], blockNumber: block }));
 
   // ---- step 7, before the launch
-  if (values.tx === undefined) {
+  if (!step8) {
     if (plan.feeTx !== null) throw new LaunchRefused("FEE_TX_RECORDED", `the plan already names ${plan.feeTx} as the fee. Paying it twice would come out of the dev buy`);
     if (stated.usdcVsSale !== undefined || ackSupply !== undefined) throw new Error("--ack-usdc-vs-sale and --ack-safe-supply-bps are about the launch, not step 7");
     const sale = await readSale(client, plan, block, { sourcePool, oldToken, quoteToken, withdrawn, deposited, ackSold });
@@ -180,7 +164,15 @@ async function main(): Promise<number> {
     return 0;
   }
 
-  const tx = parseSafeTxFile(readFileSync(values.tx, "utf8"), { chainId, safe: plan.safe });
+  // ---- step 8: from here the plan is the full one
+  const full = plan as LaunchPlan;
+  if (portalOf(full, migrationPortal) !== null) throw new LaunchRefused("NOT_PORTAL", portalOf(full, migrationPortal)!);
+  // R9-14: a symbol holders could misread is refused before anything is signed, the approval included.
+  checkLaunchSymbol(full.symbol, await readSymbolContext(client, oldToken, USDC, block));
+  if (values.approve !== undefined && ackSupply !== undefined) throw new Error("--ack-safe-supply-bps is about the launch, not the approval");
+  if (values.approve !== undefined) return approveMode(client, full, { chainId, block, head, safeNonce, url, sourcePool, oldToken, quoteToken, withdrawn, deposited, ackSold, stated, leftText, saleText, file: values.approve, json: values.json });
+
+  const tx = withStatedGas(parseSafeTxFile(readFileSync(values.tx!, "utf8"), { chainId, safe: plan.safe }), values["safe-tx-gas"]);
   const p = decodeLaunchCall(tx, { planPortal: plan.portal, migrationPortal, pin: ARC_PORTAL, usdc: USDC, safeNonce });
   const portal = tx.to;
   const pr = <T>(functionName: string, args: readonly unknown[]) => withRetry(() => client.readContract({ address: portal, abi: PORTAL, functionName: functionName as never, args: args as never, blockNumber: block }) as Promise<T>);
@@ -195,16 +187,20 @@ async function main(): Promise<number> {
   await readFeePaid(client, plan, block, feePaid, sale);
 
   const curve = openingBuyCurve({ token, quote: USDC, priceUsd: priceUsed, decimals, seed, openingBuy: p.openingBuyQuote, buyTaxBps: p.buyTaxBps });
-  const math = checkLaunchTerms(p, plan, { safe: plan.safe, priceUsd: priceUsed, safeUsdc, allowance, seed, launchFee, termsHash, isQuoteSymbol, blockTimestamp: readBlock.timestamp, saleProceeds, curveTokensOut: curve.tokensOut, curveUnfilled: curve.unfilled }, stated);
+  const math = checkLaunchTerms(p, full, { safe: plan.safe, priceUsd: priceUsed, safeUsdc, allowance, seed, launchFee, termsHash, isQuoteSymbol, blockTimestamp: readBlock.timestamp, saleProceeds, curveTokensOut: curve.tokensOut, curveUnfilled: curve.unfilled }, stated);
 
   // ---- the exact transaction, from the Safe, at the read block
   const fork = await startFork(url, block, chainId);
+  // R9-09: this signer's own measurement, with safeTxGas 0 as build-launch measured, on a snapshot that's undone.
+  const measured = await measureThroughSafe(fork.rpc, fork.client, plan.safe, tx);
+  if (measured.outcome !== "success") throw new LaunchSimFailed("SIM_REVERTED", `the launch reverted on the fork, in the Safe's real execTransaction (measured with safeTxGas 0, gas used ${measured.gasUsed}). Do not sign`);
+  const gasProblem = safeTxGasProblem(tx.safeTxGas, measured.gasUsed);
+  if (gasProblem) throw new LaunchRefused("SAFE_TX_GAS", `${gasProblem}. Rebuild it with build-launch`);
   const execution = await execThroughSafe(fork.rpc, fork.client, plan.safe, tx);
   const { receipt } = execution;
-  if (receipt.status !== "success") throw new LaunchSimFailed("SIM_REVERTED", `the launch reverted on the fork, in the Safe's real execTransaction (gas used ${receipt.gasUsed}). Do not sign`);
-  const fromSafe = receipt.logs.filter((l) => getAddress(l.address) === plan.safe);
-  const failure = fromSafe.find((l) => l.topics[0] === keccak256(toBytes("ExecutionFailure(bytes32,uint256)")));
-  if (failure) throw new LaunchSimFailed("SIM_SAFE_FAILED", "the Safe logged ExecutionFailure: the outer call succeeded, and the launch inside it failed");
+  const outcome = safeExecutionOutcome(receipt, plan.safe);
+  if (outcome === "reverted") throw new LaunchSimFailed("SIM_REVERTED", `the launch reverted on the fork, in the Safe's real execTransaction with safeTxGas ${tx.safeTxGas} (gas used ${receipt.gasUsed}). Do not sign`);
+  if (outcome === "failed-inside") throw new LaunchSimFailed("SIM_SAFE_FAILED", `the Safe logged ExecutionFailure with safeTxGas ${tx.safeTxGas}: the outer call succeeded, the launch inside it failed, and the nonce would be used. Do not sign`);
   const launchLogs = receipt.logs.filter((l) => getAddress(l.address) === portal && l.topics[0] === LAUNCHED_TOPIC);
   if (launchLogs.length !== 1) throw new LaunchSimFailed("SIM_NOT_ONE_LAUNCH", `the transaction emitted ${launchLogs.length} Launched events from the Portal`);
   const launched = decodeEventLog({ abi: PORTAL_EVENTS, eventName: "Launched", topics: launchLogs[0].topics as [Hex, ...Hex[]], data: launchLogs[0].data, strict: true }).args;
@@ -216,7 +212,7 @@ async function main(): Promise<number> {
   if (simToken !== getAddress(token)) throw new LaunchSimFailed("SIM_HOLDINGS", `the launch created ${simToken}, and predictToken said ${token}`);
   const tok = <T>(functionName: string, args: readonly unknown[] = []) => fork.client.readContract({ address: simToken, abi: ERC20, functionName: functionName as never, args: args as never }) as Promise<T>;
   const [tokensHeld, supply, usdcAfter, bonded, allowanceAfter] = await Promise.all([tok<bigint>("balanceOf", [plan.safe]), tok<bigint>("totalSupply"), fork.client.readContract({ address: USDC, abi: ERC20, functionName: "balanceOf", args: [plan.safe] }), fork.client.readContract({ address: evidence.hook, abi: HOOK, functionName: "bonded" }), fork.client.readContract({ address: USDC, abi: ERC20, functionName: "allowance", args: [plan.safe, portal] })]);
-  checkLaunchSimulation({ launcher: evidence.launcher, creator: evidence.creator, recipient: evidence.openingBuy.recipient, tokensOut: evidence.openingBuy.tokensOut, usdcAfter, tokensHeld, bonded }, { safe: plan.safe, payoutWallet: plan.payoutWallet, minTokensOut: p.minTokensOut, curveTokensOut: curve.tokensOut, dust: math.left });
+  checkLaunchSimulation({ launcher: evidence.launcher, creator: evidence.creator, recipient: evidence.openingBuy.recipient, tokensOut: evidence.openingBuy.tokensOut, usdcAfter, tokensHeld, bonded }, { safe: plan.safe, payoutWallet: full.payoutWallet, minTokensOut: p.minTokensOut, curveTokensOut: curve.tokensOut, dust: math.left });
   // What step 9 will hold this launch to, so that a pass here can't become a refusal there for good.
   if (stated.usdcVsSale === undefined) checkDevBuySpend(saleProceeds, evidence.spent, undefined);
   const shareBps = (tokensHeld * 10_000n) / supply;
@@ -231,7 +227,7 @@ async function main(): Promise<number> {
   console.log(`CHECK-LAUNCH, chain ${chainId}, block ${block}${block === head.number ? " (head)" : ` (${head.number - block} blocks behind the head ${head.number})`}, ${tx.form} file.`);
   for (const line of await migrationSummary({ client, chainId, block, migration: plan.migration })) console.log(line);
   console.log(`\nWHAT YOU ARE SIGNING. Read each line against the plan.`);
-  console.log(`  1. The Safe ${plan.safe} calls launch on the Portal ${portal}, with a CALL and no native value. Safe nonce ${tx.nonce ?? `${safeNonce} (the file names none: this is the Safe's current one)`}. No gas refund.`);
+  console.log(`  1. The Safe ${plan.safe} calls launch on the Portal ${portal}, with a CALL and no native value. Safe nonce ${tx.nonce ?? `${safeNonce} (the file names none: this is the Safe's current one)`}. No gas refund. safeTxGas ${tx.safeTxGas}${tx.form === "tx-builder" ? " (stated with --safe-tx-gas: set exactly this in the Safe app's advanced parameters)" : ""}.`);
   console.log(`  2. It creates a new token, ${JSON.stringify(p.name)}, symbol ${JSON.stringify(p.symbol)}, at ${simToken}. Quote: USDC ${USDC}.`);
   console.log(`  3. The whole buy goes in: ${usd(p.openingBuyQuote)} as the opening buy, ${usd(seed)} seed, ${usd(launchFee)} launch fee. That is ${usd(math.spent)} of the ${usd(safeUsdc)} the Safe holds, so ${usd(math.left)} is left.`);
   console.log(`     The sale paid ${usd(saleProceeds)}. After the 2.5% fee that's ${usd(math.saleAfterFee)}, and the launch spends ${math.saleDifference} raw from that, within $1 unless stated.`);
@@ -246,13 +242,15 @@ async function main(): Promise<number> {
   console.log(`  8. Terms hash ${p.expectedTermsHash}, equal to previewTerms at this block. If any fee, share or price source changes before this lands, the launch reverts and nothing is lost.`);
   console.log(`  9. Limits: maxSeedQuote ${p.maxSeedQuote} (the seed is ${seed}), maxLaunchFee ${p.maxLaunchFee} (the fee is ${launchFee}). Deadline ${p.deadline}, ${hours(p.deadline - readBlock.timestamp)} after this block. It stays executable until then: don't leave it signed.`);
   console.log(` 10. Snipe list: ${p.snipeList.length === 0 ? "empty" : p.snipeList.join(", ")}.`);
-  if (allowance !== math.spent) console.log(`     The Safe approved ${allowance} raw USDC, and ${allowanceAfter} stays approved to the Portal afterwards.`);
+  console.log(`     The Safe approved exactly the ${allowance} raw USDC the launch pulls (R9-10), and ${allowanceAfter} stays approved to the Portal afterwards.`);
   if (stated.usdcLeft !== undefined) console.log(`STATED BY HAND: --ack-usdc-left ${stated.usdcLeft}. Be sure of it.`);
   if (stated.usdcVsSale !== undefined) console.log(`STATED BY HAND: --ack-usdc-vs-sale=${stated.usdcVsSale}. Be sure of it. plan-step10 may need its own statement at step 9.`);
   if (ackSold !== undefined) console.log(`STATED BY HAND: --ack-sale-below-withdrawn ${ackSold}: that much of the withdrawn KAIRO wasn't sold. plan-step10 needs the same at step 9.`);
   if (ackSupply !== undefined) console.log(`STATED BY HAND: --ack-safe-supply-bps ${ackSupply}: the Safe holds that share of the supply. plan-step10 needs the same at step 9.`);
-  console.log(`\nSIMULATED through the Safe's real execTransaction on a local fork at block ${block}, ${execution.signers.length} of its owners approving, gas ${receipt.gasUsed}:`);
-  console.log(`  ok launch succeeded, the Safe logged ExecutionSuccess`);
+  const share = (g: bigint) => `${(Number((g * 10_000n) / ARC_TX_GAS_CAP) / 100).toFixed(2)}% of Arc's ${ARC_TX_GAS_CAP} cap`;
+  console.log(`\nSIMULATED through the Safe's real execTransaction on a local fork at block ${block}, ${execution.signers.length} of its owners approving, gas ${receipt.gasUsed} (${share(receipt.gasUsed)}):`);
+  console.log(`  ok measured with safeTxGas 0: ${measured.gasUsed} gas (${share(measured.gasUsed)}). safeTxGas ${tx.safeTxGas} is ${(Number((tx.safeTxGas * 1000n) / measured.gasUsed) / 1000).toFixed(3)}x that, at least 1.1x and within the cap with the Safe's own headroom`);
+  console.log(`  ok launch succeeded with safeTxGas ${tx.safeTxGas}, the Safe logged ExecutionSuccess`);
   console.log(`  ok Launched.launcher == the Safe, the creator is ${evidence.creator}`);
   console.log(`  ok OpeningBuy recipient == the Safe, output ${evidence.openingBuy.tokensOut} >= minTokensOut ${p.minTokensOut}, and equal to the curve's math`);
   console.log(`  ok the Safe ends with ${usdcAfter} raw USDC, which is the dust stated: ${math.left}`);
@@ -262,8 +260,62 @@ async function main(): Promise<number> {
   console.log(`  to ${tx.to}, value 0, operation 0, safeTxGas ${tx.safeTxGas}`);
   console.log(`  data ${tx.data}`);
   console.log(`  safeTxHash ${safeTxHash} at nonce ${tx.nonce ?? safeNonce}. Compare this with what your wallet shows before you sign.`);
-  if (values.json) writeFileSync(values.json, `${JSON.stringify({ ok: true, readAt: new Date().toISOString(), chainId, block: block.toString(), safe: plan.safe, portal, migration: plan.migration, token: simToken, safeTxHash, nonce: (tx.nonce ?? safeNonce).toString(), openingBuyQuote: p.openingBuyQuote.toString(), spent: math.spent.toString(), minTokensOut: p.minTokensOut.toString(), curveTokensOut: curve.tokensOut.toString(), simulatedTokensOut: evidence.openingBuy.tokensOut.toString(), feeWallet: plan.feeWallet, feeTx: plan.feeTx, fee: feePaid.toString(), statedByHand: { usdcLeft: leftText ?? null, usdcVsSale: saleText ?? null, saleBelowWithdrawn: ackSold?.toString() ?? null, safeSupplyBps: ackSupply?.toString() ?? null } }, null, 2)}\n`);
+  console.log(`  Once executed: an ExecutionFailure receipt means the launch failed inside and the nonce is used. Nothing launched, and these signatures are spent: re-run build-launch and everyone re-signs. A reverted receipt leaves the nonce unused, so the signed launch stays executable until its deadline ${p.deadline}.`);
+  if (values.json) writeFileSync(values.json, `${JSON.stringify({ ok: true, readAt: new Date().toISOString(), chainId, block: block.toString(), safe: plan.safe, portal, migration: plan.migration, token: simToken, safeTxHash, nonce: (tx.nonce ?? safeNonce).toString(), safeTxGas: tx.safeTxGas.toString(), measuredGas: measured.gasUsed.toString(), gasUsed: receipt.gasUsed.toString(), openingBuyQuote: p.openingBuyQuote.toString(), spent: math.spent.toString(), minTokensOut: p.minTokensOut.toString(), curveTokensOut: curve.tokensOut.toString(), simulatedTokensOut: evidence.openingBuy.tokensOut.toString(), feeWallet: plan.feeWallet, feeTx: plan.feeTx, fee: feePaid.toString(), statedByHand: { usdcLeft: leftText ?? null, usdcVsSale: saleText ?? null, saleBelowWithdrawn: ackSold?.toString() ?? null, safeSupplyBps: ackSupply?.toString() ?? null } }, null, 2)}\n`);
   console.log(`\nCHECK-LAUNCH OK.`);
+  return 0;
+}
+
+/** The plan's Portal must be the pin and the migration's. decodeLaunchCall holds the launch's target to the same; the approval's spender too. */
+function portalOf(plan: LaunchPlan, migrationPortal: Address): string | null {
+  if (getAddress(plan.portal) !== ARC_PORTAL) return `the plan's Portal ${plan.portal} isn't Arc's Portal 9 ${ARC_PORTAL}`;
+  if (getAddress(migrationPortal) !== ARC_PORTAL) return `the migration's Portal ${migrationPortal} isn't Arc's Portal 9 ${ARC_PORTAL}`;
+  return null;
+}
+
+/** A transaction-builder export can't carry safeTxGas, so --safe-tx-gas states it; a flat file states its own. */
+function withStatedGas(tx: SafeTx, stated: string | undefined): SafeTx {
+  if (stated === undefined) return tx;
+  if (tx.form === "flat" && tx.safeTxGas !== BigInt(stated)) throw new TxFileRefused("TX_FILE", `the file states safeTxGas ${tx.safeTxGas}, and --safe-tx-gas says ${stated}. A flat file carries its own: drop the flag`);
+  return { ...tx, safeTxGas: BigInt(stated) };
+}
+
+/** R9-10: step 8's approval. USDC.approve(the Portal, exactly what the launch will spend), checked, simulated, and its safeTxHash printed. */
+async function approveMode(client: PublicClient, plan: LaunchPlan, c: { chainId: number; block: bigint; head: { number: bigint }; safeNonce: bigint; url: string; sourcePool: Address; oldToken: Address; quoteToken: Address; withdrawn: bigint; deposited: bigint; ackSold?: bigint; stated: LaunchStated; leftText?: string; saleText?: string; file: string; json?: string }): Promise<number> {
+  const { block, safeNonce } = c;
+  const sale = await readSale(client, plan, block, { sourcePool: c.sourcePool, oldToken: c.oldToken, quoteToken: c.quoteToken, withdrawn: c.withdrawn, deposited: c.deposited, ackSold: c.ackSold });
+  const fee = feeFor(sale.proceeds);
+  await readFeePaid(client, plan, block, fee, sale);
+  const safeUsdc = await withRetry(() => client.readContract({ address: USDC, abi: ERC20, functionName: "balanceOf", args: [plan.safe], blockNumber: block }));
+  const { spend, saleAfterFee, saleDifference } = approveSpend({ safeUsdc, usdcLeft: c.stated.usdcLeft, saleProceeds: sale.proceeds, usdcVsSale: c.stated.usdcVsSale });
+  const tx = parseSafeTxFile(readFileSync(c.file, "utf8"), { chainId: c.chainId, safe: plan.safe });
+  checkApproveCall(tx, { usdc: USDC, portal: ARC_PORTAL, spend, safeNonce });
+  const fork = await startFork(c.url, block, c.chainId);
+  const before = await fork.client.readContract({ address: USDC, abi: ERC20, functionName: "balanceOf", args: [plan.safe] });
+  const execution = await execThroughSafe(fork.rpc, fork.client, plan.safe, tx);
+  if (safeExecutionOutcome(execution.receipt, plan.safe) !== "success") throw new LaunchSimFailed("SIM_REVERTED", `the approval didn't execute on the fork, in the Safe's real execTransaction (gas used ${execution.receipt.gasUsed}). Do not sign`);
+  const [allowanceAfter, after] = await Promise.all([fork.client.readContract({ address: USDC, abi: ERC20, functionName: "allowance", args: [plan.safe, ARC_PORTAL] }), fork.client.readContract({ address: USDC, abi: ERC20, functionName: "balanceOf", args: [plan.safe] })]);
+  if (allowanceAfter !== spend) throw new LaunchSimFailed("SIM_HOLDINGS", `after the approval the Portal may pull ${allowanceAfter} raw USDC from the Safe, and the launch spends ${spend}`);
+  if (after !== before) throw new LaunchSimFailed("SIM_HOLDINGS", `the approval moved USDC: the Safe held ${before} and holds ${after}`);
+  const safeTxHash = await readSafeTxHash(client, plan.safe, tx, tx.nonce ?? safeNonce, block);
+  const usd = (raw: bigint) => `${formatUnits(raw, 6)} USDC (${raw} raw)`;
+  console.log(`CHECK-LAUNCH, STEP 8 APPROVAL, chain ${c.chainId}, block ${block}${block === c.head.number ? " (head)" : ` (${c.head.number - block} blocks behind the head ${c.head.number})`}.`);
+  for (const line of await migrationSummary({ client, chainId: c.chainId, block, migration: plan.migration })) console.log(line);
+  console.log(`\nWHAT YOU ARE SIGNING. Its own Safe transaction, just before the launch, never batched with it.`);
+  console.log(`  1. The Safe ${plan.safe} calls approve on USDC ${USDC}, with a CALL, no native value, safeTxGas 0 and no gas refund. Safe nonce ${tx.nonce ?? `${safeNonce} (the file names none: this is the Safe's current one)`}.`);
+  console.log(`  2. The spender is the Portal ${ARC_PORTAL}, pinned, and the plan's and the migration's.`);
+  console.log(`  3. The amount is exactly what the launch spends: the Safe's ${usd(safeUsdc)}${c.stated.usdcLeft === undefined ? "" : ` less the ${c.stated.usdcLeft} raw stated`} = ${usd(spend)}. The sale paid ${usd(sale.proceeds)}, ${usd(saleAfterFee)} after the 2.5% (paid in ${plan.feeTx}), so the spend is ${saleDifference} raw from that.`);
+  console.log(`  4. check-launch --tx refuses the launch unless the allowance is exactly this (R9-10).`);
+  if (c.stated.usdcLeft !== undefined) console.log(`STATED BY HAND: --ack-usdc-left ${c.stated.usdcLeft}. Be sure of it.`);
+  if (c.stated.usdcVsSale !== undefined) console.log(`STATED BY HAND: --ack-usdc-vs-sale=${c.stated.usdcVsSale}. Be sure of it.`);
+  console.log(`\nSIMULATED through the Safe's real execTransaction on a local fork at block ${block}, ${execution.signers.length} of its owners approving, gas ${execution.receipt.gasUsed}:`);
+  console.log(`  ok the Safe logged ExecutionSuccess, the Portal may pull exactly ${spend} raw, and no USDC moved`);
+  console.log(`\nSAFE TRANSACTION. Nothing has been sent.`);
+  console.log(`  to ${tx.to}, value 0, operation 0, safeTxGas 0`);
+  console.log(`  data ${tx.data}`);
+  console.log(`  safeTxHash ${safeTxHash} at nonce ${tx.nonce ?? safeNonce}. Compare this with what your wallet shows before you sign.`);
+  if (c.json) writeFileSync(c.json, `${JSON.stringify({ ok: true, step: "8-approve", readAt: new Date().toISOString(), chainId: c.chainId, block: block.toString(), safe: plan.safe, portal: ARC_PORTAL, spend: spend.toString(), safeTxHash, nonce: (tx.nonce ?? safeNonce).toString(), statedByHand: { usdcLeft: c.leftText ?? null, usdcVsSale: c.saleText ?? null, saleBelowWithdrawn: c.ackSold?.toString() ?? null } }, null, 2)}\n`);
+  console.log(`\nCHECK-LAUNCH APPROVE OK.`);
   return 0;
 }
 

@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { concatHex, createPublicClient, encodeFunctionData, getAddress, http, type Address, type Hex, type PublicClient, type TransactionReceipt } from "viem";
 import { safeMessage } from "./lib.js";
 import { freePort, scrubbedEnv, startRelay } from "./rpc-relay.js";
-import { SAFE_ABI, type SafeCall } from "./safe-tx.js";
+import { ARC_TX_GAS_CAP, SAFE_ABI, safeExecutionOutcome, type SafeCall } from "./safe-tx.js";
 
 export class ForkFailed extends Error {}
 
@@ -73,7 +73,13 @@ export async function startFork(url: string, block: bigint, chainId: number): Pr
 }
 
 const FUEL = "0x56BC75E2D63100000";
-const EXEC_GAS = "0x1BA8140";
+/** R9-19: every fork transaction is sent with Arc's per-transaction cap, 16,777,216, so nothing passes here that Arc can't mine. */
+export const FORK_TX_GAS = `0x${ARC_TX_GAS_CAP.toString(16)}`;
+
+/** Throws unless a fork receipt's gas is within Arc's cap. A node that let more through would prove a transaction Arc can't mine. */
+export function assertWithinGasCap(receipt: Pick<TransactionReceipt, "gasUsed" | "transactionHash">): void {
+  if (receipt.gasUsed > ARC_TX_GAS_CAP) throw new ForkFailed(`${receipt.transactionHash} used ${receipt.gasUsed} gas on the fork, over Arc's ${ARC_TX_GAS_CAP} per-transaction cap`);
+}
 
 export interface SafeExecution {
   receipt: TransactionReceipt;
@@ -95,9 +101,11 @@ export async function execThroughSafe(rpc: Fork["rpc"], client: PublicClient, sa
   const send = async (from: Address, to: Address, data: Hex) => {
     await rpc("anvil_impersonateAccount", [from]);
     await rpc("anvil_setBalance", [from, FUEL]);
-    const tx = (await rpc("eth_sendTransaction", [{ from, to, data, gas: EXEC_GAS }])) as Hex;
+    const tx = (await rpc("eth_sendTransaction", [{ from, to, data, gas: FORK_TX_GAS }])) as Hex;
     // M1.8: 15 minutes. A launch on a fork of a rate-limited endpoint reads a lot of cold state through the paced relay.
-    return client.waitForTransactionReceipt({ hash: tx, timeout: 900_000 });
+    const receipt = await client.waitForTransactionReceipt({ hash: tx, timeout: 900_000 });
+    assertWithinGasCap(receipt);
+    return receipt;
   };
   for (const owner of signers.slice(0, -1)) {
     const r = await send(owner, safe, encodeFunctionData({ abi: SAFE_ABI, functionName: "approveHash", args: [hash] }));
@@ -108,4 +116,18 @@ export async function execThroughSafe(rpc: Fork["rpc"], client: PublicClient, sa
   const input = encodeFunctionData({ abi: SAFE_ABI, functionName: "execTransaction", args: [c.to, c.value, c.data, c.operation, c.safeTxGas, c.baseGas, c.gasPrice, c.gasToken, c.refundReceiver, signatures] });
   const receipt = await send(sender, safe, input);
   return { receipt, input, from: sender, signers };
+}
+
+/**
+ * R9-09: the gas the Safe's execTransaction of `c` uses on this fork with safeTxGas 0, measured on a snapshot and undone. Both
+ * build-launch (which sets safeTxGas from it) and check-launch --tx (which re-measures before it accepts one) measure this way.
+ */
+export async function measureThroughSafe(rpc: Fork["rpc"], client: PublicClient, safe: Address, c: SafeCall): Promise<{ gasUsed: bigint; outcome: ReturnType<typeof safeExecutionOutcome> }> {
+  const id = (await rpc("evm_snapshot", [])) as Hex;
+  try {
+    const { receipt } = await execThroughSafe(rpc, client, safe, { ...c, safeTxGas: 0n });
+    return { gasUsed: receipt.gasUsed, outcome: safeExecutionOutcome(receipt, safe) };
+  } finally {
+    if ((await rpc("evm_revert", [id])) !== true) throw new ForkFailed("the fork didn't return from the gas measurement");
+  }
 }
