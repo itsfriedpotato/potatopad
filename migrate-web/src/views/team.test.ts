@@ -56,7 +56,7 @@ test("M1.10 R9-18 and R9-20: day 44 is the deadline for withdrawDeposits; after 
 
 test("M1.10: Withdrawn's commands are the new tools' (R9-05 partial plan for step 7, R9-03 build-launch, R9-10 --approve) and state --ack-usdc-left (R9-18)", () => {
   const next = runbook(m({ phase: 2 }), config).next;
-  expect(next).toMatch(/check-launch\.ts --fee-expected --plan plan\.json/);
+  expect(next).toMatch(/check-launch\.ts --fee-expected --plan plan\.json .*--ack-usdc-left /);
   expect(next).toMatch(/check-launch\.ts --step7 fee\.json --plan plan\.json --ack-usdc-left /);
   expect(next).toMatch(/build-launch\.ts .*--plan plan\.json/);
   expect(next).toMatch(/check-launch\.ts --approve approve\.json --plan plan\.json --ack-usdc-left /);

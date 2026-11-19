@@ -327,7 +327,7 @@ v1.8 folds in the operator text of the M1.6 report's §8 (Q6), updated for M1.7 
       npx tsx src/check-launch.ts --tx launch.json --plan plan.json
       ```
       ```json
-      { "name": "...", "symbol": "...", "payoutWallet": "0x.. the KAIRO team's", "feeWallet": "0x.. O3", "feeTx": "0x.. step 7", "migration": "0x..", "migrationDeployTx": "0x..", "safe": "0x..", "portal": "0x..", "saleTx": "0x.. steps 5-6", "slippageMarginBps": 50, "alloc": [10000, 0, 0, 0], "maxSeedQuoteRaw": "1000000", "maxLaunchFeeRaw": "2000000", "deadlineWindowSeconds": "86400", "snipeList": [], "allowedModules": ["0x.. every module enabled on the owner Safe, exactly; [] for none (DD3)"] }
+      { "name": "...", "symbol": "...", "payoutWallet": "0x.. the KAIRO team's", "feeWallet": "0x.. O3", "feeTx": "0x.. step 7", "migration": "0x..", "migrationDeployTx": "0x..", "safe": "0x..", "portal": "0x..", "saleTx": "0x.. steps 5-6", "slippageMarginBps": 50, "alloc": [10000, 0, 0, 0], "maxSeedQuoteRaw": "1000000", "maxLaunchFeeRaw": "2000000", "deadlineWindowSeconds": "3600", "snipeList": [], "allowedModules": ["0x.. every module enabled on the owner Safe, exactly; [] for none (DD3)"] }
       ```
    4. Exit 0 only. Read every line, including that the fee went to the wallet you expect. **(v2.0, R9-28)** The Portal is pinned (DD2) and the tools refuse any other; check the team's wallet with the team.
    5. Compare the printed `safeTxHash` to your wallet's. Sign. **The last signer executes straight away.**
