@@ -171,3 +171,13 @@ On `feat/argus-migrate-m18`, from `b107da57`. Report: `docs/migrate/M1_10_REPORT
   - Round 2: 14 errors, 11 missing, 18 unclear, 1 low.
   - All fixed; the round 2 fixes are not re-audited.
 - Still before any deposit: Q1 (the leaked-key modules), Q11/O14, O3, O4, O12 and R9-19's two Safe web-app tests.
+## 2026-11-19: Argus Migrate M1.10b (M's rulings GG1 to GG7, page audit round 4)
+
+On `feat/argus-migrate-m18`, from `d086e0e7`. Report: `docs/migrate/M1_10_REPORT.md`, section M1.10b.
+
+- **READY TO PUSH.** Round 4 found no High. Its one Medium is fixed with a fail-before test and is unreviewed, so Potato and Andrew should check it in the PR review. Contract sha256 `d2aa158d…fcbb` at the start and the end. Nothing deployed, broadcast or pushed. No key used. Mainnet not read.
+- **Rulings:** GG1, GG2 and GG4 need no change. GG3: `plan-step10` now cites 81.18% to 91.37% at block 31,977,957 (`b5242528`). GG6: the owner Safe's two modules are not an open decision and not a gate, and Q1 is gone from the open items from here on. GG7: ownership as in the hand-off's section 3.
+- **Page audit round 4 (the last):** 0 High, 1 Medium, 7 Low. Round 3's fix (`d4d7df7e`) closes its finding on the page. The Medium: PRD §5 step 4 still said "move before the snapshot". Fixed in `565e8699`, with a test that failed before and passes after. The conditional M-2 was checked against `plan-step10.ts:372-383` and rated Low.
+- **Re-run from clean:** page unit 96, tsc clean, build passed, Playwright 21 of 21 twice with 0 skipped, screenshots kept out of `docs/migrate/ui/`. Tools unit 317.
+- **Hand-off v3.1** for Potato, outside the repo, at `outputs/argus/ARGUS_MIGRATE_HANDOFF_2026-11-19.md`. One doc-audit round: 7 reported; 3 real, fixed; 4 were wrong line reads by the auditor.
+- **Still before any deposit:** Q11, O3, O14, O4, O12 and R9-19's two Safe web-app tests.
