@@ -28,7 +28,7 @@ test("invisible and blank characters are flagged, never stripped", () => {
 test("a symbol that reads as the old one or a quote is flagged after normalisation", () => {
   assert.deepEqual(checkSymbol("KAIRO", opts).flags, ["LOOKS_LIKE_OLD"]);
   assert.deepEqual(checkSymbol("kairo", opts).flags, ["LOOKS_LIKE_OLD"], "case");
-  assert.deepEqual(checkSymbol("ＫＡＩＲＯ", opts).flags, ["LOOKS_LIKE_OLD"], "full width, folded by NFKC");
+  assert.deepEqual(checkSymbol("ＫＡＩＲＯ", opts).flags, ["NON_ASCII", "LOOKS_LIKE_OLD"], "full width, folded by NFKD");
   assert.deepEqual(checkSymbol("KAI​RO", opts).flags, ["FORMAT", "LOOKS_LIKE_OLD"], "an invisible character doesn't hide the match");
   assert.deepEqual(checkSymbol("USDC", opts).flags, ["LOOKS_LIKE_QUOTE"]);
   assert.deepEqual(checkSymbol("usdc", opts).flags, ["LOOKS_LIKE_QUOTE"]);
@@ -44,4 +44,23 @@ test("every flag has a sentence", () => {
 
 test("normaliseSymbol is for comparison only", () => {
   assert.equal(normaliseSymbol("ｋａｉ​ro"), "KAIRO");
+});
+
+test("M1.10 audit (R9-14): lookalike letters, accents, combining marks and punctuation are flagged, and still match the old or quote symbol", () => {
+  const has = (sym: string, ...want: string[]) => {
+    const f = checkSymbol(sym, opts).flags;
+    for (const w of want) assert.ok(f.includes(w as never), `${JSON.stringify(sym)}: ${f.join(",")} lacks ${w}`);
+  };
+  has("КАIRO", "NON_ASCII", "LOOKS_LIKE_OLD"); // Cyrillic К and А
+  has("USDС", "NON_ASCII", "LOOKS_LIKE_QUOTE"); // Cyrillic С
+  has("ΚΑΙΡΟ", "NON_ASCII"); // Greek
+  has("K̵AIRO", "COMBINING", "LOOKS_LIKE_OLD");
+  has("U̶SDC", "COMBINING", "LOOKS_LIKE_QUOTE");
+  has("KAİRO", "NON_ASCII", "LOOKS_LIKE_OLD");
+  has("KAIRÓ", "NON_ASCII", "LOOKS_LIKE_OLD");
+  has("kaıro", "NON_ASCII", "LOOKS_LIKE_OLD"); // dotless i
+  has("U.S.D.C", "LOOKS_LIKE_QUOTE");
+  has("K-A-I-R-O", "LOOKS_LIKE_OLD");
+  assert.deepEqual(checkSymbol("KAIRON2", opts).flags, [], "plain ASCII stays clean");
+  assert.deepEqual(checkSymbol("USDC2", opts).flags, [], "a longer ASCII symbol is not the quote");
 });

@@ -13,7 +13,7 @@ const FILLERS = new Set([0x115f, 0x1160, 0x3164, 0xffa0, 0x2800, 0x17b4, 0x17b5,
 /** Quote symbols a new token must not read as: Arc's stablecoins and the common majors. */
 export const QUOTE_SYMBOLS: readonly string[] = ["USDC", "EURC", "USYC", "USDT", "USD", "DAI", "ETH", "WETH", "BTC", "WBTC"];
 
-export type SymbolFlag = "EMPTY" | "CONTROL" | "FORMAT" | "SEPARATOR" | "TAG" | "FILLER" | "IGNORABLE" | "UNASSIGNED" | "LOOKS_LIKE_OLD" | "LOOKS_LIKE_QUOTE";
+export type SymbolFlag = "EMPTY" | "CONTROL" | "FORMAT" | "SEPARATOR" | "TAG" | "FILLER" | "IGNORABLE" | "UNASSIGNED" | "COMBINING" | "NON_ASCII" | "LOOKS_LIKE_OLD" | "LOOKS_LIKE_QUOTE";
 
 export interface SymbolCheck {
   flags: SymbolFlag[];
@@ -29,7 +29,21 @@ const kindOf = (cp: number, ch: string): SymbolFlag | null => {
   if (/\p{Z}/u.test(ch)) return "SEPARATOR";
   if (/\p{Default_Ignorable_Code_Point}/u.test(ch)) return "IGNORABLE";
   if (/[\p{Cn}\p{Co}\p{Cs}]/u.test(ch)) return "UNASSIGNED";
+  if (/\p{M}/u.test(ch)) return "COMBINING";
   return null;
+};
+
+/**
+ * Letters from other scripts that render as a Latin capital or digit (a subset of Unicode's confusables, UTS #39), folded for
+ * comparison only. Any such letter is also flagged NON_ASCII on its own; this makes the old/quote match fire too.
+ */
+const CONFUSABLE: Record<string, string> = {
+  // Cyrillic
+  "А": "A", "В": "B", "Е": "E", "К": "K", "М": "M", "Н": "H", "О": "O", "Р": "P", "С": "C", "Т": "T", "Х": "X", "У": "Y", "І": "I", "Ј": "J", "Ѕ": "S", "Ү": "Y", "Ԁ": "D", "Ԛ": "Q", "Ԝ": "W", "Ӏ": "I",
+  // Greek
+  "Α": "A", "Β": "B", "Ε": "E", "Ζ": "Z", "Η": "H", "Ι": "I", "Κ": "K", "Μ": "M", "Ν": "N", "Ο": "O", "Ρ": "P", "Τ": "T", "Υ": "Y", "Χ": "X",
+  // Latin lookalikes NFKD leaves alone
+  "ı": "I", "Ø": "O", "Ð": "D", "Đ": "D", "Ł": "L", "Ħ": "H", "Ŧ": "T", "ß": "SS",
 };
 
 /**
@@ -37,9 +51,14 @@ const kindOf = (cp: number, ch: string): SymbolFlag | null => {
  * ONLY to compare against the old and quote symbols, never to display.
  */
 export function normaliseSymbol(s: string): string {
+  // NFKD (compatibility forms fold, accents split off as marks), every flagged character and mark dropped, upper-cased, known
+  // lookalikes folded to Latin, and ASCII punctuation dropped (so U.S.D.C compares as USDC). For comparison only (R9-14, M1.10 audit).
   let out = "";
-  for (const ch of s.normalize("NFKC")) if (kindOf(ch.codePointAt(0)!, ch) === null) out += ch;
-  return out.toUpperCase();
+  for (const ch of s.normalize("NFKD")) if (kindOf(ch.codePointAt(0)!, ch) === null) out += ch;
+  out = out.toUpperCase().normalize("NFKD");
+  let folded = "";
+  for (const ch of out) folded += CONFUSABLE[ch] ?? ch;
+  return folded.replace(/[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]/g, "");
 }
 
 const SENTENCE: Record<SymbolFlag, string> = {
@@ -51,6 +70,8 @@ const SENTENCE: Record<SymbolFlag, string> = {
   FILLER: "it contains a filler character that renders as blank",
   IGNORABLE: "it contains a character that renders as nothing",
   UNASSIGNED: "it contains an unassigned, private-use or broken character",
+  COMBINING: "it contains a combining mark, which draws over the letter before it",
+  NON_ASCII: "it contains a letter outside plain ASCII, which may look like a different letter (for example Cyrillic А for Latin A)",
   LOOKS_LIKE_OLD: "it reads as the old token's symbol",
   LOOKS_LIKE_QUOTE: "it reads as a quote token's symbol",
 };
@@ -62,6 +83,7 @@ export function checkSymbol(symbol: string, opts: { oldSymbol: string; quoteSymb
   for (const ch of symbol) {
     const k = kindOf(ch.codePointAt(0)!, ch);
     if (k !== null) flags.add(k);
+    else if (ch.codePointAt(0)! > 0x7e) flags.add("NON_ASCII");
   }
   const n = normaliseSymbol(symbol);
   if (n.length > 0 && n === normaliseSymbol(opts.oldSymbol)) flags.add("LOOKS_LIKE_OLD");
