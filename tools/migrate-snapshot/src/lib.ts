@@ -53,7 +53,13 @@ export function checkedBatchFetch(inner: (input: string | URL | Request, init?: 
       throw new Error("BATCH_IDS: the batch answer isn't JSON");
     }
     const want = sent.map((r: { id?: unknown }) => r.id);
-    if (!Array.isArray(got)) throw new Error("BATCH_IDS: a batch request was answered with a single object");
+    if (!Array.isArray(got)) {
+      // A whole-batch error object (for example {"id":null,"error":{"code":-32005,"message":"rate limit exceeded"}}) goes back to
+      // viem untouched, so its error, a rate limit included, is classed as it would be without this check (audit round 2, L-2).
+      // It carries no result, so it can't hand a value to the wrong caller.
+      if (got && typeof got === "object" && "error" in got && !("result" in got)) return new Response(text, { status: response.status, statusText: response.statusText, headers: response.headers });
+      throw new Error("BATCH_IDS: a batch request was answered with a single object");
+    }
     const ids = got.map((r: { id?: unknown }) => (r && typeof r === "object" ? (r as { id?: unknown }).id : undefined));
     const key = (v: unknown) => JSON.stringify(v);
     const wanted = new Set(want.map(key));

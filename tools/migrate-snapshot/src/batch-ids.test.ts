@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createPublicClient, http, type PublicClient } from "viem";
-import { checkedBatchFetch } from "./lib.js";
+import { checkedBatchFetch, isRateLimit } from "./lib.js";
 
 /** A fake endpoint answering eth_chainId batches, with `mangle` applied to the answer array. */
 const fake = (mangle: (a: Array<{ jsonrpc: string; id: unknown; result: string }>) => unknown) =>
@@ -38,4 +38,12 @@ test("M1.10 audit (R9-25): a batch answer with shifted, repeated, missing or nul
     } else assert.doesNotMatch(plain.message, /BATCH_IDS/, name);
   }
   assert.ok(misassigned >= 1, `the unchecked transport handed out ${misassigned} batches by position`);
+});
+
+test("M1.10 audit round 2 (L-2): a whole-batch rate-limit error still reads as a rate limit through the id check, so withRetry waits it out", async () => {
+  const limited = async (): Promise<Response> =>
+    new Response(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32005, message: "rate limit exceeded" } }), { status: 200, headers: { "content-type": "application/json" } });
+  const e = await three(checkedBatchFetch(limited)).then(() => null, (x: unknown) => x);
+  assert.ok(e !== null, "it must not resolve");
+  assert.equal(isRateLimit(e), true);
 });
