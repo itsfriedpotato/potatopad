@@ -7,7 +7,7 @@ import { TICK_MS, isRateLimited, nextTickMs, verifyRound } from "../lib/poll";
 import { multicallProblem, takeRateLimited } from "../lib/arc";
 import { LP_CREDIT_WARNING, USDC_FLOW_WARNING, byHandWarning, deadlineDay, withdrawDeadlineText, withdrawDeadlineWarning } from "../lib/wording";
 import { newSymbolCheck, newTokenLabel, revealSymbol } from "../lib/token-label";
-import { CONTRACT_HOLDER_WARNING, isContractHolder } from "../lib/contract-holder";
+import { contractHolderWarning, isContractHolder } from "../lib/contract-holder";
 import { ContractHolder } from "./ContractHolder";
 import type { PageConfig } from "../config";
 import { ERC20_ABI, MIGRATION_ABI, PHASE, PHASES } from "../lib/abi";
@@ -328,7 +328,7 @@ function Warnings({ m, config }: { m: MigrationState; config: PageConfig }) {
         <li>A 2.5% fee is taken from the USDC the sale recovers.</li>
         <li data-testid="usdc-flow">{USDC_FLOW_WARNING}</li>
         <li data-testid="lp-credit">{LP_CREDIT_WARNING}</li>
-        <li data-testid="contract-holders">{CONTRACT_HOLDER_WARNING}</li>
+        <li data-testid="contract-holders">{contractHolderWarning(m.snapshotBlock, m.old.symbol)}</li>
         <li>Unclaimed new tokens burn {(Number(m.claimDuration) / 86_400).toString()} days after claims open ({m.burnAt === 0n ? "the date is set when the new token is deposited" : utc(m.burnAt)}).</li>
         <li>From the Safe's withdrawal until it deposits the new token, the Portal 9 admin Safe holds the depositors' value. Nothing on chain forces that deposit (AR-1).</li>
         <li data-testid="withdraw-deadline-warning">{withdrawDeadlineWarning(day, staleOpens === null ? null : utc(staleOpens))}</li>

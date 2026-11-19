@@ -299,7 +299,7 @@ test("Open: the contract-holder panel's approve and deposit calldata, submitted 
   await serveSnapshot(page, sc.snapshot);
   await page.goto(servers().open);
   await expect(page.getByTestId("phase")).toHaveText("Open");
-  await expect(page.getByTestId("contract-holders")).toContainText("key-held address");
+  await expect(page.getByTestId("contract-holders")).toContainText("Do not move");
   await page.getByTestId("contract-holder-address").fill(holder.toLowerCase());
   await page.getByTestId("contract-holder-show").click();
   await expect(page.getByTestId("contract-holder-kind")).toContainText("key-held");

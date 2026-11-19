@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import { getAddress, isAddress, type Address, type Hex, type PublicClient } from "viem";
 import type { PageConfig } from "../config";
 import { ERC20_ABI, MIGRATION_ABI, PHASE } from "../lib/abi";
-import { CONTRACT_HOLDER_WARNING, contractHolderCalls, holderKind, type ContractHolderCalls, type HolderKind } from "../lib/contract-holder";
+import { contractHolderWarning, contractHolderCalls, holderKind, type ContractHolderCalls, type HolderKind } from "../lib/contract-holder";
 import { explainError } from "../lib/errors";
 import { amount as fmt, parseAmount } from "../lib/format";
 import type { MigrationState } from "../lib/reads";
@@ -44,9 +44,11 @@ const KIND_TEXT: Record<HolderKind, string> = {
  * The calls the panel offers, or why it offers none. M1.10 audit: an owner problem (the page's owner-only verdict, such as a pending
  * owner who could accept ownership and withdraw the deposits) offers no calls at all, exactly as the page's own buttons offer none.
  */
-export function contractHolderOffer(o: { ownerProblem: string | null; eligibility: ReturnType<typeof checkEligibility> | null; looked: Looked | null; amountText: string; migration: Address; oldToken: Address; decimals: number }): { calls: ContractHolderCalls | null; problem: string | null } {
+export function contractHolderOffer(o: { depositOpen: boolean; ownerProblem: string | null; eligibility: ReturnType<typeof checkEligibility> | null; looked: Looked | null; amountText: string; migration: Address; oldToken: Address; decimals: number }): { calls: ContractHolderCalls | null; problem: string | null } {
   if (!o.looked || o.eligibility?.kind !== "eligible") return { calls: null, problem: null };
   if (o.ownerProblem) return { calls: null, problem: `No calls: deposits are not offered while this stands: ${o.ownerProblem}` };
+  // M1.10 audit round 2 (L-1): the calls only while deposits are open; any other time they revert, and a lone approve would dangle.
+  if (!o.depositOpen) return { calls: null, problem: "No calls: the deposit window isn't open, so a deposit would revert." };
   const e = o.eligibility;
   const room = e.snapshotBalance - o.looked.deposited;
   const parsed = o.amountText.trim() === "" ? room : parseAmount(o.amountText, o.decimals);
@@ -99,12 +101,12 @@ export function ContractHolder({ m, config, read, snapshotText, snapshotError, c
   const eligibility = useMemo(() => (looked && snapshotText !== null ? checkEligibility(snapshotText, { chainId: m.chainId, merkleRoot: m.merkleRoot, snapshotBlock: m.snapshotBlock, oldToken: m.oldToken }, looked.holder) : null), [looked, snapshotText, m.chainId, m.merkleRoot, m.snapshotBlock, m.oldToken]);
   const depositOpen = m.phase === PHASE.Open && m.now < m.depositEnd;
 
-  const { calls, problem: amountProblem } = contractHolderOffer({ ownerProblem, eligibility, looked, amountText, migration: config.migration, oldToken: m.oldToken, decimals: m.old.decimals });
+  const { calls, problem: amountProblem } = contractHolderOffer({ depositOpen, ownerProblem, eligibility, looked, amountText, migration: config.migration, oldToken: m.oldToken, decimals: m.old.decimals });
 
   return (
     <section data-testid="contract-holder">
       <h2>Holding {m.old.symbol} in a Safe or a smart account?</h2>
-      <p className="warn" data-testid="contract-holder-warning">{CONTRACT_HOLDER_WARNING}</p>
+      <p className="warn" data-testid="contract-holder-warning">{contractHolderWarning(m.snapshotBlock, m.old.symbol)}</p>
       <p className="muted">
         Type the holding address to see its snapshot entry and the two calls its own wallet would submit. This panel is read-only: it builds no transaction, asks no wallet and signs nothing.
       </p>
@@ -139,7 +141,7 @@ export function ContractHolder({ m, config, read, snapshotText, snapshotError, c
               <p className="muted">The leaf is OpenZeppelin's standard leaf, keccak256(keccak256(abi.encode(address, snapshotBalance))), and the proof verifies against the migration's on-chain root {m.merkleRoot}.</p>
               <pre className="mono calldata" data-testid="contract-holder-leaf">{standardLeaf(looked.holder, eligibility.snapshotBalance)}</pre>
               <pre className="mono calldata" data-testid="contract-holder-proof">{JSON.stringify(eligibility.proof, null, 1)}</pre>
-              {!depositOpen && <p className="warn" data-testid="contract-holder-closed">The deposit window isn't open, so a deposit would revert now. These calls only work while deposits are open.</p>}
+              {!depositOpen && <p className="warn" data-testid="contract-holder-closed">The deposit window isn't open, so a deposit would revert now. No calls are shown outside it.</p>}
               <label>
                 Amount to deposit ({m.old.symbol}, blank for everything it can still deposit)
                 <input data-testid="contract-holder-amount" value={amountText} onChange={(e) => setAmountText(e.target.value)} />

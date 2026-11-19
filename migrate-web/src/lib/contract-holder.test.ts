@@ -67,3 +67,12 @@ test("R9-16: the contract-holder warning says to move KAIRO to a key-held addres
   expect(ch.CONTRACT_HOLDER_WARNING).toMatch(/before the snapshot/);
   expect(ch.CONTRACT_HOLDER_WARNING).toMatch(/Safe.*ERC-4337/);
 });
+
+test("M1.10 audit round 2 (M-1): once the snapshot block is set, the page says not to move the tokens, and never to move them before a snapshot already taken", () => {
+  const after = ch.contractHolderWarning(31_926_000n, "KAIRO");
+  expect(after).toMatch(/snapshot was taken at block 31926000/);
+  expect(after).toMatch(/Do not move KAIRO/);
+  expect(after).not.toMatch(/move it to a key-held address/);
+  expect(after).not.toMatch(/before the snapshot/);
+  expect(ch.contractHolderWarning(0n)).toBe(ch.CONTRACT_HOLDER_WARNING);
+});
