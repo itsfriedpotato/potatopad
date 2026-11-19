@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 import { decodeAbiParameters, getAddress, encodeAbiParameters, keccak256, parseAbiParameters, toFunctionSelector, type Address, type Hex } from "viem";
 import { hashPair, proofVerifies, standardRoot } from "@tools/open-check-lib.js";
@@ -79,4 +82,17 @@ test("M1.10 audit round 2 (M-1): once the snapshot block is set, the page says n
   expect(created).toMatch(/already been taken/);
   expect(created).toMatch(/Do not move KAIRO/);
   expect(created).not.toMatch(/move it to a key-held address|before the snapshot/);
+});
+
+test("M1.10b audit round 4 (M-1): the PRD's step 4 announcement, made after the snapshot, never says to move KAIRO before the snapshot", () => {
+  const prd = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../../docs/migrate/ARGUS_MIGRATE_PRD_FINAL_v2.0_2026-11-18.md"), "utf8");
+  const start = prd.indexOf("\n4. **Announce:**");
+  const end = prd.indexOf("\n5-6. ", start);
+  expect(start).toBeGreaterThan(0);
+  expect(end).toBeGreaterThan(start);
+  const step4 = prd.slice(start, end);
+  const r916 = step4.split("\n").filter((l) => l.includes("R9-16"));
+  expect(r916.length).toBe(1);
+  expect(r916[0]).not.toMatch(/before the snapshot|move its KAIRO to a key-held/);
+  expect(r916[0]).toMatch(/must not move its KAIRO away from the address that held it at the snapshot block/);
 });

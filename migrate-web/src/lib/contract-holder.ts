@@ -8,7 +8,7 @@ import { encodeFunctionData, getAddress, type Address, type Hex } from "viem";
 import { standardLeaf } from "@tools/open-check-lib.js";
 import { ERC20_ABI, MIGRATION_ABI } from "./abi";
 
-/** The warning, also used in the docs (PRD §5 step 4, R9-16). */
+/** The pre-snapshot notice, for the docs only (PRD §5 step 0, R9-16); the page never shows it (M1.10b, audit round 4 M-1). */
 export const CONTRACT_HOLDER_WARNING =
   "If your KAIRO is held by a contract (a Safe, an ERC-4337 smart account, an escrow or any other contract), move it to a key-held address, an ordinary wallet whose key you hold, before the snapshot. This page can only send from a key-held wallet. A contract that holds KAIRO at the snapshot can still deposit, but only by submitting the two calls this page shows through its own wallet, during the deposit window.";
 

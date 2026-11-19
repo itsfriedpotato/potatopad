@@ -273,7 +273,7 @@ v1.8 folds in the operator text of the M1.6 report's §8 (Q6), updated for M1.7 
    - non-depositors keep far less, and a late claim pays your KAIRO's market value minus 25%;
    - the 2.5% fee, and **(v2.0, R9-29)** where else depositors' USDC goes: the dev buy's 1% buy tax ($135 to $310), the seed (0.01 USDC, burned) and the launch fee (0 today); with `alloc` `[10000, 0, 0, 0]` the creator lane of every future tax goes to the KAIRO team's payout wallet for as long as the token trades;
    - **(v2.0, R9-24)** LPs of the prediction-market AMM and the five fixed-product market makers get no credit (§3);
-   - **(v2.0, R9-16)** a contract holder (a Safe, an ERC-4337 account, an escrow) must move its KAIRO to a key-held address before the snapshot, or deposit through the page's read-only calldata panel from its own wallet;
+   - **(v2.0, R9-16)** a contract holder (a Safe, an ERC-4337 account, an escrow) must not move its KAIRO away from the address that held it at the snapshot block, and deposits through the page's read-only calldata panel from its own wallet (M1.10b, audit round 4 M-1: this announcement comes after the snapshot; the earlier notice to contract holders is step 0's);
    - **(v2.0, R9-18)** a late claim pays 3/4 of doing the same two swaps by hand;
    - **(v2.0, R9-05)** if the new token's details aren't settled when the sale runs, that the launch is pending them;
    - **(v2.0, R9-30)** the migration address and the page's build hash, on the Argus site and X;
