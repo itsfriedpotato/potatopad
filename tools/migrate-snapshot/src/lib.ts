@@ -28,6 +28,45 @@ export interface TransferLike {
 }
 
 export class ReplayError extends Error {}
+
+/**
+ * M1.10 audit (R9-25): a fetch for viem's batch transport that refuses a JSON-RPC batch answer whose ids aren't exactly the
+ * request's, each once. viem sorts a batch's answers by id and hands them out by POSITION, so an endpoint (or a proxy that splits
+ * and reassembles batches) that relabels, drops, repeats or nulls an id would give one position's value to another owner. A
+ * refused answer is an endpoint failure: withRetry retries it and then stops the run. Single (non-array) requests pass through.
+ */
+export function checkedBatchFetch(inner: (input: string | URL | Request, init?: RequestInit) => Promise<Response> = fetch) {
+  return async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const response = await inner(input, init);
+    let sent: unknown;
+    try {
+      sent = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    } catch {
+      return response;
+    }
+    if (!Array.isArray(sent) || !response.ok) return response;
+    const text = await response.text();
+    let got: unknown;
+    try {
+      got = JSON.parse(text);
+    } catch {
+      throw new Error("BATCH_IDS: the batch answer isn't JSON");
+    }
+    const want = sent.map((r: { id?: unknown }) => r.id);
+    if (!Array.isArray(got)) throw new Error("BATCH_IDS: a batch request was answered with a single object");
+    const ids = got.map((r: { id?: unknown }) => (r && typeof r === "object" ? (r as { id?: unknown }).id : undefined));
+    const key = (v: unknown) => JSON.stringify(v);
+    const wanted = new Set(want.map(key));
+    const seen = new Set<string>();
+    for (const id of ids) {
+      const k = key(id);
+      if (id === null || id === undefined || !wanted.has(k) || seen.has(k)) throw new Error(`BATCH_IDS: the batch answer has id ${k}, which isn't one of the request's ids exactly once`);
+      seen.add(k);
+    }
+    if (seen.size !== wanted.size) throw new Error(`BATCH_IDS: the batch answer has ${seen.size} of the request's ${wanted.size} ids`);
+    return new Response(text, { status: response.status, statusText: response.statusText, headers: response.headers });
+  };
+}
 /** Exit 3: the replay disagrees with the chain's own numbers. */
 export class SelfCheckError extends Error {}
 /** Exit 4: the replay is sound, and a person must decide something before a root can exist. */

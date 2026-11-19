@@ -61,6 +61,7 @@ import {
   readExclusions,
   reconcileWithChain,
   ReplayError,
+  checkedBatchFetch,
   safeMessage,
   SelfCheckError,
   tokenIdsForMints,
@@ -186,6 +187,8 @@ async function scanPool(a: { client: PublicClient; batchClient: PublicClient; mc
     // (0xb29ef23c... and 0x48af604f..., both returned at once when asked again). A receipt gets 8 attempts over about 2 minutes; past
     // that the run still stops, it never goes on without the receipt.
     const r = await withRetry(`receipt ${hash}`, () => batchClient.getTransactionReceipt({ hash }), 8, 1_000);
+    // M1.10 audit: the receipt must be the one asked for, whatever the batch did.
+    if (r.transactionHash.toLowerCase() !== hash.toLowerCase()) throw new ReplayError(`asked for receipt ${hash} and got ${r.transactionHash}`);
     receipts.set(
       hash,
       r.logs
@@ -264,7 +267,7 @@ async function main(): Promise<void> {
 
   const client = createPublicClient({ transport: http(rpcUrl, { retryCount: 0, timeout: 60_000 }) }) as PublicClient;
   // R9-25: the same endpoint, with calls made together sent as one JSON-RPC batch (inBatches and fetchRangesBatched bound how many).
-  const batchClient = createPublicClient({ transport: http(rpcUrl, { retryCount: 0, timeout: 120_000, batch: { batchSize: RPC_BATCH, wait: 0 } }) }) as PublicClient;
+  const batchClient = createPublicClient({ transport: http(rpcUrl, { retryCount: 0, timeout: 120_000, batch: { batchSize: RPC_BATCH, wait: 0 }, fetchFn: checkedBatchFetch() }) }) as PublicClient;
   const latest = await withRetry("getBlockNumber", () => client.getBlockNumber());
   if (snapshotBlock > latest) fail(1, `snapshot block ${snapshotBlock} is beyond the chain head ${latest}`);
 
