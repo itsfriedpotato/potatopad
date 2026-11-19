@@ -353,6 +353,9 @@ function saleDifferenceFor(spent: bigint, saleProceeds: bigint, usdcVsSale: bigi
   const saleAfterFee = saleProceeds - feeOf(saleProceeds, feeBps);
   const feeText = feeBps === 0n ? "with the fee waived (feeBps 0)" : `after the ${feePercent(feeBps)} fee (${feeBps} bps)`;
   const saleDifference = spent - saleAfterFee;
+  // Tools audit round 2, M-1 and L-1: the fee is locked (HH1), so the launch never takes less than the sale less exactly that fee. Below it,
+  // more than the announced fee has left the Safe: no dust and no --ack-usdc-vs-sale gets past that. Above it is other money, stated as before.
+  if (saleDifference < 0n) throw new LaunchRefused("USDC_NOT_FROM_SALE", `the sale paid ${saleProceeds} raw USDC, which leaves ${saleAfterFee} ${feeText}, and the launch would spend ${spent}: ${-saleDifference} short. More than the plan's fee has left the Safe since the sale. Nothing states this away: find it, and put it back before step 8`);
   const abs = saleDifference < 0n ? -saleDifference : saleDifference;
   if (usdcVsSale !== undefined ? usdcVsSale !== saleDifference : abs > SALE_DUST_RAW) throw new LaunchRefused("USDC_NOT_FROM_SALE", `the sale paid ${saleProceeds} raw USDC, which leaves ${saleAfterFee} ${feeText}, and the launch would spend ${spent}: ${saleDifference} from that. Above it, ${feeBps === 0n ? "" : "the fee hasn't gone out (step 7), or "}the Safe holds other money, and the launch would sweep it into the dev buy. Below it, some of the sale's money went elsewhere. Find out which. If this is really right, work out the exact difference and state it with --ack-usdc-vs-sale`);
   return { saleAfterFee, saleDifference };

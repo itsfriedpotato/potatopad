@@ -397,6 +397,12 @@ async function main() {
     refused(tool("check-launch", ["--tx", l.file, "--plan", write(waivedPlan()), "--announced-fee-bps", "250"]), "FEE_CHANGED", "a plan edited from the announced 2.5% to waived");
     refused(tool("bundle-sell", bundleArgs(["--plan", write(planObject()), "--announced-fee-bps", "0"])), "FEE_CHANGED", "bundle-sell, announced waived, plan 2.5%");
     refused(tool("bundle-sell", bundleArgs(["--plan", write(planObject())]), { noAnnounce: true }), "FEE_NOT_ANNOUNCED", "bundle-sell without it");
+    // Tools audit round 2, L-4: build-launch and plan-step10 too, end to end.
+    refused(tool("build-launch", ["--plan", write(planObject()), "--salts", write({}), "--out", join(tmp, "x.json"), "--announced-fee-bps", "500"]), "FEE_CHANGED", "build-launch");
+    refused(tool("build-launch", ["--plan", write(planObject()), "--salts", write({}), "--out", join(tmp, "x.json")], { noAnnounce: true }), "FEE_NOT_ANNOUNCED", "build-launch without it");
+    const p10 = ["--migration", mig, "--new-token", USDC, "--new-tokens-held", "1", "--safe", safe, "--portal", portal, "--migration-deploy-tx", deployTx, "--sale-tx", sale.transactionHash, "--launch-tx", sale.transactionHash, "--plan", write(planObject())];
+    refused(tool("plan-step10", [...p10, "--announced-fee-bps", "0"]), "FEE_CHANGED", "plan-step10");
+    refused(tool("plan-step10", p10, { noAnnounce: true }), "FEE_NOT_ANNOUNCED", "plan-step10 without it");
   });
 
   await scenario("HH1-7 (tools audit round 1, M-1) waived: a USDC transfer out after the sale is stated exactly and the Safe made whole, and only then does the launch pass", async () => {
@@ -413,7 +419,7 @@ async function main() {
     refused(tool("check-launch", ["--tx", whole.file, "--plan", write(waivedPlan())]), "FEE_WAIVED_USDC_OUT", "made whole, the transfer still unstated");
     const passed = tool("check-launch", ["--tx", whole.file, "--plan", write(waivedPlan()), "--ack-usdc-out", `${out}:5000000`]);
     assert(passed.status === 0 && passed.stdout.includes(`STATED BY HAND: --ack-usdc-out ${out}:5000000`), `made whole and stated: exit ${passed.status}, ${passed.stderr.slice(0, 300)}`);
-    refused(tool("check-launch", ["--tx", whole.file, "--plan", write(planObject({ feeTx: out })), "--ack-usdc-out", `${out}:5000000`]), "FEE_", "--ack-usdc-out under a paid plan");
+    refused(tool("check-launch", ["--tx", whole.file, "--plan", write(planObject({ feeTx: out })), "--ack-usdc-out", `${out}:5000000`]), "FEE_WAIVED_USDC_OUT", "--ack-usdc-out under a paid plan");
     const landed = await r.safeCall(safe, plain(portal, whole.data, 0, 0n, whole.safeTxGas));
     const step9 = async (extra: string[]) => tool("plan-step10", ["--migration", mig, "--new-token", whole.token, "--new-tokens-held", (await balance(whole.token, safe)).toString(), "--safe", safe, "--portal", portal, "--migration-deploy-tx", deployTx, "--sale-tx", sale.transactionHash, "--launch-tx", landed.transactionHash, "--plan", write(waivedPlan()), ...extra]);
     refused(await step9([]), "FEE_WAIVED_USDC_OUT", "plan-step10, unstated");

@@ -56,11 +56,12 @@ async function main() {
     return { mig, deployTx, batch, stdout: b.stdout, call: { ...plain(batch.multiSend, batch.data, 1), safeTxGas: BigInt(batch.safeTxGas) } };
   };
   /** Step 7 and the approval, then the launch's calldata for what the Safe holds. */
-  const toLaunch = async (a: { mig: Address; deployTx: Hex; saleTx: Hex }, o: { fee?: bigint; thenSend?: bigint } = {}) => {
+  const toLaunch = async (a: { mig: Address; deployTx: Hex; saleTx: Hex }, o: { fee?: bigint; thenSend?: bigint; thenReceive?: bigint } = {}) => {
     const proceeds = await balance(USDC, safe);
     const fee = o.fee ?? feeOf(proceeds, 250n);
     const feeTx = (await r.safeExec(safe, USDC, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [FEE_WALLET, fee] }), "the fee")).transactionHash;
     if (o.thenSend) await r.safeExec(safe, USDC, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [STRANGER, o.thenSend] }), "money that isn't the fee");
+    if (o.thenReceive) await r.fundUsdc(safe, o.thenReceive);
     const net = await balance(USDC, safe);
     await r.safeExec(safe, USDC, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [portal, net] }), "approve");
     const m = await mineLaunch(r, safe, { name: "Kairo Reborn", symbol: "KAIRO2" });
@@ -206,8 +207,14 @@ async function main() {
     const sale = await r.safeCall(safe, s.call);
     const proceeds = await balance(USDC, safe);
     const short = 10_000_000n;
-    const l = await toLaunch({ mig: s.mig, deployTx: s.deployTx, saleTx: sale.transactionHash }, { fee: feeOf(proceeds, 250n), thenSend: short });
-    const res = tool("check-launch", ["--tx", l.tx, "--plan", l.plan, `--ack-usdc-vs-sale=-${short}`]);
+    // M1.11 tools audit round 2, M-1: money out beyond the fee can no longer be stated away; money in beyond the sale still can.
+    const snap = (await r.raw("evm_snapshot", [])) as Hex;
+    const out = await toLaunch({ mig: s.mig, deployTx: s.deployTx, saleTx: sale.transactionHash }, { fee: feeOf(proceeds, 250n), thenSend: short });
+    const below = tool("check-launch", ["--tx", out.tx, "--plan", out.plan, `--ack-usdc-vs-sale=-${short}`]);
+    assert(below.status === 2 && below.stderr.includes("USDC_NOT_FROM_SALE") && below.stderr.includes("Nothing states this away"), `USDC out beyond the fee, stated: exit ${below.status}, ${below.stderr.slice(0, 200)}`);
+    await r.raw("evm_revert", [snap]);
+    const l = await toLaunch({ mig: s.mig, deployTx: s.deployTx, saleTx: sale.transactionHash }, { fee: feeOf(proceeds, 250n), thenReceive: short });
+    const res = tool("check-launch", ["--tx", l.tx, "--plan", l.plan, `--ack-usdc-vs-sale=${short}`]);
     assert(res.status === 0, `exit ${res.status}, ${res.stderr.slice(0, 200)}`);
     assert(!res.stdout.includes("the dev buy matches the sale"), "it still says the dev buy matches the sale");
   });

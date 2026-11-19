@@ -41,7 +41,9 @@ test("Y3, Y4: all the USDC, minus exactly the seed and the fee", () => {
   assert.throws(() => checkLaunchTerms(params({ openingBuyQuote: 989_991n }), plan, read()), code("OVERSPEND"));
   assert.throws(() => checkLaunchTerms(params({ openingBuyQuote: 0n }), plan, read()), code("NO_DEV_BUY"));
   // A stranger's dust gets past only as the exact number, and only up to dust.
-  assert.doesNotThrow(() => checkLaunchTerms(params({ openingBuyQuote: 989_989n }), plan, read({ allowance: 989_999n }), { usdcLeft: 1n }));
+  assert.doesNotThrow(() => checkLaunchTerms(params(), plan, read({ safeUsdc: 990_001n }), { usdcLeft: 1n }));
+  // M1.11 tools audit round 2, M-1: leaving 1 raw of the sale's own USDC behind is refused, stated or not.
+  assert.throws(() => checkLaunchTerms(params({ openingBuyQuote: 989_989n }), plan, read({ allowance: 989_999n }), { usdcLeft: 1n }), code("USDC_NOT_FROM_SALE"));
   assert.throws(() => checkLaunchTerms(params({ openingBuyQuote: 989_989n }), plan, read(), { usdcLeft: 2n }), code("USDC_LEFT_OVER"));
   // A stranger's gift beyond the sale's money can stay, if stated. Holding back the sale's own money can't.
   const gift = read({ safeUsdc: 995_000n, allowance: 990_000n, saleProceeds: read().saleProceeds });
@@ -420,4 +422,18 @@ test("R9-05 x R9-14: --ack-old-symbol waives only LOOKS_LIKE_OLD, only for the o
   assert.throws(() => lib.checkLaunchSymbol("USDC", { oldSymbol: "USDC", oldName: "Kairo", quoteSymbols: ["USDC"], name: "Kairo", ackOldSymbol: true }), code("SYMBOL_FLAGGED"), "an old symbol that's a quote's");
   // No statement, a clean symbol: nothing stated.
   assert.deepEqual(lib.checkLaunchSymbol("KAIROR", { ...o, name: "Kairo Reborn" }), { oldSymbolStated: false });
+});
+
+test("tools audit round 2, M-1 and L-1: under a paid fee the launch never takes less than the sale less exactly that fee; no dust, no statement", () => {
+  const M = 10n ** 6n;
+  const sale = 1_000n * M;
+  const r = (spend: bigint) => read({ saleProceeds: sale, safeUsdc: spend, allowance: spend });
+  const p = (spend: bigint) => params({ openingBuyQuote: spend - 10n });
+  assert.doesNotThrow(() => checkLaunchTerms(p(975n * M), plan, r(975n * M)));
+  assert.throws(() => checkLaunchTerms(p(975n * M - 1n), plan, r(975n * M - 1n)), /USDC_NOT_FROM_SALE.*Nothing states this away/);
+  // A second 2.5% paid out after step 7, stated as a negative difference: refused.
+  assert.throws(() => checkLaunchTerms(p(950n * M), plan, r(950n * M), { usdcVsSale: -25n * M }), /Nothing states this away/);
+  assert.throws(() => lib.approveSpend({ safeUsdc: 950n * M, saleProceeds: sale, feeBps: 250n, usdcVsSale: -25n * M }), code("USDC_NOT_FROM_SALE"));
+  // Money in beyond the sale is still stated exactly, as before.
+  assert.doesNotThrow(() => checkLaunchTerms(p(980n * M), plan, r(980n * M), { usdcVsSale: 5n * M }));
 });
