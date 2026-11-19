@@ -60,19 +60,21 @@ export function runbook(m: MigrationState, config: PageConfig): { steps: Runbook
   let next: string;
   if (m.phase === PHASE.Created) next = `npx tsx src/plan-step10.ts --preflight ${base}\nnpx tsx src/open-check.ts ${base} --snapshot proofs.json --uri <exact URI> --plan plan.json --tx proposed.json\n# before deposits open (R9-03, R9-05): dry-run step 8 end to end on a fork (build-launch --mine-salts, then build-launch --nonce <a later nonce>), using a placeholder name, ticker and payout wallet`;
   else if (m.phase === PHASE.Open && m.now < m.depositEnd) next = `# deposits close ${utc(m.depositEnd)}; ${deadline}. Then:\nnpx tsx src/plan-step10.ts --preflight ${base}\nnpx tsx src/bundle-sell.ts ${base} --plan plan.json --builder-json batch.json --json batch-full.json`;
-  else if (m.phase === PHASE.Open) next = `# ${deadline}\nnpx tsx src/plan-step10.ts --preflight ${base}\nnpx tsx src/bundle-sell.ts ${base} --plan plan.json --builder-json batch.json --json batch-full.json\n# each other signer: npx tsx src/bundle-sell.ts ${base} --plan plan.json --verify-tx proposed.json`;
+  else if (m.phase === PHASE.Open) next = `# ${deadline}\nnpx tsx src/plan-step10.ts --preflight ${base}\nnpx tsx src/bundle-sell.ts ${base} --plan plan.json --builder-json batch.json --flat-json batch.flat.json --json batch-full.json\n# each other signer, on the flat file (a builder export needs --safe-tx-gas <the printed safeTxGas>): npx tsx src/bundle-sell.ts ${base} --plan plan.json --verify-tx batch.flat.json`;
   else if (m.phase === PHASE.Withdrawn) next = [
     "# --ack-usdc-left: the exact raw USDC the Safe holds beyond the sale. Re-read the Safe's balance before each run; 0 once its own 30 USDC was moved out before step 5.",
     "# step 7: plan.json needs feeWallet (O3); name, symbol and payoutWallet may still be missing",
     "npx tsx src/check-launch.ts --fee-expected --plan plan.json --json fee.json",
     "npx tsx src/check-launch.ts --step7 fee.json --plan plan.json --ack-usdc-left <raw>",
-    "# step 8: the full plan (name, symbol, payoutWallet, and feeTx from step 7)",
+    "# step 8: the full plan (name, symbol, payoutWallet, and feeTx from step 7). Under R9-05's fallback (KAIRO's own name and ticker, byte for byte) add --ack-old-symbol to build-launch and to both check-launch runs",
     "npx tsx src/build-launch.ts --mine-salts --plan plan.json --out salts.json",
     "npx tsx src/build-launch.ts --plan plan.json --salts salts.json --out launch.json --approve-json approve.json --builder-json launch.builder.json --ack-usdc-left <raw>",
     "npx tsx src/check-launch.ts --approve approve.json --plan plan.json --ack-usdc-left <raw>",
     "npx tsx src/check-launch.ts --tx launch.json --plan plan.json --ack-usdc-left <raw>",
     "# step 9",
     `npx tsx src/plan-step10.ts ${base} --new-token <addr> --new-tokens-held <raw> --sale-tx <hash> --launch-tx <hash> --plan plan.json --json plan9.json`,
+    "# each other signer (R9-26), on the deposit they were handed:",
+    `npx tsx src/plan-step10.ts ${base} --new-token <addr> --new-tokens-held <raw> --sale-tx <hash> --launch-tx <hash> --plan plan.json --verify-tx proposed-deposit.json`,
   ].join("\n");
   else if (m.phase === PHASE.Claiming && m.now < m.burnAt) next = `# claims are open until ${utc(m.burnAt)}. Late-claim quotes:\nnpx tsx src/late-quote.ts --migration ${config.migration} --amount <raw>`;
   else if (m.phase === PHASE.Claiming) next = `# anyone: burnAll() on ${config.migration}`;

@@ -1,0 +1,24 @@
+import { expect, test } from "vitest";
+import { getAddress } from "viem";
+import { contractHolderOffer } from "./ContractHolder";
+
+const base = {
+  eligibility: { kind: "eligible" as const, snapshotBalance: 1_000n, proof: [] as `0x${string}`[] },
+  looked: { holder: getAddress("0x00000000000000000000000000000000000000b1"), kind: "contract" as const, deposited: 0n, balance: 1_000n },
+  amountText: "",
+  migration: getAddress("0x00000000000000000000000000000000000000aa"),
+  oldToken: getAddress("0x3EAd4E80e9e5bC0e01682D7Ee74C4881b040D3EA"),
+  decimals: 18,
+};
+
+test("M1.10 audit: the contract-holder panel offers calls when nothing stands against deposits", () => {
+  const o = contractHolderOffer({ ...base, ownerProblem: null });
+  expect(o.calls).not.toBeNull();
+  expect(o.problem).toBeNull();
+});
+
+test("M1.10 audit: under the owner-only verdict (a pending owner) the panel offers no approve or deposit calls, and says why", () => {
+  const o = contractHolderOffer({ ...base, ownerProblem: "PENDING_OWNER: 0x…dead could accept ownership of this migration and withdraw the deposits to itself" });
+  expect(o.calls).toBeNull();
+  expect(o.problem).toMatch(/not offered.*PENDING_OWNER/);
+});

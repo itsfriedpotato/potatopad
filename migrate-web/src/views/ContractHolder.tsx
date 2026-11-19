@@ -23,9 +23,11 @@ interface Props {
   snapshotError: string | null;
   /** A connected wallet that is itself a contract: the panel opens on it. */
   connected?: Address | null;
+  /** M1.10 audit: the owner-only refusal (a pending owner, for example). Set, the panel gives out no calls, as the buttons give none. */
+  ownerProblem?: string | null;
 }
 
-interface Looked {
+export interface Looked {
   holder: Address;
   kind: HolderKind;
   deposited: bigint;
@@ -38,7 +40,26 @@ const KIND_TEXT: Record<HolderKind, string> = {
   "key-held": "a key-held address: it can use this page's buttons",
 };
 
-export function ContractHolder({ m, config, read, snapshotText, snapshotError, connected }: Props) {
+/**
+ * The calls the panel offers, or why it offers none. M1.10 audit: an owner problem (the page's owner-only verdict, such as a pending
+ * owner who could accept ownership and withdraw the deposits) offers no calls at all, exactly as the page's own buttons offer none.
+ */
+export function contractHolderOffer(o: { ownerProblem: string | null; eligibility: ReturnType<typeof checkEligibility> | null; looked: Looked | null; amountText: string; migration: Address; oldToken: Address; decimals: number }): { calls: ContractHolderCalls | null; problem: string | null } {
+  if (!o.looked || o.eligibility?.kind !== "eligible") return { calls: null, problem: null };
+  if (o.ownerProblem) return { calls: null, problem: `No calls: deposits are not offered while this stands: ${o.ownerProblem}` };
+  const e = o.eligibility;
+  const room = e.snapshotBalance - o.looked.deposited;
+  const parsed = o.amountText.trim() === "" ? room : parseAmount(o.amountText, o.decimals);
+  if (room <= 0n) return { calls: null, problem: "This address has deposited its whole snapshot balance." };
+  if (parsed === null) return { calls: null, problem: "That isn't an amount." };
+  try {
+    return { calls: contractHolderCalls({ migration: o.migration, oldToken: o.oldToken, holder: o.looked.holder, snapshotBalance: e.snapshotBalance, proof: e.proof, amount: parsed, alreadyDeposited: o.looked.deposited }), problem: null };
+  } catch (err) {
+    return { calls: null, problem: `No calls: ${err instanceof Error ? err.message : String(err)}.` };
+  }
+}
+
+export function ContractHolder({ m, config, read, snapshotText, snapshotError, connected, ownerProblem = null }: Props) {
   const [text, setText] = useState(connected ?? "");
   const [looked, setLooked] = useState<Looked | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -78,21 +99,7 @@ export function ContractHolder({ m, config, read, snapshotText, snapshotError, c
   const eligibility = useMemo(() => (looked && snapshotText !== null ? checkEligibility(snapshotText, { chainId: m.chainId, merkleRoot: m.merkleRoot, snapshotBlock: m.snapshotBlock, oldToken: m.oldToken }, looked.holder) : null), [looked, snapshotText, m.chainId, m.merkleRoot, m.snapshotBlock, m.oldToken]);
   const depositOpen = m.phase === PHASE.Open && m.now < m.depositEnd;
 
-  let calls: ContractHolderCalls | null = null;
-  let amountProblem: string | null = null;
-  if (looked && eligibility?.kind === "eligible") {
-    const room = eligibility.snapshotBalance - looked.deposited;
-    const parsed = amountText.trim() === "" ? room : parseAmount(amountText, m.old.decimals);
-    if (room <= 0n) amountProblem = "This address has deposited its whole snapshot balance.";
-    else if (parsed === null) amountProblem = "That isn't an amount.";
-    else {
-      try {
-        calls = contractHolderCalls({ migration: config.migration, oldToken: m.oldToken, holder: looked.holder, snapshotBalance: eligibility.snapshotBalance, proof: eligibility.proof, amount: parsed, alreadyDeposited: looked.deposited });
-      } catch (e) {
-        amountProblem = `No calls: ${e instanceof Error ? e.message : String(e)}.`;
-      }
-    }
-  }
+  const { calls, problem: amountProblem } = contractHolderOffer({ ownerProblem, eligibility, looked, amountText, migration: config.migration, oldToken: m.oldToken, decimals: m.old.decimals });
 
   return (
     <section data-testid="contract-holder">
@@ -137,7 +144,7 @@ export function ContractHolder({ m, config, read, snapshotText, snapshotError, c
                 Amount to deposit ({m.old.symbol}, blank for everything it can still deposit)
                 <input data-testid="contract-holder-amount" value={amountText} onChange={(e) => setAmountText(e.target.value)} />
               </label>
-              {amountProblem && <p className="warn">{amountProblem}</p>}
+              {amountProblem && <p className={ownerProblem ? "refused" : "warn"} data-testid="contract-holder-problem">{amountProblem}</p>}
               {calls && (
                 <>
                   {looked.balance < calls.amount && <p className="warn">This address holds less than that amount now, so the deposit would revert until it holds it.</p>}

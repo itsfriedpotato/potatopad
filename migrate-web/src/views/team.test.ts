@@ -93,3 +93,12 @@ test("M1.10: every flag in every /team command is one its tool's parseArgs accep
   }
   expect(checked).toBeGreaterThan(30);
 });
+
+test("M1.10 audit: the sale co-signer verifies a file bundle-sell accepts without extra flags, and step 9 shows the R9-26 co-signer check", () => {
+  const open = runbook(m({ phase: 1, depositEnd: 500n }), config).next;
+  expect(open).toMatch(/--flat-json batch\.flat\.json/);
+  expect(open).toMatch(/--verify-tx batch\.flat\.json/);
+  const withdrawn = runbook(m({ phase: 2 }), config).next;
+  expect(withdrawn).toMatch(/plan-step10\.ts .*--verify-tx proposed-deposit\.json/);
+  expect(withdrawn).toMatch(/--ack-old-symbol/);
+});

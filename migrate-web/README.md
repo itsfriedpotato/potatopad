@@ -61,7 +61,7 @@ Every send is simulated first against the configured RPC (`src/lib/send.ts`), so
 
 **Approvals are exact.** Deposit and late claim each approve the old token for exactly the amount being sent, never unlimited (`approveExact`).
 
-**Late claims** take their quote from `tools/migrate-checks/src/late-quote-lib.ts` `quoteLateClaim`, the same function the `late-quote` CLI runs. `minUsdcOut` and `minNewOut` use a visible, editable slippage margin (100 bps per swap by default, 1,000 at most). The page re-quotes at the head right before sending; if the payout or the minimum fell, it shows the new quote and asks again. The deadline is the head's time plus 5 minutes. The 25% penalty (read from `latePenaltyBps`) and the AA4 range are shown with the quote, and the quote is also shown as a share of depositors' rate.
+**Late claims** take their quote from `tools/migrate-checks/src/late-quote-lib.ts` `quoteLateClaim`, the same function the `late-quote` CLI runs. `minUsdcOut` and `minNewOut` use a visible, editable slippage margin (100 bps per swap by default, 300 at most, R9-13; the two swaps compound, so 300 bps each is about 6% off the quote). The page re-quotes at the head right before sending; if the payout or the minimum fell, it shows the new quote and asks again. The deadline is the head's time plus 5 minutes. The 25% penalty (read from `latePenaltyBps`) and the AA4 range are shown with the quote, and the quote is also shown as a share of depositors' rate.
 
 ## Burn what's left (M1.9)
 

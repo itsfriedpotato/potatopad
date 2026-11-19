@@ -249,7 +249,7 @@ export function Holder({ config, read, chain }: Props) {
               <BurnAll key={`b-${address}`} m={m} w={w && w.address === address ? w : null} eligibility={eligibility} snapshotError={snapshotError} ownerProblem={verdict && !verdict.ok ? verdict.reason : null} config={config} read={read} chain={chain} wallet={wallet ?? null} account={address} onDone={refresh} />
             </>
           )}
-          {m.phase !== PHASE.Created && <ContractHolder m={m} config={config} read={read} snapshotText={snapshotText} snapshotError={snapshotError} connected={connectedContract} />}
+          {m.phase !== PHASE.Created && <ContractHolder m={m} config={config} read={read} snapshotText={snapshotText} snapshotError={snapshotError} connected={connectedContract} ownerProblem={verdict && !verdict.ok ? verdict.reason : null} />}
           <Warnings m={m} config={config} />
         </>
       )}
