@@ -97,7 +97,7 @@ async function main(): Promise<number> {
   if (!url) throw new Error("ARC_RPC_URL is not set, so nothing was built");
   if (!values.plan || !values.out) throw new Error("--plan and --out are required");
   for (const name of ["block", "nonce", "ack-usdc-left", "ack-sale-below-withdrawn"] as const) if (values[name] !== undefined && !/^\d+$/.test(values[name]!)) throw new Error(`--${name} must be digits only`);
-  if (values["ack-usdc-vs-sale"] !== undefined && !/^-?\d+$/.test(values["ack-usdc-vs-sale"])) throw new Error("--ack-usdc-vs-sale must be a whole signed number of raw USDC. Write a negative one as --ack-usdc-vs-sale=-5");
+  if (values["ack-usdc-vs-sale"] !== undefined && !/^-?\d+$/.test(values["ack-usdc-vs-sale"])) throw new Error("--ack-usdc-vs-sale must be a whole number of raw USDC: money in the Safe beyond the sale. A negative difference (money gone) is refused whatever is stated (M1.11 tools audit round 2, M-1)");
   const plan = parsePlan(readFileSync(values.plan, "utf8"));
   // Tools audit round 1, M-2 (the build only: salts can be mined before anything is announced) and M-1, as check-launch.
   if (!values["mine-salts"]) checkAnnouncedFee(plan.feeBps, values["announced-fee-bps"]);

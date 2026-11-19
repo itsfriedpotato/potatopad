@@ -130,3 +130,13 @@ test("tools audit round 1, M-2: the announced fee is required after step 3 and m
   assert.throws(() => checkAnnouncedFee(0n, "250"), code("FEE_CHANGED"));
   assert.throws(() => checkAnnouncedFee(250n, "2.5"), code("FEE_INVALID"));
 });
+
+test("tools audit round 3, M-1: a zero-value Transfer from the Safe isn't an outflow, so nobody can block a waived migration with them; every real one is listed", () => {
+  const word = (x: Address) => `0x${x.slice(2).toLowerCase().padStart(64, "0")}` as Hex;
+  const T = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef" as Hex;
+  const log = (n: number, amount: bigint): UsdcOutLog => ({ address: USDC, topics: [T, word(SAFE), word(a(0xbad))], data: `0x${amount.toString(16).padStart(64, "0")}`, blockNumber: 15n, transactionIndex: n, transactionHash: `0x${n.toString(16).padStart(64, "0")}` as Hex });
+  const i = { safe: SAFE, usdc: USDC, from: { blockNumber: 10n, transactionIndex: 0 }, until: { blockNumber: 20n, transactionIndex: 0 } };
+  assert.doesNotThrow(() => checkNoUsdcOut(Array.from({ length: 5_000 }, (_, n) => log(n, 0n)), i));
+  const five = Array.from({ length: 5 }, (_, n) => log(n + 1, 7n));
+  assert.throws(() => checkNoUsdcOut(five, i), (e: unknown) => e instanceof FeeRefused && five.every((l) => e.message.includes(`--ack-usdc-out ${l.transactionHash}:7`)));
+});

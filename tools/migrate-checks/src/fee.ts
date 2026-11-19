@@ -151,7 +151,9 @@ export function parseUsdcOutAck(text: string): StatedOut {
  */
 export function checkNoUsdcOut(logs: readonly UsdcOutLog[], i: { safe: Address; usdc: Address; from: Position; until: Position; stated?: readonly StatedOut[] }): UsdcOutLog[] {
   const word = `0x${i.safe.slice(2).toLowerCase().padStart(64, "0")}`;
-  const out = logs.filter((l) => getAddress(l.address) === getAddress(i.usdc) && l.topics[0]?.toLowerCase() === TRANSFER_TOPIC && l.topics[1]?.toLowerCase() === word && !before(l, i.from) && before(l, i.until));
+  // Tools audit round 3, M-1 (unreviewed: after the last round): a zero-value Transfer moves no USDC, and anyone can log one against the Safe
+  // (transferFrom of 0 needs no allowance on a FiatToken), so it is not an outflow and can't be used to block a waived migration.
+  const out = logs.filter((l) => getAddress(l.address) === getAddress(i.usdc) && l.topics[0]?.toLowerCase() === TRANSFER_TOPIC && l.topics[1]?.toLowerCase() === word && BigInt(l.data) !== 0n && !before(l, i.from) && before(l, i.until));
   const stated = [...(i.stated ?? [])];
   const unstated: UsdcOutLog[] = [];
   for (const l of out) {
@@ -161,8 +163,9 @@ export function checkNoUsdcOut(logs: readonly UsdcOutLog[], i: { safe: Address; 
   }
   if (stated.length > 0) throw new FeeRefused("FEE_WAIVED_USDC_OUT", `--ack-usdc-out states ${stated.map((s) => `${s.amount} raw in ${s.transactionHash}`).join("; ")}, and no such USDC transfer left the Safe between the sale and the launch. State only what happened, exactly`);
   if (unstated.length === 0) return out;
-  const shown = unstated.slice(0, 3).map((l) => `${BigInt(l.data)} raw to ${getAddress(`0x${l.topics[2]!.slice(26)}`)} in ${l.transactionHash}`).join("; ");
-  throw new FeeRefused("FEE_WAIVED_USDC_OUT", `the fee is waived (feeBps 0), so all of the sale's USDC goes into the launch, but ${unstated.length} USDC transfer${unstated.length === 1 ? "" : "s"} left the Safe between the sale and the launch: ${shown}${unstated.length > 3 ? "; ..." : ""}. Find out why before anything is signed. The fee announced at step 3 can't change. If the signers sent it and know why, the Safe must hold the whole sale again (send it back), and each transfer is stated exactly with --ack-usdc-out <transaction hash>:<raw>`);
+  // Round 3, M-1: every unstated transfer is listed, with the exact statement each needs, not the first three.
+  const shown = unstated.map((l) => `${BigInt(l.data)} raw to ${getAddress(`0x${l.topics[2]!.slice(26)}`)} in ${l.transactionHash} (--ack-usdc-out ${l.transactionHash}:${BigInt(l.data)})`).join("; ");
+  throw new FeeRefused("FEE_WAIVED_USDC_OUT", `the fee is waived (feeBps 0), so all of the sale's USDC goes into the launch, but ${unstated.length} USDC transfer${unstated.length === 1 ? "" : "s"} left the Safe between the sale and the launch: ${shown}. Find out why before anything is signed. The fee announced at step 3 can't change. If the signers sent it and know why, the Safe must hold the whole sale again (send it back), and each transfer is stated exactly with --ack-usdc-out <transaction hash>:<raw>`);
 }
 
 /** HH1 with a waived fee (tools audit round 1, M-1 and L-1): the launch spends at least every raw unit the sale paid. No dust, no flag. */

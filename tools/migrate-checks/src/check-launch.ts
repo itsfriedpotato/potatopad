@@ -82,7 +82,7 @@ async function main(): Promise<number> {
   const leftText = values["ack-usdc-left"];
   if (leftText !== undefined && !/^\d+$/.test(leftText)) throw new Error("--ack-usdc-left must be whole raw USDC, digits only");
   const saleText = values["ack-usdc-vs-sale"];
-  if (saleText !== undefined && !/^-?\d+$/.test(saleText)) throw new Error("--ack-usdc-vs-sale must be a whole signed number of raw USDC. Write a negative one as --ack-usdc-vs-sale=-5");
+  if (saleText !== undefined && !/^-?\d+$/.test(saleText)) throw new Error("--ack-usdc-vs-sale must be a whole number of raw USDC: money in the Safe beyond the sale. A negative difference (money gone) is refused whatever is stated (M1.11 tools audit round 2, M-1)");
   for (const name of ["ack-sale-below-withdrawn", "ack-safe-supply-bps"] as const) if (values[name] !== undefined && !/^\d+$/.test(values[name]!)) throw new Error(`--${name} must be digits only`);
   const ackSold = values["ack-sale-below-withdrawn"] === undefined ? undefined : BigInt(values["ack-sale-below-withdrawn"]);
   const ackSupply = values["ack-safe-supply-bps"] === undefined ? undefined : BigInt(values["ack-safe-supply-bps"]);
@@ -92,9 +92,10 @@ async function main(): Promise<number> {
   const planText = readFileSync(values.plan, "utf8");
   const plan: FeePlan = step8 ? parsePlan(planText) : parseFeePlan(planText);
   // HH1: a waived fee has no step 7. Refused before anything is read.
-  const paid = step8 ? null : requirePaidFee(plan);
-  // Tools audit round 1, M-2: the fee holders were told, typed from the announcement, must be the plan's.
+  // Tools audit round 1, M-2: the fee holders were told, typed from the announcement, must be the plan's. Round 3 (Info): checked before
+  // FEE_WAIVED, so a plan edited from a paid announcement to 0 is FEE_CHANGED, not "go to step 8".
   checkAnnouncedFee(plan.feeBps, values["announced-fee-bps"]);
+  const paid = step8 ? null : requirePaidFee(plan);
   // Round 1, M-1: a waived fee's known USDC transfers out of the Safe, each stated exactly (the Safe must still hold the whole sale).
   const statedOut: StatedOut[] = (values["ack-usdc-out"] ?? []).map(parseUsdcOutAck);
   if (statedOut.length > 0 && (!step8 || plan.feeBps !== 0n)) throw new FeeRefused("FEE_WAIVED_USDC_OUT", "--ack-usdc-out states USDC that left the Safe under a waived fee (feeBps 0), at step 8 or 9 only. A paid fee is read from feeTx");
