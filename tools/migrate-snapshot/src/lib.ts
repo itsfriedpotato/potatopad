@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { getAddress, isAddress, type Address, type Hex } from "viem";
+import { decodeFunctionResult, encodeFunctionData, getAddress, isAddress, keccak256, maxUint128, maxUint256, parseAbi, type Address, type Hex } from "viem";
 
 export const ZERO: Address = "0x0000000000000000000000000000000000000000";
 export const DEAD: Address = "0x000000000000000000000000000000000000dEaD";
@@ -228,7 +228,8 @@ export function partition(balances: Map<Address, bigint>, exclusions: ReadonlySe
 
 /**
  * Exclusions file: one address per line, optional `# comment`. A malformed line is fatal: silently
- * skipping one would put a pool or a locker into the snapshot.
+ * skipping one would put a pool or a locker into the snapshot. G2-9: an address is all lower case, all upper case, or EIP-55;
+ * mixed case with a wrong checksum is refused, since it is a typo the checksum exists to catch.
  */
 export function parseExclusions(text: string): Array<[Address, string]> {
   const out: Array<[Address, string]> = [];
@@ -238,6 +239,10 @@ export function parseExclusions(text: string): Array<[Address, string]> {
     if (trimmed === "") return;
     if (!isAddress(trimmed, { strict: false })) {
       throw new ReplayError(`exclusions line ${index + 1} is not an address: ${JSON.stringify(trimmed)}`);
+    }
+    const hex = trimmed.slice(2);
+    if (hex !== hex.toLowerCase() && hex !== hex.toUpperCase() && trimmed !== getAddress(trimmed)) {
+      throw new ReplayError(`exclusions line ${index + 1}: ${trimmed} is mixed case with a wrong EIP-55 checksum (${getAddress(trimmed)} is the checksummed form). Write it checksummed or all lower case`);
     }
     out.push([getAddress(trimmed), comment.join("#").trim() || "owner-listed"]);
   });
@@ -340,19 +345,18 @@ export function isRevert(error: unknown): boolean {
   let reverted = false;
   for (let e = error as { name?: unknown; code?: unknown; cause?: unknown } | undefined, depth = 0; e && depth < 10; e = e.cause as typeof e, depth++) {
     if (e.code === -32603 || e.name === "InternalRpcError") return false;
-    if (e.name === "ContractFunctionRevertedError" || e.name === "ExecutionRevertedError" || e.name === "RawContractError") reverted = true;
+    if (e.name === "ContractFunctionRevertedError" || e.name === "ExecutionRevertedError" || e.name === "RawContractError" || e.name === "CallReverted") reverted = true;
   }
   return reverted;
 }
 
-const REVERTED = Symbol("reverted");
 /** The read, retried on every endpoint failure (withRetry), with a revert as an answer rather than an error. */
-async function readOrRevert<T>(label: string, fn: () => Promise<T>): Promise<T | typeof REVERTED> {
+async function readOrRevert<T>(label: string, fn: () => Promise<T>): Promise<{ ok: T } | { reverted: unknown }> {
   return withRetry(label, async () => {
     try {
-      return await fn();
+      return { ok: await fn() };
     } catch (error) {
-      if (isRevert(error)) return REVERTED;
+      if (isRevert(error)) return { reverted: error };
       throw error;
     }
   });
@@ -366,8 +370,210 @@ async function readOrRevert<T>(label: string, fn: () => Promise<T>): Promise<T |
  */
 export async function ownerOrBurned(tokenId: bigint, readOwner: () => Promise<Address>, readPositions: () => Promise<unknown>): Promise<Address | null> {
   const owner = await readOrRevert(`ownerOf ${tokenId}`, readOwner);
-  if (owner !== REVERTED) return getAddress(owner);
+  if ("ok" in owner) return getAddress(owner.ok);
   const position = await readOrRevert(`positions ${tokenId}`, readPositions);
-  if (position === REVERTED) return null;
+  if ("reverted" in position) return null;
   throw new ReplayError(`ownerOf(${tokenId}) reverted, though the manager still has the position`);
+}
+
+// ---- R9-23: valuing a position
+
+export const NPM_ABI = parseAbi([
+  "function ownerOf(uint256 tokenId) view returns (address)",
+  "function positions(uint256 tokenId) view returns (uint96 nonce, address operator, address token0, address token1, uint24 fee, int24 tickLower, int24 tickUpper, uint128 liquidity, uint256 feeGrowthInside0LastX128, uint256 feeGrowthInside1LastX128, uint128 tokensOwed0, uint128 tokensOwed1)",
+  "function decreaseLiquidity((uint256 tokenId, uint128 liquidity, uint256 amount0Min, uint256 amount1Min, uint256 deadline) params) payable returns (uint256 amount0, uint256 amount1)",
+  "function collect((uint256 tokenId, address recipient, uint128 amount0Max, uint128 amount1Max) params) payable returns (uint256 amount0, uint256 amount1)",
+  "function multicall(bytes[] data) payable returns (bytes[] results)",
+]);
+
+/**
+ * The manager's own exit, as one multicall: decreaseLiquidity (when the position has liquidity), then collect. R9-23: collect's
+ * recipient is the zero address, which the Uniswap V3 manager reads as itself, so the value never depends on whether the owner
+ * can receive a token: a stranger who sends a tiny position to a USDC-blocklisted address can't make it revert for good.
+ */
+export function positionValueCalldata(tokenId: bigint, liquidity: bigint): Hex {
+  const calls: Hex[] = [];
+  if (liquidity > 0n) calls.push(encodeFunctionData({ abi: NPM_ABI, functionName: "decreaseLiquidity", args: [{ tokenId, liquidity, amount0Min: 0n, amount1Min: 0n, deadline: maxUint256 }] }));
+  calls.push(encodeFunctionData({ abi: NPM_ABI, functionName: "collect", args: [{ tokenId, recipient: ZERO, amount0Max: maxUint128, amount1Max: maxUint128 }] }));
+  return encodeFunctionData({ abi: NPM_ABI, functionName: "multicall", args: [calls] });
+}
+
+export interface Unvaluable {
+  tokenId: bigint;
+  owner: Address;
+  reason: string;
+}
+
+/**
+ * R9-23: what a position gives back in the token (side 0 or 1), read by `call` (positionValueCalldata from the owner, at the
+ * snapshot block). An endpoint failure is retried and, if it persists, stops the run, as everywhere else. A revert is not fatal:
+ * the position is credited 0 and returned as unvaluable, for proofs.json's "unvaluable" list and a printed warning. Its KAIRO
+ * then counts as unexplained in the pool's account (accountPool), so a large one still stops the run there.
+ */
+export async function valuePosition(tokenId: bigint, owner: Address, side: 0 | 1, call: () => Promise<Hex | undefined>): Promise<{ amount: bigint; unvaluable: Unvaluable | null }> {
+  const r = await readOrRevert(`value position ${tokenId}`, call);
+  if ("reverted" in r) return { amount: 0n, unvaluable: { tokenId, owner, reason: safeMessage(r.reverted) || "reverted" } };
+  try {
+    const results = decodeFunctionResult({ abi: NPM_ABI, functionName: "multicall", data: r.ok ?? "0x" });
+    const [c0, c1] = decodeFunctionResult({ abi: NPM_ABI, functionName: "collect", data: results[results.length - 1] });
+    return { amount: side === 0 ? c0 : c1, unvaluable: null };
+  } catch (error) {
+    throw new ReplayError(`position ${tokenId} of ${owner}: the manager's answer to its own collect doesn't decode: ${safeMessage(error)}`);
+  }
+}
+
+/**
+ * R9-23, the proofs.json format open-check reads (agreed in d5874e50): the other-LP positions listed are the non-excluded owners'
+ * worth more than 0, plus every unvaluable one at 0 (no credit row: lpCredits skips 0). The top-level "unvaluable" field is
+ * { tokenId (decimal string), owner, reason (non-empty) } per position, and is left out entirely when there are none.
+ */
+export function listedOtherPositions(positions: readonly LpPosition[], unvaluable: readonly Unvaluable[]): LpPosition[] {
+  const ids = new Set(unvaluable.map((u) => u.tokenId));
+  return positions.filter((p) => !p.ownerExcluded && (p.amount > 0n || ids.has(p.tokenId)));
+}
+export function unvaluableField(unvaluable: readonly Unvaluable[]): { unvaluable?: Array<{ tokenId: string; owner: Address; reason: string }> } {
+  if (unvaluable.length === 0) return {};
+  return { unvaluable: [...unvaluable].sort((x, y) => (x.tokenId < y.tokenId ? -1 : x.tokenId > y.tokenId ? 1 : 0)).map((u) => ({ tokenId: u.tokenId.toString(), owner: u.owner, reason: u.reason || "reverted" })) };
+}
+
+// ---- R9-25: batched reads
+
+/** Multicall3, at the address it has on every chain. Arc has it from genesis (measured at block 0 and at the head, 2026-11-18). */
+export const MULTICALL3: Address = "0xcA11bde05977b3631167028862bE2a173976CA11";
+/** keccak256 of its runtime code on Arc, measured 2026-11-18: 3,808 bytes, the canonical Multicall3. Other code there is refused. */
+export const MULTICALL3_CODEHASH: Hex = "0xd5c15df687b16f2ff992fc8d767b4216323184a2bbc6ee2f9c398c318e770891";
+export const MULTICALL3_ABI = parseAbi([
+  "struct Call3 { address target; bool allowFailure; bytes callData; }",
+  "struct Result { bool success; bytes returnData; }",
+  "function aggregate3(Call3[] calls) payable returns (Result[] returnData)",
+]);
+
+/** Refuses to run when Multicall3 has no code at the block, or other code: its answers would be someone else's. */
+export function checkMulticall3(code: Hex | undefined, block: bigint): void {
+  if (code === undefined || code === "0x") throw new ReplayError(`MULTICALL3_MISSING: ${MULTICALL3} has no code at block ${block}, and every balanceOf and position read goes through it`);
+  const hash = keccak256(code);
+  if (hash !== MULTICALL3_CODEHASH) throw new ReplayError(`MULTICALL3_CODE: the code at ${MULTICALL3} at block ${block} hashes to ${hash}, not the pinned Multicall3 ${MULTICALL3_CODEHASH}`);
+}
+
+export interface McCall {
+  target: Address;
+  callData: Hex;
+}
+export interface McResult {
+  success: boolean;
+  returnData: Hex;
+}
+
+/** A call inside a batch reverted, with this revert data. isRevert counts it as a revert. */
+export class CallReverted extends Error {
+  override name = "CallReverted";
+  constructor(message: string, readonly data: Hex) {
+    super(message);
+  }
+}
+
+/**
+ * The whole aggregate3 failed: the endpoint, or an answer that doesn't decode. It carries no cause, so isRevert can never read it as
+ * a revert of the calls inside it, whatever the endpoint said; a rate limit keeps status 429 so withRetry still waits it out.
+ */
+export class BatchFailed extends Error {
+  override name = "BatchFailed";
+  status?: number;
+}
+
+/** aggregate3 over one eth_call (`ethCall` sends the data to MULTICALL3 at the snapshot block). Every call may fail on its own. */
+export function multicall3Send(ethCall: (data: Hex) => Promise<Hex | undefined>): (calls: readonly McCall[]) => Promise<McResult[]> {
+  return async (calls) => {
+    const data = encodeFunctionData({ abi: MULTICALL3_ABI, functionName: "aggregate3", args: [calls.map((c) => ({ target: c.target, allowFailure: true, callData: c.callData }))] });
+    const answer = await ethCall(data);
+    const results = decodeFunctionResult({ abi: MULTICALL3_ABI, functionName: "aggregate3", data: answer ?? "0x" });
+    if (results.length !== calls.length) throw new Error(`aggregate3 answered ${results.length} results for ${calls.length} calls`);
+    return results.map((r) => ({ success: r.success, returnData: r.returnData }));
+  };
+}
+
+/**
+ * Collects the calls made in the same turn of the event loop and sends them as aggregate3 batches of at most maxBatch, one batch in
+ * flight at a time. Each caller gets its own call's answer: its return data, a CallReverted with the revert data, or an error. A
+ * failure with no revert data (out of gas, say) is not a revert. An endpoint failure of the batch rejects every call in it with
+ * BatchFailed, and each caller's withRetry retries its own call, which goes out in a later batch. No failure is ever read as zero.
+ */
+export function createBatcher(send: (calls: readonly McCall[]) => Promise<McResult[]>, maxBatch: number) {
+  const queue: Array<{ call: McCall; resolve: (data: Hex) => void; reject: (error: unknown) => void }> = [];
+  const stats = { requests: 0, calls: 0 };
+  let running = false;
+  const pump = async () => {
+    running = true;
+    try {
+      while (queue.length > 0) {
+        const batch = queue.splice(0, maxBatch);
+        stats.requests++;
+        stats.calls += batch.length;
+        let results: McResult[];
+        try {
+          results = await send(batch.map((b) => b.call));
+        } catch (error) {
+          const failed = new BatchFailed(`Multicall3 aggregate3 of ${batch.length} calls failed: ${safeMessage(error)}`);
+          if (isRateLimit(error)) failed.status = 429;
+          for (const b of batch) b.reject(failed);
+          continue;
+        }
+        batch.forEach((b, i) => {
+          const r = results[i];
+          if (r.success) b.resolve(r.returnData);
+          else if (r.returnData !== "0x") b.reject(new CallReverted(`${b.call.target} reverted inside aggregate3 (${r.returnData.slice(0, 74)})`, r.returnData));
+          else b.reject(new Error(`a call to ${b.call.target} failed inside aggregate3 with no revert data, which could be out of gas: not a revert`));
+        });
+      }
+    } finally {
+      running = false;
+    }
+  };
+  return {
+    stats,
+    call(call: McCall): Promise<Hex> {
+      return new Promise<Hex>((resolve, reject) => {
+        queue.push({ call, resolve, reject });
+        if (!running && queue.length === 1) setImmediate(() => void (running ? undefined : pump()));
+      });
+    },
+  };
+}
+
+/**
+ * R9-25: [from, to] in ranges of chunkSize, `width` ranges at once, so a JSON-RPC batching transport sends them as one request.
+ * Each range goes through fetchInChunks on its own, so one the endpoint refuses is halved alone and a block that can never be
+ * fetched still stops the run. The result is in block order, as fetchInChunks's is.
+ */
+export async function fetchRangesBatched<T>(from: bigint, to: bigint, chunkSize: bigint, width: number, fetch: (from: bigint, to: bigint) => Promise<T[]>, retry?: { attempts: number; baseDelayMs: number }, onRange?: () => void): Promise<T[]> {
+  const ranges: Array<[bigint, bigint]> = [];
+  for (let c = from; c <= to; c += chunkSize) ranges.push([c, c + chunkSize - 1n < to ? c + chunkSize - 1n : to]);
+  const out: T[] = [];
+  for (let i = 0; i < ranges.length; i += width) {
+    const parts = await Promise.all(ranges.slice(i, i + width).map(([a, b]) => fetchInChunks(a, b, chunkSize, fetch, onRange, retry)));
+    for (const p of parts) out.push(...p);
+  }
+  return out;
+}
+
+/** R9-35: every chunk of logs is held to the range it was asked for (checkLogsInRange) before it is used. */
+export function checkedLogFetch<L extends { blockNumber: bigint | null; removed?: boolean }, T>(getLogs: (from: bigint, to: bigint) => Promise<readonly L[]>, map: (log: L) => T): (from: bigint, to: bigint) => Promise<T[]> {
+  return async (from, to) => {
+    const found = await getLogs(from, to);
+    checkLogsInRange(found, from, to);
+    return found.map(map);
+  };
+}
+
+/** R9-35: the token's Transfer logs over [from, to], each chunk range-checked, and the whole set checked for repeats (checkLogSet). */
+export async function fetchTransferLogs<L extends { blockNumber: bigint | null; removed?: boolean }>(getLogs: (from: bigint, to: bigint) => Promise<readonly L[]>, map: (log: L) => TransferLike, from: bigint, to: bigint, chunkSize: bigint, width: number, retry?: { attempts: number; baseDelayMs: number }, onRange?: () => void): Promise<TransferLike[]> {
+  const logs = await fetchRangesBatched(from, to, chunkSize, width, checkedLogFetch(getLogs, map), retry, onRange);
+  checkLogSet(logs);
+  return logs;
+}
+
+/** EIP-7702 (R9-22): an EOA delegated to `delegate` has exactly the 23 bytes 0xef0100 || delegate as its code. */
+export function eip7702Delegate(code: Hex | undefined): Address | null {
+  if (code === undefined || !/^0xef0100[0-9a-fA-F]{40}$/.test(code)) return null;
+  return getAddress(`0x${code.slice(8)}`);
 }

@@ -16,7 +16,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createPublicClient, createWalletClient, getAddress, http, keccak256, parseAbi, toHex, type Address, type Hex } from "viem";
 import { foundry } from "viem/chains";
-import { DEAD, KAIRO_V3_POOL, ZERO } from "../src/lib.js";
+import { DEAD, KAIRO_V3_POOL, MULTICALL3, MULTICALL3_CODEHASH, ZERO } from "../src/lib.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const toolRoot = resolve(here, "..");
@@ -89,9 +89,15 @@ function logRewritingProxy(upstream: string, rewrite: (logs: Array<{ transaction
     req.on("data", (d) => (body += d));
     req.on("end", async () => {
       const answer = await fetch(upstream, { method: "POST", headers: { "content-type": "application/json" }, body });
-      const json = (await answer.json()) as { result?: unknown } | Array<unknown>;
-      const call = JSON.parse(body) as { method?: string };
-      if (!Array.isArray(json) && call.method === "eth_getLogs" && Array.isArray(json.result)) json.result = rewrite(json.result as Array<{ transactionHash: string }>);
+      const json = (await answer.json()) as { id?: unknown; result?: unknown } | Array<{ id?: unknown; result?: unknown }>;
+      const call = JSON.parse(body) as { id?: unknown; method?: string } | Array<{ id?: unknown; method?: string }>;
+      // R9-25: the tool sends getLogs in JSON-RPC batches, so each answer in a batch is matched to its request by id.
+      const calls = Array.isArray(call) ? call : [call];
+      const answers = Array.isArray(json) ? json : [json];
+      for (const a of answers) {
+        const c = calls.find((x) => x.id === a.id);
+        if (c?.method === "eth_getLogs" && Array.isArray(a.result)) a.result = rewrite(a.result as Array<{ transactionHash: string }>);
+      }
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify(json));
     });
@@ -121,6 +127,11 @@ async function main() {
       await new Promise((r) => setTimeout(r, 100));
     }
   }
+  // R9-25: the tool reads through Multicall3 and refuses to run without it. Anvil has none, so the code Arc has there (fetched once,
+  // multicall3.runtime.hex, held to the pinned hash here) is set at its address. The tool checks the hash again itself.
+  const mc3 = readFileSync(join(here, "multicall3.runtime.hex"), "utf8").trim() as Hex;
+  assert(keccak256(mc3) === MULTICALL3_CODEHASH, "multicall3.runtime.hex is not the pinned Multicall3");
+  await client.request({ method: "anvil_setCode" as never, params: [MULTICALL3, mc3] as never });
 
   const address = (i: number): Address => getAddress(`0x${keccak256(toHex(`holder-${i}`)).slice(26)}`);
   const population = Array.from({ length: 24 }, (_, i) => address(i));

@@ -15,28 +15,48 @@
  *    owner that isn't excluded holds some, a person decides: --other-lp include credits each owner's KAIRO to their leaf, and
  *    --other-lp exclude leaves it out with the pool. Without a decision there is no root.
  *
- * Exit codes: 0 ok; 1 bad input or RPC failure; 2 replay inconsistency (negative balance, a repeated or stray log, malformed
- * exclusions, an empty tree, a position that can't be named or valued); 3 a self-check against the chain failed (supply, a
- * balance, the pool's account); 4 a decision is needed (--other-lp). The RPC URL comes only from the environment and is never printed.
+ * R9-25: reads are batched. Every eth_call that doesn't depend on its sender (totalSupply aside: balanceOf, the pool's reads,
+ * ownerOf, positions, protocolFees) goes through Multicall3's aggregate3 (lib.ts MULTICALL3, pinned by address and code hash and
+ * checked at the head and at the snapshot block), at the snapshot block, at most MULTICALL_BATCH calls per eth_call and one in flight
+ * at a time; each call's failure is its own, and none is ever read as zero. getCode, getLogs, the receipts and the position
+ * valuations (an eth_call from the owner, which Multicall3 can't make) use JSON-RPC batching: up to RPC_BATCH (LOG_BATCH for getLogs)
+ * calls in one HTTP request, one request in flight at a time, every call still retried on its own by withRetry, rate limits waited
+ * out as before.
+ *
+ * Exit codes (R9-18: every one this file can return, README.md lists the same): 0 ok; 1 bad input (a missing or malformed flag,
+ * ARC_RPC_URL unset, a block past the head, an unreadable exclusions file) or any other unexpected error, such as an output file
+ * that can't be written; 2 an RPC failure (every read goes through withRetry, which retries and then throws a ReplayError) or a
+ * replay inconsistency: negative balance, a repeated or stray log, malformed exclusions, an empty tree, a position that can't be
+ * named, a direct position, Multicall3 missing or not the pinned code; 3 a self-check against the chain failed (supply, a balance,
+ * the pool's account, credits past the pool); 4 a decision is needed (--other-lp). The RPC URL comes only from the environment and
+ * is never printed.
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { StandardMerkleTree } from "@openzeppelin/merkle-tree";
-import { createPublicClient, decodeFunctionResult, encodeFunctionData, encodePacked, getAddress, http, isAddress, keccak256, maxUint128, maxUint256, parseAbi, parseAbiItem, toEventSelector, type Address, type Hex, type PublicClient } from "viem";
+import { createPublicClient, decodeFunctionResult, encodeFunctionData, encodePacked, formatUnits, getAddress, http, isAddress, keccak256, parseAbi, parseAbiItem, toEventSelector, type Abi, type Address, type Hex, type PublicClient } from "viem";
 import {
   accountPool,
   applyLpCredits,
   applyTransfers,
   ARC_V3_POSITION_MANAGER,
-  checkLogSet,
-  checkLogsInRange,
+  checkedLogFetch,
+  checkMulticall3,
+  createBatcher,
   DecisionNeeded,
   DEFAULT_EXCLUSIONS,
-  fetchInChunks,
+  eip7702Delegate,
+  fetchRangesBatched,
+  fetchTransferLogs,
   KAIRO_V3_POOL,
+  listedOtherPositions,
   lpCredits,
+  MULTICALL3,
+  multicall3Send,
+  NPM_ABI as NPM,
   ownerOrBurned,
+  positionValueCalldata,
   partition,
   readExclusions,
   reconcileWithChain,
@@ -50,12 +70,15 @@ import {
   type LpPosition,
   type PoolAccount,
   type TransferLike,
+  type Unvaluable,
+  unvaluableField,
+  valuePosition,
 } from "./lib.js";
 
 const TRANSFER = parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 value)");
 const MINT = parseAbiItem("event Mint(address sender, address indexed owner, int24 indexed tickLower, int24 indexed tickUpper, uint128 amount, uint256 amount0, uint256 amount1)");
 const INCREASE_LIQUIDITY = parseAbiItem("event IncreaseLiquidity(uint256 indexed tokenId, uint128 liquidity, uint256 amount0, uint256 amount1)");
-const ERC20 = parseAbi(["function totalSupply() view returns (uint256)", "function balanceOf(address) view returns (uint256)"]);
+const ERC20 = parseAbi(["function totalSupply() view returns (uint256)", "function balanceOf(address) view returns (uint256)", "function decimals() view returns (uint8)"]);
 const POOL = parseAbi([
   "function token0() view returns (address)",
   "function token1() view returns (address)",
@@ -63,14 +86,16 @@ const POOL = parseAbi([
   "function protocolFees() view returns (uint128 token0, uint128 token1)",
   "function positions(bytes32 key) view returns (uint128 liquidity, uint256 feeGrowthInside0LastX128, uint256 feeGrowthInside1LastX128, uint128 tokensOwed0, uint128 tokensOwed1)",
 ]);
-const NPM = parseAbi([
-  "function ownerOf(uint256 tokenId) view returns (address)",
-  "function positions(uint256 tokenId) view returns (uint96 nonce, address operator, address token0, address token1, uint24 fee, int24 tickLower, int24 tickUpper, uint128 liquidity, uint256 feeGrowthInside0LastX128, uint256 feeGrowthInside1LastX128, uint128 tokensOwed0, uint128 tokensOwed1)",
-  "function decreaseLiquidity((uint256 tokenId, uint128 liquidity, uint256 amount0Min, uint256 amount1Min, uint256 deadline) params) payable returns (uint256 amount0, uint256 amount1)",
-  "function collect((uint256 tokenId, address recipient, uint128 amount0Max, uint128 amount1Max) params) payable returns (uint256 amount0, uint256 amount1)",
-  "function multicall(bytes[] data) payable returns (bytes[] results)",
-]);
-const CONCURRENCY = 16;
+/** R9-25: calls per aggregate3 eth_call. */
+const MULTICALL_BATCH = 200;
+/** R9-25: calls per JSON-RPC batch (getCode, receipts, valuations), and getLogs ranges per batch. */
+const RPC_BATCH = 50;
+const LOG_BATCH = 10;
+
+/** One aggregate3 batcher per run, at the snapshot block; `mcRead` decodes one call's answer, its failures its own. */
+type Batcher = ReturnType<typeof createBatcher>;
+const mcRead = <T>(mc: Batcher, address: Address, abi: Abi, functionName: string, args: readonly unknown[] = []) => async (): Promise<T> =>
+  decodeFunctionResult({ abi, functionName, data: await mc.call({ target: address, callData: encodeFunctionData({ abi, functionName, args } as never) }) } as never) as T;
 
 function fail(code: number, message: string): never {
   console.error(`ERROR: ${message}`);
@@ -92,16 +117,26 @@ async function findCreationBlock(client: PublicClient, token: Address, latest: b
   return low;
 }
 
-async function inBatches<T, R>(items: readonly T[], fn: (item: T) => Promise<R>): Promise<R[]> {
+/** `size` at once: with the JSON-RPC batching client, one HTTP request of `size` calls, one in flight at a time. */
+async function inBatches<T, R>(items: readonly T[], size: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = [];
-  for (let i = 0; i < items.length; i += CONCURRENCY) out.push(...(await Promise.all(items.slice(i, i + CONCURRENCY).map(fn))));
+  for (let i = 0; i < items.length; i += size) out.push(...(await Promise.all(items.slice(i, i + size).map(fn))));
   return out;
 }
 
-/** Holders with code. PRD section 3 excludes every pool holding the token; only a human can tell a pool from a Safe. */
-async function holdersWithCode(client: PublicClient, holders: Address[], block: bigint): Promise<Address[]> {
-  const codes = await inBatches(holders, (address) => withRetry(`getCode ${address}`, () => client.getCode({ address, blockNumber: block })));
-  return holders.filter((_, i) => (codes[i] ?? "0x") !== "0x");
+/**
+ * Holders with code. PRD section 3 excludes every pool holding the token; only a human can tell a pool from a Safe. R9-22: an
+ * EIP-7702 delegated EOA (code 0xef0100 || delegate) is a key-held wallet, so it is reported apart from the contracts.
+ */
+async function holdersWithCode(client: PublicClient, holders: Address[], block: bigint): Promise<{ withCode: Address[]; delegated: Array<[Address, Address]> }> {
+  const codes = await inBatches(holders, RPC_BATCH, (address) => withRetry(`getCode ${address}`, () => client.getCode({ address, blockNumber: block })));
+  const withCode = holders.filter((_, i) => (codes[i] ?? "0x") !== "0x");
+  const delegated: Array<[Address, Address]> = [];
+  holders.forEach((a, i) => {
+    const d = eip7702Delegate(codes[i]);
+    if (d !== null) delegated.push([a, d]);
+  });
+  return { withCode, delegated };
 }
 
 interface LpScan {
@@ -110,6 +145,8 @@ interface LpScan {
   skipped: string | null;
   positions: LpPosition[];
   account: PoolAccount | null;
+  /** R9-23: positions whose valuation reverted, credited 0. */
+  unvaluable: Unvaluable[];
 }
 
 /**
@@ -117,38 +154,38 @@ interface LpScan {
  * on the pool by anyone but the manager is a position this tool can't value: if one is still live, it stops. Then the pool's own
  * balance proves the list is whole (lib.ts accountPool).
  */
-async function scanPool(a: { client: PublicClient; token: Address; pool: Address; positionManager: Address; from: bigint; snapshotBlock: bigint; chunk: bigint; exclusions: ReadonlySet<Address>; poolBalance: bigint; ackUnexplained?: bigint }): Promise<LpScan> {
-  const { client, token, pool, positionManager: npm, snapshotBlock } = a;
+async function scanPool(a: { client: PublicClient; batchClient: PublicClient; mc: Batcher; token: Address; pool: Address; positionManager: Address; from: bigint; snapshotBlock: bigint; chunk: bigint; exclusions: ReadonlySet<Address>; poolBalance: bigint; ackUnexplained?: bigint }): Promise<LpScan> {
+  const { client, batchClient, mc, token, pool, positionManager: npm, snapshotBlock } = a;
   const at = { blockNumber: snapshotBlock };
   const code = (await withRetry(`getCode ${pool}`, () => client.getCode({ address: pool, ...at }))) ?? "0x";
-  if (code === "0x") return { pool, positionManager: npm, skipped: `${pool} has no code at block ${snapshotBlock}, so it isn't a pool here`, positions: [], account: null };
+  if (code === "0x") return { pool, positionManager: npm, skipped: `${pool} has no code at block ${snapshotBlock}, so it isn't a pool here`, positions: [], account: null, unvaluable: [] };
+  // R9-25: through Multicall3 at the snapshot block. A call that fails is retried on its own and, if it persists, stops the run.
   const read = <T>(address: Address, abi: typeof POOL | typeof NPM, functionName: string, args: readonly unknown[] = []) =>
-    withRetry(`${functionName} ${address}`, () => client.readContract({ address, abi, functionName: functionName as never, args: args as never, ...at }) as Promise<T>);
+    withRetry(`${functionName} ${address}`, mcRead<T>(mc, address, abi, functionName, args));
   const [token0, token1, fee] = await Promise.all([read<Address>(pool, POOL, "token0"), read<Address>(pool, POOL, "token1"), read<number>(pool, POOL, "fee")]);
   const side = getAddress(token0) === token ? 0 : getAddress(token1) === token ? 1 : -1;
   if (side < 0) throw new ReplayError(`--lp-pool ${pool} trades ${token0} and ${token1}, not ${token}. Name this token's pool, or --lp-pool none`);
   if (!a.exclusions.has(pool)) throw new ReplayError(`--lp-pool ${pool} isn't excluded, so its KAIRO would be counted twice. List it in --exclusions`);
 
-  const mints = await fetchInChunks(a.from, snapshotBlock, a.chunk, async (from, to) => {
-    const found = await client.getLogs({ address: pool, event: MINT, fromBlock: from, toBlock: to, strict: true });
-    checkLogsInRange(found, from, to);
-    return found.map((l) => ({ owner: getAddress(l.args.owner), sender: getAddress(l.args.sender), tickLower: l.args.tickLower, tickUpper: l.args.tickUpper, transactionHash: l.transactionHash, logIndex: l.logIndex }));
-  });
+  const mints = await fetchRangesBatched(a.from, snapshotBlock, a.chunk, LOG_BATCH, checkedLogFetch(
+    (from, to) => batchClient.getLogs({ address: pool, event: MINT, fromBlock: from, toBlock: to, strict: true }),
+    (l) => ({ owner: getAddress(l.args.owner), sender: getAddress(l.args.sender), tickLower: l.args.tickLower, tickUpper: l.args.tickUpper, transactionHash: l.transactionHash, logIndex: l.logIndex }),
+  ));
   // Positions minted on the pool by anyone but the manager. Their key is (owner, ticks), so the pool says if one is still live.
   const direct = [...new Map(mints.filter((m) => m.owner !== npm).map((m) => [`${m.owner}:${m.tickLower}:${m.tickUpper}`, m])).values()];
-  for (const m of direct) {
-    const key = keccak256Packed(m.owner, m.tickLower, m.tickUpper);
-    const [liquidity, , , owed0, owed1] = await read<readonly [bigint, bigint, bigint, bigint, bigint]>(pool, POOL, "positions", [key]);
+  const directPositions = await Promise.all(direct.map((m) => read<readonly [bigint, bigint, bigint, bigint, bigint]>(pool, POOL, "positions", [keccak256Packed(m.owner, m.tickLower, m.tickUpper)])));
+  direct.forEach((m, i) => {
+    const [liquidity, , , owed0, owed1] = directPositions[i];
     if (liquidity !== 0n || owed0 !== 0n || owed1 !== 0n) throw new ReplayError(`DIRECT_POSITION: ${m.owner} holds a live position in ${pool} at ticks ${m.tickLower}..${m.tickUpper}, minted on the pool itself, not through ${npm}. This tool can only value the manager's positions, so it can't say how much of the pool is theirs`);
-  }
+  });
   const managed = mints.filter((m) => m.owner === npm);
   const receipts = new Map<string, Array<{ address: Address; logIndex: number; tokenId: bigint | null }>>();
   const hashes = [...new Set(managed.map((m) => m.transactionHash.toLowerCase()))] as Hex[];
-  await inBatches(hashes, async (hash) => {
+  await inBatches(hashes, RPC_BATCH, async (hash) => {
     // M1.8 Step 7: under this many reads at once the endpoint twice answered "receipt not found" four times running for a mined Mint
     // (0xb29ef23c... and 0x48af604f..., both returned at once when asked again). A receipt gets 8 attempts over about 2 minutes; past
     // that the run still stops, it never goes on without the receipt.
-    const r = await withRetry(`receipt ${hash}`, () => client.getTransactionReceipt({ hash }), 8, 1_000);
+    const r = await withRetry(`receipt ${hash}`, () => batchClient.getTransactionReceipt({ hash }), 8, 1_000);
     receipts.set(
       hash,
       r.logs
@@ -158,36 +195,30 @@ async function scanPool(a: { client: PublicClient; token: Address; pool: Address
   });
   const tokenIds = tokenIdsForMints(managed, receipts);
 
-  const valued = await inBatches(tokenIds, async (tokenId): Promise<LpPosition | null> => {
-    // Burned by the snapshot block only if ownerOf and positions both revert; an endpoint failure is retried, then stops the run.
-    const owner = await ownerOrBurned(
-      tokenId,
-      () => client.readContract({ address: npm, abi: NPM, functionName: "ownerOf", args: [tokenId], ...at }),
-      () => client.readContract({ address: npm, abi: NPM, functionName: "positions", args: [tokenId], ...at }),
-    );
-    if (owner === null) return null;
-    const p = await read<readonly [bigint, Address, Address, Address, number, number, number, bigint, bigint, bigint, bigint, bigint]>(npm, NPM, "positions", [tokenId]);
+  // Burned by the snapshot block only if ownerOf and positions both revert; an endpoint failure is retried, then stops the run.
+  // R9-25: every ownerOf, then every positions, through Multicall3, all at once (the batcher sends them MULTICALL_BATCH at a time).
+  const owners = await Promise.all(tokenIds.map((tokenId) => ownerOrBurned(tokenId, mcRead<Address>(mc, npm, NPM, "ownerOf", [tokenId]), mcRead(mc, npm, NPM, "positions", [tokenId]))));
+  const live = tokenIds.map((tokenId, i) => ({ tokenId, owner: owners[i] })).filter((x): x is { tokenId: bigint; owner: Address } => x.owner !== null);
+  type Npos = readonly [bigint, Address, Address, Address, number, number, number, bigint, bigint, bigint, bigint, bigint];
+  const reads = await Promise.all(live.map(({ tokenId }) => read<Npos>(npm, NPM, "positions", [tokenId])));
+  const unvaluable: Unvaluable[] = [];
+  const valued = await inBatches(live.map((x, i) => ({ ...x, p: reads[i] })), RPC_BATCH, async ({ tokenId, owner, p }): Promise<LpPosition> => {
     const [, , p0, p1, pFee, , , liquidity, , , owed0, owed1] = p;
     if (getAddress(p0) !== getAddress(token0) || getAddress(p1) !== getAddress(token1) || pFee !== fee) throw new ReplayError(`position ${tokenId} is in ${p0}/${p1} fee ${pFee}, not this pool, though its Mint was on ${pool}`);
     if (liquidity === 0n && owed0 === 0n && owed1 === 0n) return { tokenId, owner, amount: 0n, ownerExcluded: a.exclusions.has(owner) };
-    // The manager's own exit, read-only from its owner: principal at the snapshot block's price, plus every fee it has earned.
-    const calls: Hex[] = [];
-    if (liquidity > 0n) calls.push(encodeFunctionData({ abi: NPM, functionName: "decreaseLiquidity", args: [{ tokenId, liquidity, amount0Min: 0n, amount1Min: 0n, deadline: maxUint256 }] }));
-    calls.push(encodeFunctionData({ abi: NPM, functionName: "collect", args: [{ tokenId, recipient: owner, amount0Max: maxUint128, amount1Max: maxUint128 }] }));
-    let results: readonly Hex[];
-    try {
-      const { data } = await withRetry(`value position ${tokenId}`, () => client.call({ account: owner, to: npm, data: encodeFunctionData({ abi: NPM, functionName: "multicall", args: [calls] }), ...at }));
-      results = decodeFunctionResult({ abi: NPM, functionName: "multicall", data: data ?? "0x" });
-    } catch (error) {
-      throw new ReplayError(`position ${tokenId} of ${owner} couldn't be valued by the manager's own collect at block ${snapshotBlock}: ${safeMessage(error)}`);
-    }
-    const [c0, c1] = decodeFunctionResult({ abi: NPM, functionName: "collect", data: results[results.length - 1] });
-    return { tokenId, owner, amount: side === 0 ? c0 : c1, ownerExcluded: a.exclusions.has(owner) };
+    // The manager's own exit, read-only from its owner (the manager checks the caller): principal at the snapshot block's price,
+    // plus every fee it has earned. R9-23: collect pays the zero address (the manager itself), and a revert is not fatal.
+    const v = await valuePosition(tokenId, owner, side === 0 ? 0 : 1, async () => (await batchClient.call({ account: owner, to: npm, data: positionValueCalldata(tokenId, liquidity), ...at })).data);
+    if (v.unvaluable) unvaluable.push(v.unvaluable);
+    return { tokenId, owner, amount: v.amount, ownerExcluded: a.exclusions.has(owner) };
   });
-  const positions = valued.filter((p): p is LpPosition => p !== null);
+  const positions = valued;
+  unvaluable.sort((x, y) => (x.tokenId < y.tokenId ? -1 : x.tokenId > y.tokenId ? 1 : 0));
+  // Printed before the pool's account, which counts their tokens as unexplained and may stop the run.
+  for (const u of unvaluable) console.warn(`WARNING: position ${u.tokenId} of ${u.owner} can't be valued by the manager's own collect at block ${snapshotBlock} (${u.reason}). Credited 0, listed in proofs.json "unvaluable"; its tokens count as unexplained in the pool's account`);
   const [fees0, fees1] = await read<readonly [bigint, bigint]>(pool, POOL, "protocolFees");
   const account = accountPool({ poolBalance: a.poolBalance, positions, protocolFees: side === 0 ? fees0 : fees1, ackUnexplained: a.ackUnexplained });
-  return { pool, positionManager: npm, skipped: null, positions, account };
+  return { pool, positionManager: npm, skipped: null, positions, account, unvaluable };
 }
 
 const INCREASE_LIQUIDITY_TOPIC = toEventSelector(INCREASE_LIQUIDITY);
@@ -232,6 +263,8 @@ async function main(): Promise<void> {
   if (values.exclusions) for (const [address, label] of readExclusions(values.exclusions)) exclusions.set(address, label);
 
   const client = createPublicClient({ transport: http(rpcUrl, { retryCount: 0, timeout: 60_000 }) }) as PublicClient;
+  // R9-25: the same endpoint, with calls made together sent as one JSON-RPC batch (inBatches and fetchRangesBatched bound how many).
+  const batchClient = createPublicClient({ transport: http(rpcUrl, { retryCount: 0, timeout: 120_000, batch: { batchSize: RPC_BATCH, wait: 0 } }) }) as PublicClient;
   const latest = await withRetry("getBlockNumber", () => client.getBlockNumber());
   if (snapshotBlock > latest) fail(1, `snapshot block ${snapshotBlock} is beyond the chain head ${latest}`);
 
@@ -239,30 +272,24 @@ async function main(): Promise<void> {
     values["creation-block"] !== undefined ? BigInt(values["creation-block"]) : await findCreationBlock(client, token, snapshotBlock);
   if (creationBlock > snapshotBlock) fail(1, `creation block ${creationBlock} is after the snapshot block ${snapshotBlock}`);
   const chainId = await withRetry("getChainId", () => client.getChainId());
-  console.log(`chain ${chainId}, token ${token}, replaying blocks ${creationBlock}..${snapshotBlock} (chunk ${chunk})`);
+  // R9-25: Multicall3 must be the pinned code at the head and at the snapshot block, or nothing is read through it.
+  for (const at of [latest, snapshotBlock]) checkMulticall3(await withRetry(`getCode ${MULTICALL3} ${at}`, () => client.getCode({ address: MULTICALL3, blockNumber: at })), at);
+  const mc = createBatcher(multicall3Send(async (data) => (await client.call({ to: MULTICALL3, data, blockNumber: snapshotBlock })).data), MULTICALL_BATCH);
+  console.log(`chain ${chainId}, token ${token}, replaying blocks ${creationBlock}..${snapshotBlock} (chunk ${chunk}); reads batched through Multicall3 ${MULTICALL3} and JSON-RPC batches`);
 
   let chunks = 0;
-  const logs = await fetchInChunks<TransferLike>(
+  const logs = await fetchTransferLogs(
+    (from, to) => batchClient.getLogs({ address: token, event: TRANSFER, fromBlock: from, toBlock: to, strict: true }),
+    (l) => ({ from: l.args.from, to: l.args.to, value: l.args.value, blockNumber: l.blockNumber, logIndex: l.logIndex, transactionHash: l.transactionHash }),
     creationBlock,
     snapshotBlock,
     chunk,
-    async (from, to) => {
-      const found = await client.getLogs({ address: token, event: TRANSFER, fromBlock: from, toBlock: to, strict: true });
-      checkLogsInRange(found, from, to);
-      return found.map((l) => ({
-        from: l.args.from,
-        to: l.args.to,
-        value: l.args.value,
-        blockNumber: l.blockNumber,
-        logIndex: l.logIndex,
-        transactionHash: l.transactionHash,
-      }));
-    },
+    LOG_BATCH,
+    undefined,
     () => {
       chunks++;
     },
   );
-  checkLogSet(logs);
 
   const balances = new Map<Address, bigint>();
   applyTransfers(balances, logs);
@@ -280,7 +307,8 @@ async function main(): Promise<void> {
   // Round 8 T15: a dropped or repeated transfer between two holders leaves the total alone. Every address against balanceOf.
   const touched = touchedAddresses(logs);
   const onChain = new Map<Address, bigint>();
-  const read = await inBatches(touched, (address) => withRetry(`balanceOf ${address}`, () => client.readContract({ address: token, abi: ERC20, functionName: "balanceOf", args: [address], blockNumber: snapshotBlock })));
+  // R9-25: through Multicall3, MULTICALL_BATCH per eth_call. A balanceOf that fails is retried on its own, then stops the run: never 0.
+  const read = await Promise.all(touched.map((address) => withRetry(`balanceOf ${address}`, mcRead<bigint>(mc, token, ERC20, "balanceOf", [address]))));
   touched.forEach((address, i) => onChain.set(address, read[i]));
   const mismatches = reconcileWithChain(balances, onChain, touched);
   if (mismatches.length > 0) {
@@ -292,8 +320,8 @@ async function main(): Promise<void> {
   // Round 8 T15: KAIRO in other LPs' positions in the excluded pool.
   const scan: LpScan =
     lpPoolText === "none"
-      ? { pool: ZERO, positionManager: getAddress(npmText), skipped: "--lp-pool none", positions: [], account: null }
-      : await scanPool({ client, token, pool: getAddress(lpPoolText), positionManager: getAddress(npmText), from: creationBlock, snapshotBlock, chunk, exclusions: new Set(exclusions.keys()), poolBalance: balances.get(getAddress(lpPoolText)) ?? 0n, ackUnexplained: ackText === undefined ? undefined : BigInt(ackText) });
+      ? { pool: ZERO, positionManager: getAddress(npmText), skipped: "--lp-pool none", positions: [], account: null, unvaluable: [] }
+      : await scanPool({ client, batchClient, mc, token, pool: getAddress(lpPoolText), positionManager: getAddress(npmText), from: creationBlock, snapshotBlock, chunk, exclusions: new Set(exclusions.keys()), poolBalance: balances.get(getAddress(lpPoolText)) ?? 0n, ackUnexplained: ackText === undefined ? undefined : BigInt(ackText) });
   const others = scan.positions.filter((p) => !p.ownerExcluded && p.amount > 0n);
   const outside = others.reduce((s, p) => s + p.amount, 0n);
   const out = values.out!;
@@ -320,7 +348,13 @@ async function main(): Promise<void> {
     proof: tree.getProof([address, balance.toString()]),
   }));
 
-  const contracts = await holdersWithCode(client, included.map(([a]) => a), snapshotBlock);
+  const { withCode: contracts, delegated } = await holdersWithCode(batchClient, included.map(([a]) => a), snapshotBlock);
+  const delegatedSet = new Set(delegated.map(([a]) => a));
+  const plainContracts = contracts.filter((a) => !delegatedSet.has(a));
+  const delegatedTotal = delegated.reduce((s, [a]) => s + (balances.get(a) ?? 0n), 0n);
+  const plainTotal = plainContracts.reduce((s, a) => s + (balances.get(a) ?? 0n), 0n);
+  const decimals = await withRetry("decimals", mcRead<number>(mc, token, ERC20, "decimals")).catch(() => null);
+  const human = (raw: bigint) => (decimals === null ? `${raw} raw` : `${formatUnits(raw, decimals)} (${raw} raw)`);
 
   writeFileSync(join(out, "snapshot.csv"), ["address,balance", ...included.map(([a, b]) => `${a},${b}`)].join("\n") + "\n");
   writeFileSync(
@@ -354,11 +388,16 @@ async function main(): Promise<void> {
           positionManager: scan.positionManager,
           skipped: scan.skipped,
           kairoOutsideExcluded: outside.toString(),
-          positions: others.map((p) => ({ tokenId: p.tokenId.toString(), owner: p.owner, kairo: p.amount.toString(), credited: recorded === "include" })),
+          // R9-23 (format agreed with open-check, d5874e50): an unvaluable position stays here at kairo "0", with no credit row.
+          positions: listedOtherPositions(scan.positions, scan.unvaluable).map((p) => ({ tokenId: p.tokenId.toString(), owner: p.owner, kairo: p.amount.toString(), credited: recorded === "include" })),
           credits: credits.map(([address, amount]) => ({ address, amount: amount.toString() })),
           excludedOwnerPositions: scan.positions.filter((p) => p.ownerExcluded).map((p) => ({ tokenId: p.tokenId.toString(), owner: p.owner, kairo: p.amount.toString() })),
           poolAccount: scan.account && { poolBalance: scan.account.poolBalance.toString(), positionsTotal: scan.account.positionsTotal.toString(), protocolFees: scan.account.protocolFees.toString(), unexplained: scan.account.unexplained.toString(), statedByHand: ackText ?? null },
         },
+        // R9-23: positions whose valuation by the manager's own collect (recipient 0) reverted. Each stays in otherLp.positions or
+        // otherLp.excludedOwnerPositions at kairo "0" with no credit row, and its KAIRO counts as unexplained in the pool's account.
+        // Left out when there are none, so a file with no unvaluable position is byte-identical to one from before M1.10.
+        ...unvaluableField(scan.unvaluable),
         holders,
       },
       null,
@@ -366,6 +405,8 @@ async function main(): Promise<void> {
     ) + "\n",
   );
   writeFileSync(join(out, "holder-contracts.csv"), ["address,balance", ...contracts.map((a) => `${a},${balances.get(a)}`)].join("\n") + "\n");
+  // R9-22: the EIP-7702 delegated EOAs among them, with the contract each delegates to.
+  writeFileSync(join(out, "holder-eip7702.csv"), ["address,balance,delegate", ...delegated.map(([a, d]) => `${a},${balances.get(a)},${d}`)].join("\n") + "\n");
 
   console.log(`logs replayed:     ${logs.length} in ${chunks} chunks, no log twice`);
   console.log(`root:              ${tree.root}`);
@@ -375,8 +416,11 @@ async function main(): Promise<void> {
   console.log(`totalSupply:       ${totalSupply}`);
   console.log(`self-check:        PASS (included + excluded == totalSupply at block ${snapshotBlock})`);
   console.log(`other LP decision: ${recorded}${recorded === "include" ? `, ${credited} raw credited to ${credits.length} owners (lp-credits.csv)` : recorded === "exclude" ? `, ${outside} raw left out with the pool` : ""}`);
-  if (contracts.length > 0) {
-    console.log(`REVIEW BEFORE PUBLISHING: ${contracts.length} included holders have code, listed in holder-contracts.csv.`);
+  console.log(`holders with code:  ${contracts.length} included holders have code (holder-contracts.csv): ${delegated.length} EIP-7702 delegated EOAs holding ${human(delegatedTotal)} (holder-eip7702.csv), and ${plainContracts.length} contracts holding ${human(plainTotal)}`);
+  console.log(`reads:              ${mc.stats.calls} eth_calls in ${mc.stats.requests} Multicall3 aggregate3 requests`);
+  if (scan.unvaluable.length > 0) console.log(`UNVALUABLE:         ${scan.unvaluable.length} positions couldn't be valued and are credited 0 (proofs.json "unvaluable"); see the warnings above`);
+  if (plainContracts.length > 0) {
+    console.log(`REVIEW BEFORE PUBLISHING: ${plainContracts.length} included holders are contracts (not EIP-7702 delegated EOAs, which are key-held wallets), listed in holder-contracts.csv with the ${delegated.length} delegated EOAs.`);
     console.log(`A pool or locker among them must be added to --exclusions (PRD section 3). A Safe is a legitimate holder.`);
   }
 }
