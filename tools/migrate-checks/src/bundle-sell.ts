@@ -25,7 +25,8 @@ import { execThroughSafe, ForkFailed, startFork, stopFork } from "./fork-sim.js"
 import { safeMessage, withRetry } from "./lib.js";
 import { migrationProblem, migrationSummary } from "./migration-checks.js";
 import { modulesLines, ModulesRefused, requireStatedModules } from "./safe-modules.js";
-import { allowedModulesFromPlanFile } from "./plan-modules.js";
+import { planFromFile } from "./plan-modules.js";
+import { FeeRefused, feeLine, feeOf, feePercent } from "./fee.js";
 import { decodeMultiSendLegs } from "./own-launch.js";
 import { readPoolState } from "./pool-state.js";
 import { callOnlyForVersion, readSafeTxHash, SAFE_ABI, safeExecutionOutcome, safeTxGasFromMeasured, SafeTxGasRefused, txBuilderJson } from "./safe-tx.js";
@@ -59,8 +60,9 @@ async function main(): Promise<number> {
   const { values } = parseArgs({ options: { migration: { type: "string" }, safe: { type: "string" }, portal: { type: "string" }, "migration-deploy-tx": { type: "string" }, block: { type: "string" }, "floor-bps": { type: "string" }, "deadline-seconds": { type: "string" }, "multi-send": { type: "string" }, "ack-safe-kairo": { type: "string" }, "ack-batch-sells-less": { type: "string" }, "builder-json": { type: "string" }, "flat-json": { type: "string" }, "verify-tx": { type: "string" }, "safe-tx-gas": { type: "string" }, json: { type: "string" }, plan: { type: "string" } } });
   const url = process.env.ARC_RPC_URL;
   if (!url) throw new Error("ARC_RPC_URL is not set, so nothing was checked. Do not sign");
-  const allowedModules = allowedModulesFromPlanFile(values.plan);
   for (const name of ["migration", "safe", "portal"] as const) if (!values[name] || !isAddress(values[name]!, { strict: true })) throw new Error(`--${name} must be an address, with a valid checksum if it's mixed case`);
+  // DD3 and HH1: the plan's allowedModules and its feeBps (the fee step 7 takes, which this batch's dev-buy projection allows for).
+  const { allowedModules, fee } = planFromFile(values.plan, [["--safe", getAddress(values.safe!)], ["--migration", getAddress(values.migration!)], ["--portal", getAddress(values.portal!)]]);
   if (values["multi-send"] !== undefined && !isAddress(values["multi-send"], { strict: true })) throw new Error("--multi-send must be an address, with a valid checksum if it's mixed case");
   if (!values["migration-deploy-tx"] || !/^0x[0-9a-fA-F]{64}$/.test(values["migration-deploy-tx"])) throw new Error("--migration-deploy-tx must be the migration's deployment transaction hash, recorded at runbook step 3");
   for (const name of ["block", "floor-bps", "deadline-seconds", "ack-safe-kairo", "ack-batch-sells-less", "safe-tx-gas"] as const) if (values[name] !== undefined && !/^\d+$/.test(values[name]!)) throw new Error(`--${name} must be digits only`);
@@ -95,6 +97,7 @@ async function main(): Promise<number> {
   if (threshold === 0n) throw new BundleRefused("NOT_A_SAFE", `${safe} doesn't answer getThreshold, so it isn't a Safe. A MultiSend batch needs a Safe`);
   const liveModules = await requireStatedModules(client, safe, allowedModules, block);
   for (const l of modulesLines(safe, liveModules)) console.log(l);
+  console.log(feeLine(fee));
   const m = <T>(functionName: string) => withRetry(() => client.readContract({ address: migration, abi: MIGRATION, functionName: functionName as never, blockNumber: block }) as Promise<T>);
   const bal = (token: Address, who: Address) => withRetry(() => client.readContract({ address: token, abi: ERC20, functionName: "balanceOf", args: [who], blockNumber: block }));
   const [phase, depositEnd, totalDeposited, withdrawable, safeKairo, safeUsdc] = await Promise.all([m<number>("phase"), m<bigint>("depositEnd"), m<bigint>("totalDeposited"), bal(KAIRO, migration), bal(KAIRO, safe), bal(USDC, safe)]);
@@ -134,9 +137,9 @@ async function main(): Promise<number> {
 
   // ---- what this sale can buy at step 8. Cancel is the alternative, and it's gone once this runs.
   const [, seed, , launchFee, price] = await withRetry(() => client.readContract({ address: portal, abi: PORTAL_TERMS, functionName: "previewTerms", args: [USDC, 100, 100, [10_000, 0, 0, 0]], blockNumber: block }));
-  const devBuy = floor.sell.amountOut - (floor.sell.amountOut * 250n) / 10_000n - seed - launchFee;
+  const devBuy = floor.sell.amountOut - feeOf(floor.sell.amountOut, fee.feeBps) - seed - launchFee;
   if (price !== 10n ** 18n) throw new BundleRefused("LAUNCH_NOT_READY", `the Portal prices USDC at ${price}, not 1e18. check-launch would refuse the launch, and cancel() would be gone`);
-  if (devBuy <= 0n) throw new BundleRefused("NOTHING_TO_WITHDRAW", `this sale pays ${floor.sell.amountOut} raw USDC, which after the 2.5% doesn't cover the launch's seed ${seed} and fee ${launchFee}. There could be no launch, and cancel() would be gone: this is the cancel path`);
+  if (devBuy <= 0n) throw new BundleRefused("NOTHING_TO_WITHDRAW", `this sale pays ${floor.sell.amountOut} raw USDC, which ${fee.feeBps === 0n ? "with the fee waived" : `after the ${feePercent(fee.feeBps)} fee`} doesn't cover the launch's seed ${seed} and fee ${launchFee}. There could be no launch, and cancel() would be gone: this is the cancel path`);
   const projectedBps = devBuy > 0n ? (openingBuyCurve({ token: "0xFFfFfFffFFfffFFfFFfFFFFFffFFFffffFfFFFfF", quote: USDC, priceUsd: price, decimals: 6, seed, openingBuy: devBuy, buyTaxBps: 100 }).tokensOut * 10_000n) / 10n ** 27n : 0n;
 
   // ---- the batch, read back from its own bytes before anything relies on it
@@ -217,7 +220,8 @@ async function main(): Promise<number> {
   console.log(`     IF IT FAILS: the batch carries safeTxGas ${safeTxGas}, so a sale that fails inside (minOut not met, deadline passed) still mines, and its receipt has ExecutionFailure from the Safe. THEN THE NONCE IS USED AND THE SIGNATURES ARE SPENT: RE-SIGN, by re-running this at the head. Only if the outer transaction itself reverted, with no ExecutionFailure (say, sent with too little gas), is the nonce unused: then this signed batch stays live until its deadline, so land the replacement at once or use up its nonce.`);
   console.log(`     If it keeps failing because someone sells first: re-sign privately. Nothing widens the 1% floor. cancelStale after the grace period is the last resort. Each re-sign reads the pool as it is then, so after a sell its floor is lower: compare it with your first read.`);
   console.log(`  6. If someone sends KAIRO to the migration after this read, the withdrawal takes it too and only ${amount} is sold, so the rest stays in the Safe. check-launch and plan-step10 then need --ack-sale-below-withdrawn with the exact difference. No tool here sells that KAIRO: it stays in the Safe unless the signers sell it by hand.`);
-  console.log(`  7. At step 8 this sale buys about ${Number(projectedBps) / 100}% of the new token's supply, after the 2.5%, with a 1% buy tax.`);
+  console.log(`  7. At step 8 this sale buys about ${Number(projectedBps) / 100}% of the new token's supply, ${fee.feeBps === 0n ? "with the fee waived (all of the sale goes in)" : `after the plan's ${feePercent(fee.feeBps)} fee`}, with a 1% buy tax.`);
+  console.log(`     ${feeLine(fee)}`);
   if (projectedBps < MIN_SAFE_SUPPLY_BPS) console.log(`LOW TURNOUT. That is below the ${Number(MIN_SAFE_SUPPLY_BPS) / 100}% check-launch and plan-step10 expect, so both will need --ack-safe-supply-bps. Decide now: cancel() is gone once this runs, and depositors get their KAIRO back only by cancel.`);
   if (ackSellsLess !== undefined) console.log(`STATED BY HAND: --ack-batch-sells-less ${ackSellsLess}: the batch leaves that much unsold in the Safe. This tool can't tell when it arrived, only that it's within ${MAX_SELLS_LESS_BPS} bp and that all of what depositors recorded is still sold. check-launch and plan-step10 need --ack-sale-below-withdrawn with the exact difference at execution: withdrawnAmount less what this batch sells.`);
   if (ackKairo !== undefined) console.log(`STATED BY HAND: --ack-safe-kairo ${ackKairo}: this stays in the Safe, unsold. Be sure of it.`);
@@ -254,7 +258,7 @@ main()
   .then(
     (code) => code,
     (error) => {
-      if (error instanceof BundleRefused || error instanceof FloorRefused || error instanceof ModulesRefused) {
+      if (error instanceof BundleRefused || error instanceof FloorRefused || error instanceof ModulesRefused || error instanceof FeeRefused) {
         console.error(`REFUSED: ${safeMessage(error)}`);
         return 2;
       }

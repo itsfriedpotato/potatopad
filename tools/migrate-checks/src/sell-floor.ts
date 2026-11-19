@@ -40,7 +40,8 @@ import { safeMessage, withRetry } from "./lib.js";
 import { readPoolState } from "./pool-state.js";
 import { migrationProblem, migrationSummary } from "./migration-checks.js";
 import { modulesLines, ModulesRefused, requireStatedModules } from "./safe-modules.js";
-import { allowedModulesFromPlanFile } from "./plan-modules.js";
+import { planFromFile } from "./plan-modules.js";
+import { FeeRefused, feeLine } from "./fee.js";
 import { BUNDLE_ROUTER, bundleCall, BundleRefused, BundleSimFailed, checkAtomic, checkBundleIsSale, checkDeadlineSeconds, checkGivenTerms, checkMultiSend, checkSafeTxGas, checkSaleEnd, decodeGivenSale, DEFAULT_DEADLINE_SECONDS, MAX_HEAD_AGE_SECONDS, parseGivenBundle, saleLegs, statedSafeTxGas } from "./bundle-sell-lib.js";
 import { computeFloor, FloorRefused } from "./sell-floor-lib.js";
 
@@ -115,7 +116,9 @@ async function main(): Promise<number> {
     if (values.block !== undefined || values.recipient !== undefined) throw new Error("--block and --recipient only exist with --rehearsal: a floor for signing is read at the head, and pays the Safe");
   } else if (values.safe || values.migration || values.portal || values["migration-deploy-tx"]) throw new Error("--safe, --migration, --portal and --migration-deploy-tx don't apply to --rehearsal");
   // Read after the input checks above, so a missing or malformed flag is exit 1 before the plan is asked for.
-  const allowedModules = rehearsal ? [] : allowedModulesFromPlanFile(values.plan);
+  // HH1: a plan states feeBps in every mode that has one; the sale's own output prints it.
+  const planRead = rehearsal ? null : planFromFile(values.plan);
+  const allowedModules = planRead?.allowedModules ?? [];
   const pool = POOL;
   const named = rehearsal ? values.recipient : values.safe;
   const recipient = named ? getAddress(named) : RECIPIENT_MSG_SENDER;
@@ -153,6 +156,7 @@ async function main(): Promise<number> {
     if (problem) throw new FloorRefused(problem);
     const liveModules = await requireStatedModules(client, recipient, allowedModules, blockNumber);
     for (const l of modulesLines(recipient, liveModules)) console.log(l);
+    console.log(feeLine(planRead!.fee));
     const m = <T>(functionName: string) => withRetry(() => client.readContract({ address: migration, abi: MIGRATION, functionName: functionName as never, blockNumber }) as Promise<T>);
     const [phase, owner, oldToken, sourcePool, withdrawn, deposited] = await Promise.all([m<number>("phase"), m<Address>("owner"), m<Address>("oldToken"), m<Address>("sourcePool"), m<bigint>("withdrawnAmount"), m<bigint>("totalDeposited")]);
     totalDeposited = deposited;
@@ -343,7 +347,7 @@ main()
   .then(
     (code) => code,
     (error) => {
-      if (error instanceof FloorRefused || error instanceof ModulesRefused || error instanceof BundleRefused) {
+      if (error instanceof FloorRefused || error instanceof ModulesRefused || error instanceof BundleRefused || error instanceof FeeRefused) {
         console.error(`REFUSED: ${safeMessage(error)}`);
         return 2;
       }

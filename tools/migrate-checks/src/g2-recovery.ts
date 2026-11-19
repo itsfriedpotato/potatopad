@@ -1,7 +1,9 @@
 /**
  * G2 follow-through: recomputes the PRD section 4 recovery table from measured pool state, read-only.
  *
- *   ARC_RPC_URL=... npx tsx src/g2-recovery.ts --block N --depositable <raw KAIRO> [--pool 0x..] [--fixture path.json]
+ *   ARC_RPC_URL=... npx tsx src/g2-recovery.ts --block N --depositable <raw KAIRO> --fee-bps N [--pool 0x..] [--fixture path.json]
+ *
+ * --fee-bps (HH1, PRD v2.1) is required: the migration's fee, 0 to 500, as the plan will state it (src/fee.ts). There is no default.
  *
  * --depositable is the snapshot tool's included total at the same block: KAIRO that can actually be deposited. "d"
  * in the table is a share of it. --fixture writes what the fork test needs to hold this math against a real pool.swap.
@@ -13,6 +15,7 @@
 import { writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { formatUnits, getAddress, parseAbi, type Address } from "viem";
+import { feeBpsFromText, feeOf, feePercent } from "./fee.js";
 import { clientOrSkip, fail, withRetry } from "./lib.js";
 import { POOL_ABI, readPoolState } from "./pool-state.js";
 import { Q96, sellToken1, sqrtRatioAtTick } from "./v3-math.js";
@@ -20,10 +23,9 @@ import { Q96, sellToken1, sqrtRatioAtTick } from "./v3-math.js";
 const POOL_DEFAULT = "0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db";
 const ERC20 = parseAbi(["function balanceOf(address) view returns (uint256)"]);
 
-const FEE_BPS = 250n;
 const SHARES = [10, 25, 50, 75, 100];
 /**
- * PRD v1.0 section 4, DexScreener-based. d: [recovered, fee, net]. M1.10 R9-18: v1.0's "above the 8,107 cap" column is gone. That cap
+ * PRD v1.0 section 4, DexScreener-based, with v1.0's 2.5% fee. d: [recovered, fee, net]. M1.10 R9-18: v1.0's "above the 8,107 cap" column is gone. That cap
  * was the largest opening buy under a $45k bond (PRD v1.0-v1.3 section 4); the launch has no such cap now (the whole net buys in, Y3),
  * so a figure against it meant nothing.
  */
@@ -48,8 +50,10 @@ async function main() {
       depositable: { type: "string" },
       pool: { type: "string", default: POOL_DEFAULT },
       fixture: { type: "string" },
+      "fee-bps": { type: "string" },
     },
   });
+  const feeBps = feeBpsFromText(values["fee-bps"]);
   if (!values.block || !values.depositable) throw new Error("--block and --depositable are required");
   const blockNumber = BigInt(values.block);
   const depositable = BigInt(values.depositable);
@@ -74,6 +78,7 @@ async function main() {
   const virtualKairo = (liquidity * sqrtPriceX96) / Q96;
 
   console.log(`chain ${chainId}, block ${blockNumber}, pool ${pool}`);
+  console.log(feeBps === 0n ? "fee: WAIVED (0 bps), --fee-bps" : `fee: ${feePercent(feeBps)} (${feeBps} bps), --fee-bps`);
   console.log(`token0 ${token0}, token1 ${token1}, fee ${feePips} pips`);
   console.log(`slot0: tick ${tick}, sqrtPriceX96 ${sqrtPriceX96}; liquidity ${liquidity}`);
   console.log(`pool balances: ${formatUnits(usdcBalance, 6)} USDC, ${formatUnits(kairoBalance, 18)} KAIRO`);
@@ -97,14 +102,14 @@ async function main() {
 
   const print = (title: string, rows: Row[]) => {
     console.log(`\n${title}`);
-    console.log(`d    | KAIRO sold   | recovered | 2.5% fee | net    | v1.0 recov.   | diff    | v1.0 net | diff    | avg below spot | KAIRO unsold`);
+    console.log(`d    | KAIRO sold   | recovered | fee ${feePercent(feeBps).padEnd(5)}| net    | v1.0 recov.   | diff    | v1.0 net (2.5%) | diff    | avg below spot | KAIRO unsold`);
     for (const r of rows) {
       const recovered = usd(r.amountOut);
-      const fee = usd((r.amountOut * FEE_BPS) / 10_000n);
+      const fee = usd(feeOf(r.amountOut, feeBps));
       const net = recovered - fee;
       const prd = PRD[r.d];
       console.log(
-        `${String(r.d).padStart(3)}% | ${whole(Number(formatUnits(r.sold, 18))).padStart(12)} | ${whole(recovered).padStart(9)} | ${whole(fee).padStart(8)} | ${whole(net).padStart(6)} | ${whole(prd[0]).padStart(13)} | ${signed(recovered - prd[0]).padStart(7)} | ${whole(prd[2]).padStart(7)} | ${signed(net - prd[2]).padStart(7)} | ${`${belowSpot(r).toFixed(1)}%`.padStart(14)} | ${whole(Number(formatUnits(r.unsold, 18)))}`,
+        `${String(r.d).padStart(3)}% | ${whole(Number(formatUnits(r.sold, 18))).padStart(12)} | ${whole(recovered).padStart(9)} | ${whole(fee).padStart(8)} | ${whole(net).padStart(6)} | ${whole(prd[0]).padStart(13)} | ${signed(recovered - prd[0]).padStart(7)} | ${whole(prd[2]).padStart(15)} | ${signed(net - prd[2]).padStart(7)} | ${`${belowSpot(r).toFixed(1)}%`.padStart(14)} | ${whole(Number(formatUnits(r.unsold, 18)))}`,
       );
     }
   };

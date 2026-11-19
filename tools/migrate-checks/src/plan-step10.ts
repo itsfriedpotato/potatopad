@@ -38,6 +38,9 @@
  * (src/migration-checks.ts), in any phase. Run it at runbook step 3 and again before step 5, because those checks can't be
  * overridden, and by step 9 the KAIRO is sold.
  *
+ * HH1 (PRD v2.1): --plan must state feeBps (src/fee.ts). The launch's spend is held to the sale less feeOf(proceeds, feeBps), all of it
+ * when the fee is waived; then any USDC Transfer out of the Safe from the sale's transaction until the launch is FEE_WAIVED_USDC_OUT.
+ *
  * Exit codes: 0 plan is good; 1 bad input or RPC failure; 2 refused before simulating; 3 the simulation disagreed, or a stray balance needs stating.
  * With no ARC_RPC_URL this exits 1, unlike the measurement scripts: a missing check must not look like a skip.
  */
@@ -47,7 +50,9 @@ import { createPublicClient, encodeAbiParameters, encodeFunctionData, formatUnit
 import { safeMessage, withRetry } from "./lib.js";
 import { migrationProblem, migrationSummary } from "./migration-checks.js";
 import { modulesLines, ModulesRefused, requireStatedModules } from "./safe-modules.js";
-import { allowedModulesFromPlanFile } from "./plan-modules.js";
+import { planFromFile } from "./plan-modules.js";
+import { checkNoUsdcOut, FeeRefused, feeLine, feePercent } from "./fee.js";
+import { readUsdcOut } from "./launch-reads.js";
 import { assertPlannedTokenIsLaunched, checkUnsoldHeld, checkDevBuySpend, checkHoldingsMatchDevBuy, checkOwnLaunch, checkSale, launchPoolId, OwnLaunchRefused, SAFE_EXECUTION_FAILURE_TOPIC, SAFE_EXECUTION_SUCCESS_TOPIC, type LaunchRecord, type LaunchTx, type OwnLaunchEvidence } from "./own-launch.js";
 import { execThroughSafe, ForkFailed, startFork, stopFork } from "./fork-sim.js";
 import { parseSafeTxFile, plainCall, readSafeTxHash, SAFE_ABI, TxFileRefused, type SafeCall, type SafeTx } from "./safe-tx.js";
@@ -180,8 +185,8 @@ async function readOwnLaunch(client: PublicClient, a: { hash: Hex; head: bigint;
 }
 
 /** Reads the Safe's sale and holds the launch's spend to it (Y3, Y4). Returns what the sale paid and the stated shortfall. */
-async function readSale(client: PublicClient, a: { hash: Hex; head: bigint; migration: Address; owner: Address; launch: OwnLaunchEvidence; launchIndex: number; ackShort?: bigint; ackSold?: bigint }) {
-  const { hash, head, migration, owner, launch, launchIndex, ackShort, ackSold } = a;
+async function readSale(client: PublicClient, a: { hash: Hex; head: bigint; migration: Address; owner: Address; launch: OwnLaunchEvidence; launchIndex: number; ackShort?: bigint; ackSold?: bigint; feeBps: bigint }) {
+  const { hash, head, migration, owner, launch, launchIndex, ackShort, ackSold, feeBps } = a;
   let receipt;
   try {
     receipt = await withRetry(() => client.getTransactionReceipt({ hash }));
@@ -197,7 +202,9 @@ async function readSale(client: PublicClient, a: { hash: Hex; head: bigint; migr
   const phaseAtSaleBlock = existedThen ? await withRetry(() => client.readContract({ address: migration, abi: MIGRATION, functionName: "phase", blockNumber: receipt.blockNumber })) : 0;
   const proceeds = checkSale({ hash, status: receipt.status, blockNumber: receipt.blockNumber, transactionIndex: receipt.transactionIndex, logs: receipt.logs.map((l) => ({ address: l.address, topics: l.topics, data: l.data, logIndex: l.logIndex })), owner, sourcePool, oldToken, quoteToken, poolToken0, withdrawnAmount, totalDeposited, phaseAtSaleBlock, ackBelowWithdrawn: ackSold, launch: { blockNumber: launch.block, transactionIndex: launchIndex } });
   if (ackSold !== undefined) checkUnsoldHeld(ackSold, await withRetry(() => client.readContract({ address: oldToken, abi: ERC20, functionName: "balanceOf", args: [owner], blockNumber: receipt.blockNumber })), hash);
-  return { proceeds, short: checkDevBuySpend(proceeds, launch.spent, ackShort) };
+  // HH1: a waived fee has no step 7, so nothing in USDC may leave the Safe from the sale's transaction until the launch's.
+  if (feeBps === 0n) checkNoUsdcOut(await readUsdcOut(client, quoteToken, owner, receipt.blockNumber, launch.block), { safe: owner, usdc: quoteToken, from: { blockNumber: receipt.blockNumber, transactionIndex: receipt.transactionIndex }, until: { blockNumber: launch.block, transactionIndex: launchIndex } });
+  return { proceeds, short: checkDevBuySpend(proceeds, launch.spent, ackShort, feeBps) };
 }
 
 async function main(): Promise<number> {
@@ -238,10 +245,11 @@ async function main(): Promise<number> {
   for (const name of preflight ? (["migration", "portal", "safe"] as const) : (["migration", "new-token", "portal", "safe"] as const)) {
     if (!values[name] || !isAddress(values[name]!, { strict: true })) throw new Error(`--${name} must be an address, with a valid checksum if it's mixed case`);
   }
-  // DD3: the planner prints two Safe transactions, so it needs the plan's allowedModules. The preflight prints none.
-  const allowedModules = preflight ? [] : allowedModulesFromPlanFile(values.plan);
   const statedPortal = getAddress(values.portal!);
   const statedSafe = getAddress(values.safe!);
+  // DD3: the planner prints two Safe transactions, so it needs the plan's allowedModules. HH1: and its feeBps. The preflight prints none.
+  const planRead = preflight ? null : planFromFile(values.plan, [["--safe", statedSafe], ["--portal", statedPortal], ["--migration", getAddress(values.migration!)]]);
+  const allowedModules = planRead?.allowedModules ?? [];
   const hash32 = (name: "migration-deploy-tx" | "sale-tx") => {
     const text = values[name];
     if (!text || !/^0x[0-9a-fA-F]{64}$/.test(text)) throw new Error(`--${name} must be a transaction hash, 32 bytes of hex`);
@@ -289,13 +297,15 @@ async function main(): Promise<number> {
   }
   const liveModules = await requireStatedModules(client, statedSafe, allowedModules, blockNumber);
   for (const l of modulesLines(statedSafe, liveModules)) console.log(l);
+  const fee = planRead!.fee;
+  console.log(feeLine(fee));
   const [phase, owner, oldToken, totalDeposited, maxSurplusBps, latePenaltyBps] = await Promise.all([m<number>("phase"), m<Address>("owner"), m<Address>("oldToken"), m<bigint>("totalDeposited"), m<bigint>("MAX_INITIAL_SURPLUS_BPS"), m<number>("latePenaltyBps")]);
   if (phase !== PHASE_WITHDRAWN) throw new PlanRefused(`the migration is in phase ${phase}. depositNewToken needs Withdrawn (${PHASE_WITHDRAWN})`);
   if (getAddress(oldToken) === newToken) throw new PlanRefused(`the new token is the old token ${oldToken}`);
   if (maxSurplusBps !== MAX_INITIAL_SURPLUS_BPS) throw new PlanRefused(`the contract's MAX_INITIAL_SURPLUS_BPS is ${maxSurplusBps}, and W1 says ${MAX_INITIAL_SURPLUS_BPS}: this isn't the contract that was audited. This reads one getter and is no check of the bytecode: runbook step 3 (W7) is`);
   const { evidence: launch, launchIndex } = await readOwnLaunch(client, { hash: launchTx!.toLowerCase() as Hex, head: blockNumber, migration, owner, newToken, ackTerms, ackShape: ackShape as Hex | undefined });
   if (((await withRetry(() => client.getCode({ address: newToken, blockNumber }))) ?? "0x") === "0x") throw new PlanRefused(`no contract at new token ${newToken}`);
-  const sale = await readSale(client, { hash: saleTx, head: blockNumber, migration, owner, launch, launchIndex, ackShort, ackSold });
+  const sale = await readSale(client, { hash: saleTx, head: blockNumber, migration, owner, launch, launchIndex, ackShort, ackSold, feeBps: fee.feeBps });
   const [ownerBalance, existing, decimals, symbol, supply] = await Promise.all([t<bigint>("balanceOf", [owner]), t<bigint>("balanceOf", [migration]), t<number>("decimals"), t<string>("symbol"), t<bigint>("totalSupply")]);
 
   // The input that F-1 abuses. If holdings were worked out backwards from a rate, this is where it stops.
@@ -325,7 +335,8 @@ async function main(): Promise<number> {
   console.log(`  terms     buy tax ${launch.buyTaxBps} bps, sell tax ${launch.sellTaxBps} bps, alloc [${launch.alloc.join(", ")}]. Runbook step 8 says 100, 100, dividends lane 0.`);
   console.log(`  dev buy   ${launch.openingBuy.tokensOut} tokens to ${launch.openingBuy.recipient} for ${launch.openingBuy.quoteIn} raw quote. The Safe holds ${held}.`);
   const usdcLeft = await withRetry(() => client.readContract({ address: launch.quote, abi: ERC20, functionName: "balanceOf", args: [owner], blockNumber }));
-  console.log(`  sale      ${saleTx} paid ${sale.proceeds} raw USDC. After the 2.5% fee, the launch spent ${launch.spent}, ${sale.short} raw short of it.`);
+  console.log(`  sale      ${saleTx} paid ${sale.proceeds} raw USDC. ${fee.feeBps === 0n ? "The fee is waived (no USDC left the Safe between the sale and the launch), so all of it goes in" : `After the plan's ${feePercent(fee.feeBps)} fee`}: the launch spent ${launch.spent}, ${sale.short} raw short of it.`);
+  console.log(`  ${feeLine(fee)}`);
   for (const [flag, value] of [["ack-held-below-dev-buy", ackBelow], ["ack-held-above-dev-buy", ackAbove], ["ack-dev-buy-short", ackShort], ["ack-safe-supply-bps", ackSupply], ["ack-launch-terms", ackTerms], ["accept-existing-balance", acceptExisting]] as const) if (value !== undefined) console.log(`  STATED BY HAND: --${flag} ${value}. Be sure of it.`);
   if (ackSold !== undefined) console.log(`  STATED BY HAND: --ack-sale-below-withdrawn ${ackSold}: that much of the withdrawn KAIRO wasn't sold, and the Safe held at least that at the sale's block. Be sure of it.`);
   console.log(`  USDC      the Safe still holds ${usdcLeft} raw. Y4 says none of the sale's USDC is left over. Only the signers can tell what this is.`);
@@ -340,7 +351,7 @@ async function main(): Promise<number> {
   console.log(`depositors get ${pctOfSupply(plan.outstanding)}% of the new token's total supply.`);
   // M1.10b GG3: this branch's rehearse:live turnout table (scripts/rehearse-live.ts, "New supply to depositors") at Arc block 31,977,957, d = 10% to 100%
   // (M1_10_REPORT.md section M1.10b). They move with the pool: M1.8 read 84.41% to 92.50% at block 31,612,399, the 2026-11-17 hand-off 83.96% to 92.34% at 31,760,497.
-  console.log(`READ THIS BEFORE SIGNING. The Safe holds ${Number(safeSupplyBps) / 100}% of the supply. The rehearsal on the live pool at Arc block 31,977,957 measured 81.18% (10% turnout) to 91.37% (100% turnout) from the one dev buy, and the figure moves with the pool. Much less means tokens are somewhere else and the rate is too low for good. More tokens in the Safe than are meant for depositors would make it too high.`);
+  console.log(`READ THIS BEFORE SIGNING. The Safe holds ${Number(safeSupplyBps) / 100}% of the supply. The rehearsal on the live pool at Arc block 31,977,957 measured 81.18% (10% turnout) to 91.37% (100% turnout) from the one dev buy with a 2.5% fee (a waived fee buys a little more), and the figure moves with the pool. Much less means tokens are somewhere else and the rate is too low for good. More tokens in the Safe than are meant for depositors would make it too high.`);
 
   const approveData = encodeFunctionData({ abi: ERC20, functionName: "approve", args: [migration, plan.amount] });
   const depositData = encodeFunctionData({ abi: MIGRATION, functionName: "depositNewToken", args: [newToken, plan.amount, plan.rateWad] });
@@ -404,7 +415,7 @@ main()
   .then(
     (code) => code,
     (error) => {
-      if (error instanceof PlanRefused || error instanceof ModulesRefused || error instanceof TxFileRefused) {
+      if (error instanceof PlanRefused || error instanceof ModulesRefused || error instanceof TxFileRefused || error instanceof FeeRefused) {
         console.error(`REFUSED: ${safeMessage(error)}`);
         return 2;
       }

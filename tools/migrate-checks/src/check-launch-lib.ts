@@ -10,6 +10,7 @@
  *  - dev lock: src/ArgusV6Portal.sol:518-521. The recipient gets only the liquid part, so the Safe's holdings wouldn't match the dev buy.
  *  - the Launched and OpeningBuy events: src/libraries/ArgusV6LaunchMath.sol:413, src/ArgusV6Portal.sol:522.
  */
+import { feeOf, feePercent, feeTermsOf } from "./fee.js";
 import { parseAllowedModules, repeatedJsonKey } from "./safe-modules.js";
 import { decodeFunctionData, encodeFunctionData, getAddress, isAddress, parseAbi, toEventSelector, type Address, type Hex } from "viem";
 import { LAUNCH_SELECTOR, LAUNCH_WITH_PERMIT_SELECTOR, SAFE_EXECUTION_FAILURE_TOPIC, SAFE_EXECUTION_SUCCESS_TOPIC, type LaunchLog } from "./own-launch.js";
@@ -106,9 +107,11 @@ export interface LaunchPlan {
   name: string;
   symbol: string;
   payoutWallet: Address;
-  /** BB2: where the 2.5% goes (O3). */
-  feeWallet: Address;
-  /** The hash of step 7's execution. Null until step 7 has run: check-launch's launch check refuses that, and its step-7 check needs it. */
+  /** HH1 (PRD v2.1): the fee in basis points, 0 to 500 (src/fee.ts). 0 waives it: no step 7, no fee wallet, no fee transfer. */
+  feeBps: bigint;
+  /** BB2: where the fee goes (O3). Null exactly when the fee is waived. */
+  feeWallet: Address | null;
+  /** The hash of step 7's execution. Null until step 7 has run (check-launch's launch check refuses that, and its step-7 check needs it), and always when the fee is waived. */
   feeTx: Hex | null;
   migration: Address;
   migrationDeployTx: Hex;
@@ -126,7 +129,7 @@ export interface LaunchPlan {
   allowedModules: readonly Address[];
 }
 
-const PLAN_KEYS = ["name", "symbol", "payoutWallet", "feeWallet", "feeTx", "migration", "migrationDeployTx", "safe", "portal", "saleTx", "slippageMarginBps", "alloc", "maxSeedQuoteRaw", "maxLaunchFeeRaw", "deadlineWindowSeconds", "snipeList", "allowedModules"];
+const PLAN_KEYS = ["name", "symbol", "payoutWallet", "feeBps", "feeWallet", "feeTx", "migration", "migrationDeployTx", "safe", "portal", "saleTx", "slippageMarginBps", "alloc", "maxSeedQuoteRaw", "maxLaunchFeeRaw", "deadlineWindowSeconds", "snipeList", "allowedModules"];
 
 /**
  * R9-05: step 7 (--fee-expected, --step7) needs the fee wallet (O3) and not the new token's name, symbol or payout wallet, which may
@@ -182,21 +185,20 @@ function readPlan(text: string, launch: boolean): FeePlan {
   const safe = addr("safe");
   const payoutWallet = absent("payoutWallet") ? later("payoutWallet") : addr("payoutWallet");
   if (payoutWallet === safe) no("payoutWallet is the Safe. Z1 says the KAIRO team's wallet is the creator of record");
-  if (absent("feeWallet")) no("feeWallet is required: the address the 2.5% must go to (BB2, O3)");
-  const feeWallet = addr("feeWallet");
   const migration = addr("migration");
   const portal = addr("portal");
+  // HH1 (src/fee.ts): feeBps is required; a paid fee needs feeWallet, a waived one must state neither feeWallet nor feeTx.
   // Y2 says a separate fee wallet. Any of these is a mistake that would pass every later check: the money would still leave the Safe to "the plan's" wallet.
   // R9-05: step 7 can run before the payout wallet is known, so step 8 repeats this check with it.
-  const notFee: ReadonlyArray<[string, Address | null]> = [["the Safe", safe], ["the KAIRO team's payout wallet", payoutWallet], ["the migration", migration], ["the Portal", portal], ["USDC", ARC_USDC], ["the zero address", ZERO_ADDRESS], ["the burn address", DEAD_ADDRESS]];
-  for (const [what, address] of notFee) if (address !== null && feeWallet === address) no(`feeWallet is ${what}. Y2 says a separate fee wallet`);
+  const { feeBps, feeWallet, feeTx } = feeTermsOf(o, [["the Safe", safe], ["the KAIRO team's payout wallet", payoutWallet], ["the migration", migration], ["the Portal", portal], ["USDC", ARC_USDC], ["the zero address", ZERO_ADDRESS], ["the burn address", DEAD_ADDRESS]]);
   return {
     allowedModules: parseAllowedModules(o),
     name: absent("name") ? later("name") : text_("name"),
     symbol: absent("symbol") ? later("symbol") : text_("symbol"),
     payoutWallet,
+    feeBps,
     feeWallet,
-    feeTx: absent("feeTx") ? null : hash("feeTx"),
+    feeTx,
     migration,
     migrationDeployTx: hash("migrationDeployTx"),
     safe,
@@ -281,13 +283,12 @@ export interface LaunchRead {
 export interface LaunchStated {
   /** The exact USDC the launch leaves in the Safe, stated by hand. */
   usdcLeft?: bigint;
-  /** The Safe's USDC minus what the sale left after the 2.5%, stated by hand. Signed. */
+  /** The Safe's USDC minus what the sale left after the plan's fee, stated by hand. Signed. */
   usdcVsSale?: bigint;
 }
 
 /** A difference from the sale smaller than this is rounding in how the fee was worked out. plan-step10's own dust. */
 export const SALE_DUST_RAW = 1_000_000n;
-export const FEE_BPS = 250n;
 
 export interface LaunchMath {
   spent: bigint;
@@ -312,7 +313,7 @@ export function checkLaunchTerms(p: LaunchParams, plan: LaunchPlan, r: LaunchRea
   const left = r.safeUsdc - spent;
   if (left !== (stated.usdcLeft ?? 0n)) throw no("USDC_LEFT_OVER", `the Safe holds ${r.safeUsdc} raw USDC and the launch spends ${spent} (opening buy ${p.openingBuyQuote} + seed ${r.seed} + fee ${r.launchFee}), which leaves ${left}. Y3 and Y4 say none is left: openingBuyQuote should be ${r.safeUsdc - r.seed - r.launchFee}. If this is a stranger's money sent to the Safe, it can stay there: state it exactly with --ack-usdc-left`);
   // What the sale left must go in. Anything the Safe holds beyond that is someone else's money, and it can stay, if stated.
-  const { saleAfterFee, saleDifference } = saleDifferenceFor(spent, r.saleProceeds, stated.usdcVsSale);
+  const { saleAfterFee, saleDifference } = saleDifferenceFor(spent, r.saleProceeds, stated.usdcVsSale, plan.feeBps);
   if (r.allowance < spent) throw no("ALLOWANCE_SHORT", `the Safe has approved ${r.allowance} raw USDC to the Portal, and the launch pulls ${spent}. It would revert. Approve exactly ${spent} as its own Safe transaction first (check-launch --approve), then run this again`);
   // R9-10: what the launch doesn't pull stays approved to the Portal afterwards, so the approval is the spend and nothing more.
   if (r.allowance > spent) throw no("ALLOWANCE_NOT_SPEND", `the Safe has approved ${r.allowance} raw USDC to the Portal, and the launch pulls ${spent}: ${r.allowance - spent} would stay approved after it. Approve exactly ${spent} (check-launch --approve), then run this again`);
@@ -345,12 +346,13 @@ export function checkLaunchTerms(p: LaunchParams, plan: LaunchPlan, r: LaunchRea
   return { spent, left, saleAfterFee, saleDifference, minAllowed };
 }
 
-/** The launch's spend against what the sale left after the 2.5%: within dust, or exactly the stated difference. */
-function saleDifferenceFor(spent: bigint, saleProceeds: bigint, usdcVsSale: bigint | undefined): { saleAfterFee: bigint; saleDifference: bigint } {
-  const saleAfterFee = saleProceeds - (saleProceeds * FEE_BPS) / 10_000n;
+/** The launch's spend against what the sale left after the plan's fee (HH1: all of it when the fee is waived): within dust, or exactly the stated difference. */
+function saleDifferenceFor(spent: bigint, saleProceeds: bigint, usdcVsSale: bigint | undefined, feeBps: bigint): { saleAfterFee: bigint; saleDifference: bigint } {
+  const saleAfterFee = saleProceeds - feeOf(saleProceeds, feeBps);
+  const feeText = feeBps === 0n ? "with the fee waived (feeBps 0)" : `after the ${feePercent(feeBps)} fee (${feeBps} bps)`;
   const saleDifference = spent - saleAfterFee;
   const abs = saleDifference < 0n ? -saleDifference : saleDifference;
-  if (usdcVsSale !== undefined ? usdcVsSale !== saleDifference : abs > SALE_DUST_RAW) throw new LaunchRefused("USDC_NOT_FROM_SALE", `the sale paid ${saleProceeds} raw USDC, which leaves ${saleAfterFee} after the 2.5% fee, and the launch would spend ${spent}: ${saleDifference} from that. Above it, the fee hasn't gone out (step 7), or the Safe holds other money, and the launch would sweep it into the dev buy. Below it, some of the sale's money went elsewhere. Find out which. If this is really right, work out the exact difference and state it with --ack-usdc-vs-sale`);
+  if (usdcVsSale !== undefined ? usdcVsSale !== saleDifference : abs > SALE_DUST_RAW) throw new LaunchRefused("USDC_NOT_FROM_SALE", `the sale paid ${saleProceeds} raw USDC, which leaves ${saleAfterFee} ${feeText}, and the launch would spend ${spent}: ${saleDifference} from that. Above it, ${feeBps === 0n ? "" : "the fee hasn't gone out (step 7), or "}the Safe holds other money, and the launch would sweep it into the dev buy. Below it, some of the sale's money went elsewhere. Find out which. If this is really right, work out the exact difference and state it with --ack-usdc-vs-sale`);
   return { saleAfterFee, saleDifference };
 }
 
@@ -363,12 +365,12 @@ export function approveData(portal: Address, amount: bigint): Hex {
   return encodeFunctionData({ abi: APPROVE_ERC20, functionName: "approve", args: [portal, amount] });
 }
 
-/** What the launch will spend: all the Safe's USDC but what's stated (Y3, Y4), held to what the sale left after the 2.5%. */
-export function approveSpend(a: { safeUsdc: bigint; usdcLeft?: bigint; saleProceeds: bigint; usdcVsSale?: bigint }): { spend: bigint; saleAfterFee: bigint; saleDifference: bigint } {
+/** What the launch will spend: all the Safe's USDC but what's stated (Y3, Y4), held to what the sale left after the plan's fee. */
+export function approveSpend(a: { safeUsdc: bigint; usdcLeft?: bigint; saleProceeds: bigint; usdcVsSale?: bigint; feeBps: bigint }): { spend: bigint; saleAfterFee: bigint; saleDifference: bigint } {
   const left = a.usdcLeft ?? 0n;
   if (left > a.safeUsdc) throw new LaunchRefused("USDC_LEFT_OVER", `--ack-usdc-left ${left} is more than the ${a.safeUsdc} raw USDC the Safe holds`);
   const spend = a.safeUsdc - left;
-  return { spend, ...saleDifferenceFor(spend, a.saleProceeds, a.usdcVsSale) };
+  return { spend, ...saleDifferenceFor(spend, a.saleProceeds, a.usdcVsSale, a.feeBps) };
 }
 
 /** The approval must be USDC.approve(the Portal, exactly the spend) from the Safe, a plain CALL with safeTxGas 0, and nothing else. */
@@ -394,16 +396,11 @@ export function checkApproveCall(tx: SafeTx, i: { usdc: Address; portal: Address
   if (amount !== i.spend) throw no("APPROVE_WRONG_AMOUNT", `the approval is ${amount} raw USDC, and the launch spends exactly ${i.spend}: ${amount > i.spend ? `${amount - i.spend} too much, which would stay approved to the Portal after the launch` : `${i.spend - amount} too little, so the launch would revert`}`);
 }
 
-// ---- BB2: runbook step 7, the 2.5%
+// ---- BB2: runbook step 7, the plan's fee (HH1: only when feeBps > 0)
 
 const FEE_ERC20 = parseAbi(["function transfer(address to, uint256 amount) returns (bool)"]);
 const FEE_TRANSFER_SELECTOR = "0xa9059cbb";
 const USDC_TRANSFER_TOPIC = toEventSelector("Transfer(address,address,uint256)");
-
-/** Exactly 2.5% of the sale's measured proceeds, rounded down, in raw USDC. The remainder of the division stays with the dev buy: the rounding is the depositors'. */
-export function feeFor(proceeds: bigint): bigint {
-  return (proceeds * FEE_BPS) / 10_000n;
-}
 
 export function feeTransferData(feeWallet: Address, fee: bigint): Hex {
   return encodeFunctionData({ abi: FEE_ERC20, functionName: "transfer", args: [feeWallet, fee] });
@@ -429,7 +426,7 @@ export function checkFeeCall(tx: SafeTx, i: { usdc: Address; feeWallet: Address;
   }
   if (feeTransferData(to, amount).toLowerCase() !== tx.data.toLowerCase()) throw no("NON_CANONICAL_CALLDATA", "re-encoding the decoded transfer doesn't give these exact bytes");
   if (getAddress(to) !== getAddress(i.feeWallet)) throw no("FEE_WRONG_RECIPIENT", `the transfer goes to ${getAddress(to)}, and the plan's fee wallet is ${i.feeWallet}`);
-  if (amount !== i.fee) throw no("FEE_WRONG_AMOUNT", `the transfer is ${amount} raw USDC, and the fee is exactly ${i.fee}, 2.5% of the sale's measured proceeds rounded down: ${amount > i.fee ? `${amount - i.fee} too much` : `${i.fee - amount} too little`}`);
+  if (amount !== i.fee) throw no("FEE_WRONG_AMOUNT", `the transfer is ${amount} raw USDC, and the fee is exactly ${i.fee}, the plan's feeBps of the sale's measured proceeds rounded down: ${amount > i.fee ? `${amount - i.fee} too much` : `${i.fee - amount} too little`}`);
 }
 
 /** Before the fee goes out, the Safe holds what the sale paid, plus only money stated exactly. Less means the fee, or part of the sale, has already left. */
@@ -454,7 +451,7 @@ export function checkFeeTransfer(r: FeeReceipt, i: { safe: Address; feeWallet: A
   const no = (code: LaunchCode, why: string) => new LaunchRefused(code, `${r.hash} ${why}`);
   if (r.status !== "success") throw no("FEE_NOT_PAID", "reverted");
   if (r.blockNumber > i.readBlock) throw no("FEE_ORDER", `is at block ${r.blockNumber}, past the read block ${i.readBlock}`);
-  if (r.blockNumber < i.sale.blockNumber || (r.blockNumber === i.sale.blockNumber && r.transactionIndex <= i.sale.transactionIndex)) throw no("FEE_ORDER", "doesn't come after the sale, so it can't be 2.5% of what the sale measured");
+  if (r.blockNumber < i.sale.blockNumber || (r.blockNumber === i.sale.blockNumber && r.transactionIndex <= i.sale.transactionIndex)) throw no("FEE_ORDER", "doesn't come after the sale, so it can't be the plan's share of what the sale measured");
   const word = (a: Address) => `0x${a.slice(2).toLowerCase().padStart(64, "0")}`;
   const out = r.logs.filter((l) => getAddress(l.address) === getAddress(i.usdc) && l.topics[0] === USDC_TRANSFER_TOPIC && l.topics[1]?.toLowerCase() === word(i.safe));
   if (out.length === 0) throw no("FEE_NOT_PAID", `moved no USDC out of the Safe ${i.safe}. Step 7 pays the fee in USDC, from the Safe`);
@@ -462,7 +459,7 @@ export function checkFeeTransfer(r: FeeReceipt, i: { safe: Address; feeWallet: A
   const to = getAddress(`0x${out[0].topics[2]!.slice(26)}`);
   if (to !== getAddress(i.feeWallet)) throw no("FEE_WRONG_RECIPIENT", `paid ${to}, and the plan's fee wallet is ${i.feeWallet}`);
   const amount = BigInt(out[0].data);
-  if (amount !== i.fee) throw no("FEE_WRONG_AMOUNT", `paid ${amount} raw USDC, and the fee is exactly ${i.fee}, 2.5% of the sale's measured proceeds rounded down: ${amount > i.fee ? `${amount - i.fee} too much` : `${i.fee - amount} too little`}`);
+  if (amount !== i.fee) throw no("FEE_WRONG_AMOUNT", `paid ${amount} raw USDC, and the fee is exactly ${i.fee}, the plan's feeBps of the sale's measured proceeds rounded down: ${amount > i.fee ? `${amount - i.fee} too much` : `${i.fee - amount} too little`}`);
   // The Safe logs how its execution ended once its call has returned, so the first such log after the transfer is the transfer's own. Someone spending an old allowance has none.
   const ended = r.logs.filter((l) => getAddress(l.address) === getAddress(i.safe) && l.logIndex > out[0].logIndex && (l.topics[0] === SAFE_EXECUTION_SUCCESS_TOPIC || l.topics[0] === SAFE_EXECUTION_FAILURE_TOPIC)).sort((a, b) => a.logIndex - b.logIndex)[0];
   if (ended?.topics[0] !== SAFE_EXECUTION_SUCCESS_TOPIC) throw no("FEE_EXECUTION", "isn't inside a Safe execution that logged success");

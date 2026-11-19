@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { encodeFunctionData, getAddress, keccak256, type Address, type Hex } from "viem";
 import { ModulesRefused } from "./safe-modules.js";
-import { checkFeeCall, checkFeeTransfer, checkLaunchSimulation, checkLaunchTerms, checkUsdcBeforeFee, decodeLaunchCall, feeFor, feeTransferData, LaunchRefused, LaunchSimFailed, parsePlan, PORTAL_LAUNCH, type LaunchParams, type LaunchPlan, type LaunchRead } from "./check-launch-lib.js";
+import { FeeRefused, feeOf } from "./fee.js";
+const feeFor = (proceeds: bigint) => feeOf(proceeds, 250n);
+import { checkFeeCall, checkFeeTransfer, checkLaunchSimulation, checkLaunchTerms, checkUsdcBeforeFee, decodeLaunchCall, feeTransferData, LaunchRefused, LaunchSimFailed, parsePlan, PORTAL_LAUNCH, type LaunchParams, type LaunchPlan, type LaunchRead } from "./check-launch-lib.js";
 import { LAUNCH_SELECTOR } from "./own-launch.js";
 import type { SafeTx } from "./safe-tx.js";
 
@@ -15,9 +17,9 @@ const TERMS = keccak256("0x01");
 const ZERO32 = `0x${"0".repeat(64)}` as Hex;
 
 const params = (o: Partial<LaunchParams> = {}): LaunchParams => ({ name: "Kairo", symbol: "KAI", tokenSalt: ZERO32, hookSalt: ZERO32, partsSalt: ZERO32, buyTaxBps: 100, sellTaxBps: 100, alloc: [10_000, 0, 0, 0], quote: USDC, payout: { mode: 0, wallet: TEAM, split: [], provider: ZERO32, subject: 0n }, snipeList: [], openingBuyQuote: 989_990n, openingBuyRecipient: SAFE, minTokensOut: 995n, devLock: { lockBps: 0, firstUnlockAfter: 0, interval: 0, count: 0 }, maxSeedQuote: 10n, expectedTermsHash: TERMS, deadline: 1_500n, maxLaunchFee: 0n, ...o });
-const plan: LaunchPlan = { name: "Kairo", symbol: "KAI", payoutWallet: TEAM, feeWallet: a(0x500), feeTx: ZERO32, migration: a(0x400), migrationDeployTx: ZERO32, safe: SAFE, portal: PORTAL, saleTx: ZERO32, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: 1_000_000n, maxLaunchFeeRaw: 1_000_000n, deadlineWindowSeconds: 3_600n, snipeList: [], allowedModules: [] };
+const plan: LaunchPlan = { name: "Kairo", symbol: "KAI", payoutWallet: TEAM, feeBps: 250n, feeWallet: a(0x500), feeTx: ZERO32, migration: a(0x400), migrationDeployTx: ZERO32, safe: SAFE, portal: PORTAL, saleTx: ZERO32, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: 1_000_000n, maxLaunchFeeRaw: 1_000_000n, deadlineWindowSeconds: 3_600n, snipeList: [], allowedModules: [] };
 const read = (o: Partial<LaunchRead> = {}): LaunchRead => ({ safe: SAFE, priceUsd: 10n ** 18n, safeUsdc: 990_000n, allowance: 990_000n, seed: 10n, launchFee: 0n, termsHash: TERMS, isQuoteSymbol: false, blockTimestamp: 1_000n, saleProceeds: (990_000n * 10_000n) / 9_750n, curveTokensOut: 1_000n, curveUnfilled: 0n, ...o });
-const code = (c: string) => (e: unknown) => e instanceof LaunchRefused && e.code === c;
+const code = (c: string) => (e: unknown) => (e instanceof LaunchRefused || e instanceof FeeRefused) && e.code === c;
 
 test("the terms pass as they stand", () => {
   const m = checkLaunchTerms(params(), plan, read());
@@ -54,7 +56,7 @@ test("the launch fee counts", () => {
   assert.throws(() => checkLaunchTerms(params({ openingBuyQuote: 989_989n }), plan, read({ launchFee: 1n })), code("FEE_BOUND"));
 });
 
-test("the USDC must be what the sale left after the 2.5%, within dust", () => {
+test("the USDC must be what the sale left after the plan's fee (250 bps here), within dust", () => {
   const swept = read({ saleProceeds: 1_000n * 10n ** 6n, safeUsdc: 1_000n * 10n ** 6n, allowance: 1_000n * 10n ** 6n });
   const p = params({ openingBuyQuote: 1_000n * 10n ** 6n - 10n });
   assert.throws(() => checkLaunchTerms(p, plan, swept), code("USDC_NOT_FROM_SALE"));
@@ -120,7 +122,7 @@ test("the pin: once ARC_PORTAL is set, nothing else is the Portal, even if the m
 });
 
 test("the plan file is strict", () => {
-  const base = { name: "K", symbol: "K", payoutWallet: TEAM, feeWallet: a(0x500), feeTx: ZERO32, migration: a(0x400), migrationDeployTx: ZERO32, safe: SAFE, portal: PORTAL, saleTx: ZERO32, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1", maxLaunchFeeRaw: "1", deadlineWindowSeconds: "60", allowedModules: [] };
+  const base = { name: "K", symbol: "K", payoutWallet: TEAM, feeBps: 250, feeWallet: a(0x500), feeTx: ZERO32, migration: a(0x400), migrationDeployTx: ZERO32, safe: SAFE, portal: PORTAL, saleTx: ZERO32, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1", maxLaunchFeeRaw: "1", deadlineWindowSeconds: "60", allowedModules: [] };
   assert.equal(parsePlan(JSON.stringify(base)).name, "K");
   const bad: Array<Record<string, unknown>> = [{ slippageMarginBps: 101 }, { slippageMarginBps: -1 }, { slippageMarginBps: 1.5 }, { payoutWallet: SAFE }, { extra: 1 }, { alloc: [1, 2, 3] }, { deadlineWindowSeconds: "0" }, { deadlineWindowSeconds: "604801" }, { saleTx: "0x12" }, { maxSeedQuoteRaw: 1 }, { name: "" }];
   for (const o of bad) assert.throws(() => parsePlan(JSON.stringify({ ...base, ...o })), code("PLAN_FILE"), JSON.stringify(o));
@@ -136,14 +138,14 @@ test("the simulation's result: each failure by its own name", () => {
 });
 
 test("BB2: the plan requires a separate fee wallet, and feeTx is a hash or absent", () => {
-  const good = { name: "K", symbol: "K", payoutWallet: TEAM, feeWallet: a(0x500), migration: a(0x400), migrationDeployTx: ZERO32, safe: SAFE, portal: PORTAL, saleTx: ZERO32, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1", maxLaunchFeeRaw: "1", deadlineWindowSeconds: "60", snipeList: [], allowedModules: [] };
+  const good = { name: "K", symbol: "K", payoutWallet: TEAM, feeBps: 250, feeWallet: a(0x500), migration: a(0x400), migrationDeployTx: ZERO32, safe: SAFE, portal: PORTAL, saleTx: ZERO32, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1", maxLaunchFeeRaw: "1", deadlineWindowSeconds: "60", snipeList: [], allowedModules: [] };
   assert.equal(parsePlan(JSON.stringify(good)).feeWallet, a(0x500));
   assert.equal(parsePlan(JSON.stringify(good)).feeTx, null);
   assert.equal(parsePlan(JSON.stringify({ ...good, feeTx: ZERO32 })).feeTx, ZERO32);
   const { feeWallet: _unused, ...missing } = good;
-  assert.throws(() => parsePlan(JSON.stringify(missing)), code("PLAN_FILE"), "missing");
-  for (const bad of [SAFE, TEAM, a(0x400), PORTAL, USDC, a(0), getAddress("0x000000000000000000000000000000000000dEaD"), "nope"]) assert.throws(() => parsePlan(JSON.stringify({ ...good, feeWallet: bad })), code("PLAN_FILE"), String(bad));
-  assert.throws(() => parsePlan(JSON.stringify({ ...good, feeTx: "0x12" })), code("PLAN_FILE"));
+  assert.throws(() => parsePlan(JSON.stringify(missing)), code("FEE_WALLET"), "missing");
+  for (const bad of [SAFE, TEAM, a(0x400), PORTAL, USDC, a(0), getAddress("0x000000000000000000000000000000000000dEaD"), "nope"]) assert.throws(() => parsePlan(JSON.stringify({ ...good, feeWallet: bad })), code("FEE_WALLET"), String(bad));
+  assert.throws(() => parsePlan(JSON.stringify({ ...good, feeTx: "0x12" })), code("FEE_WALLET"));
 });
 
 test("BB2: the fee rounds down, and its transfer is the one thing that passes", () => {
@@ -195,7 +197,7 @@ test("BB2: the executed fee, read from the receipt", () => {
 });
 
 test("DD3: the plan must state allowedModules; check-launch's parser refuses MODULES_NOT_STATED without it", () => {
-  const good = { name: "K", symbol: "K", payoutWallet: TEAM, feeWallet: a(0x500), migration: a(0x400), migrationDeployTx: ZERO32, safe: SAFE, portal: PORTAL, saleTx: ZERO32, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1", maxLaunchFeeRaw: "1", deadlineWindowSeconds: "60", snipeList: [], allowedModules: [a(0x600)] };
+  const good = { name: "K", symbol: "K", payoutWallet: TEAM, feeBps: 250, feeWallet: a(0x500), migration: a(0x400), migrationDeployTx: ZERO32, safe: SAFE, portal: PORTAL, saleTx: ZERO32, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1", maxLaunchFeeRaw: "1", deadlineWindowSeconds: "60", snipeList: [], allowedModules: [a(0x600)] };
   assert.deepEqual(parsePlan(JSON.stringify(good)).allowedModules, [a(0x600)]);
   const { allowedModules: _gone, ...missing } = good;
   const notStated = (e: unknown) => e instanceof ModulesRefused && e.reason === "MODULES_NOT_STATED";
@@ -205,13 +207,13 @@ test("DD3: the plan must state allowedModules; check-launch's parser refuses MOD
 });
 
 test("tools audit round 1, L-2: check-launch's plan refuses a repeated key", () => {
-  const good = { name: "K", symbol: "K", payoutWallet: TEAM, feeWallet: a(0x500), migration: a(0x400), migrationDeployTx: ZERO32, safe: SAFE, portal: PORTAL, saleTx: ZERO32, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1", maxLaunchFeeRaw: "1", deadlineWindowSeconds: "60", snipeList: [], allowedModules: [] };
+  const good = { name: "K", symbol: "K", payoutWallet: TEAM, feeBps: 250, feeWallet: a(0x500), migration: a(0x400), migrationDeployTx: ZERO32, safe: SAFE, portal: PORTAL, saleTx: ZERO32, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1", maxLaunchFeeRaw: "1", deadlineWindowSeconds: "60", snipeList: [], allowedModules: [] };
   const text = JSON.stringify(good).replace('"feeWallet":', `"feeWallet":"${a(0x777)}","feeWallet":`);
   assert.throws(() => parsePlan(text), code("PLAN_FILE"));
 });
 
 test("tools audit round 2, L-2: check-launch's plan refuses a repeated key written with a \\u escape", () => {
-  const good = { name: "K", symbol: "K", payoutWallet: TEAM, feeWallet: a(0x500), migration: a(0x400), migrationDeployTx: ZERO32, safe: SAFE, portal: PORTAL, saleTx: ZERO32, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1", maxLaunchFeeRaw: "1", deadlineWindowSeconds: "60", snipeList: [], allowedModules: [] };
+  const good = { name: "K", symbol: "K", payoutWallet: TEAM, feeBps: 250, feeWallet: a(0x500), migration: a(0x400), migrationDeployTx: ZERO32, safe: SAFE, portal: PORTAL, saleTx: ZERO32, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1", maxLaunchFeeRaw: "1", deadlineWindowSeconds: "60", snipeList: [], allowedModules: [] };
   const text = JSON.stringify(good).replace('"feeWallet":', `"feeWallet":"${a(0x777)}","\\u0066eeWallet":`);
   assert.equal((JSON.parse(text) as { feeWallet: string }).feeWallet, a(0x500), "JSON.parse keeps the second, escaped one");
   assert.throws(() => parsePlan(text), code("PLAN_FILE"));
@@ -219,7 +221,7 @@ test("tools audit round 2, L-2: check-launch's plan refuses a repeated key writt
 
 // ---- M1.10. New functions are read through the namespace, so a test of one that doesn't exist yet fails on its own, not the file.
 import * as lib from "./check-launch-lib.js";
-const GOOD_PLAN = { name: "K", symbol: "K", payoutWallet: TEAM, feeWallet: a(0x500), migration: a(0x400), migrationDeployTx: ZERO32, safe: SAFE, portal: PORTAL, saleTx: ZERO32, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1", maxLaunchFeeRaw: "1", deadlineWindowSeconds: "60", snipeList: [], allowedModules: [] };
+const GOOD_PLAN = { name: "K", symbol: "K", payoutWallet: TEAM, feeBps: 250, feeWallet: a(0x500), migration: a(0x400), migrationDeployTx: ZERO32, safe: SAFE, portal: PORTAL, saleTx: ZERO32, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1", maxLaunchFeeRaw: "1", deadlineWindowSeconds: "60", snipeList: [], allowedModules: [] };
 const lower = (x: Address) => x.toLowerCase();
 /** A mixed-case spelling whose checksum is wrong: the EIP-55 form with one letter's case flipped. */
 const badChecksum = (x: Address) => {
@@ -273,12 +275,12 @@ test("R9-10: check-launch --approve: USDC.approve(the Portal, exactly the spend)
   for (const [o, c] of cases) assert.throws(() => lib.checkApproveCall(tx(o), i), code(c), c);
 });
 
-test("R9-10: the approval's spend is the Safe's USDC less what's stated, and it must be what the sale left after the 2.5%", () => {
+test("R9-10: the approval's spend is the Safe's USDC less what's stated, and it must be what the sale left after the plan's fee (250 bps here)", () => {
   const proceeds = (990_000n * 10_000n) / 9_750n;
-  assert.equal(lib.approveSpend({ safeUsdc: 990_000n, saleProceeds: proceeds }).spend, 990_000n);
-  assert.equal(lib.approveSpend({ safeUsdc: 995_000n, usdcLeft: 5_000n, saleProceeds: proceeds }).spend, 990_000n);
-  assert.throws(() => lib.approveSpend({ safeUsdc: 990_000n + 2_000_000n, saleProceeds: proceeds }), code("USDC_NOT_FROM_SALE"));
-  assert.throws(() => lib.approveSpend({ safeUsdc: 1n, usdcLeft: 2n, saleProceeds: proceeds }), code("USDC_LEFT_OVER"));
+  assert.equal(lib.approveSpend({ safeUsdc: 990_000n, saleProceeds: proceeds, feeBps: 250n }).spend, 990_000n);
+  assert.equal(lib.approveSpend({ safeUsdc: 995_000n, usdcLeft: 5_000n, saleProceeds: proceeds, feeBps: 250n }).spend, 990_000n);
+  assert.throws(() => lib.approveSpend({ safeUsdc: 990_000n + 2_000_000n, saleProceeds: proceeds, feeBps: 250n }), code("USDC_NOT_FROM_SALE"));
+  assert.throws(() => lib.approveSpend({ safeUsdc: 1n, usdcLeft: 2n, saleProceeds: proceeds, feeBps: 250n }), code("USDC_LEFT_OVER"));
 });
 
 test("R9-05: step 7's plan needs no name, symbol or payout wallet; the fee wallet stays required", () => {
@@ -289,9 +291,9 @@ test("R9-05: step 7's plan needs no name, symbol or payout wallet; the fee walle
   assert.equal(p.payoutWallet, null);
   assert.equal(lib.parseFeePlan(JSON.stringify(GOOD_PLAN)).payoutWallet, TEAM);
   const { feeWallet: _f, ...noFee } = feeOnly;
-  assert.throws(() => lib.parseFeePlan(JSON.stringify(noFee)), code("PLAN_FILE"), "no fee wallet");
+  assert.throws(() => lib.parseFeePlan(JSON.stringify(noFee)), code("FEE_WALLET"), "no fee wallet");
   // What is stated is still checked.
-  assert.throws(() => lib.parseFeePlan(JSON.stringify({ ...feeOnly, payoutWallet: a(0x500) })), code("PLAN_FILE"), "fee wallet = payout wallet");
+  assert.throws(() => lib.parseFeePlan(JSON.stringify({ ...feeOnly, payoutWallet: a(0x500) })), code("FEE_WALLET"), "fee wallet = payout wallet");
   assert.throws(() => lib.parseFeePlan(JSON.stringify({ ...feeOnly, payoutWallet: SAFE })), code("PLAN_FILE"), "Z1");
   assert.throws(() => lib.parseFeePlan(JSON.stringify({ ...feeOnly, name: "" })), code("PLAN_FILE"), "an empty name");
   // Every step-8 mode still needs all three, and repeats the fee wallet's check.
@@ -299,8 +301,48 @@ test("R9-05: step 7's plan needs no name, symbol or payout wallet; the fee walle
     const { [k]: _gone, ...missing } = GOOD_PLAN;
     assert.throws(() => parsePlan(JSON.stringify(missing)), code("PLAN_FILE"), k);
   }
-  assert.throws(() => parsePlan(JSON.stringify({ ...GOOD_PLAN, payoutWallet: a(0x500) })), code("PLAN_FILE"), "launch: fee wallet = payout wallet");
+  assert.throws(() => parsePlan(JSON.stringify({ ...GOOD_PLAN, payoutWallet: a(0x500) })), code("FEE_WALLET"), "launch: fee wallet = payout wallet");
   assert.throws(() => parsePlan(JSON.stringify({ ...GOOD_PLAN, payoutWallet: SAFE })), code("PLAN_FILE"), "launch: Z1");
+});
+
+test("HH1: the plan's feeBps is required; 0, 250 and 500 parse; a waived plan has no fee wallet and must not name one", () => {
+  const { feeBps: _b, ...noBps } = GOOD_PLAN;
+  void _b;
+  assert.throws(() => parsePlan(JSON.stringify(noBps)), code("FEE_NOT_STATED"));
+  assert.throws(() => lib.parseFeePlan(JSON.stringify(noBps)), code("FEE_NOT_STATED"));
+  for (const v of [501, 1_000]) assert.throws(() => parsePlan(JSON.stringify({ ...GOOD_PLAN, feeBps: v })), code("FEE_ABOVE_CAP"), String(v));
+  for (const v of [-1, 2.5, "250"]) assert.throws(() => parsePlan(JSON.stringify({ ...GOOD_PLAN, feeBps: v })), code("FEE_INVALID"), String(v));
+  assert.equal(parsePlan(JSON.stringify({ ...GOOD_PLAN, feeBps: 500 })).feeBps, 500n);
+  const { feeWallet: _w, ...waived } = { ...GOOD_PLAN, feeBps: 0 };
+  void _w;
+  const p = parsePlan(JSON.stringify(waived));
+  assert.equal(p.feeBps, 0n);
+  assert.equal(p.feeWallet, null);
+  assert.equal(p.feeTx, null);
+  assert.throws(() => parsePlan(JSON.stringify({ ...waived, feeWallet: a(0x500) })), code("FEE_WAIVED_BUT_STATED"));
+  assert.throws(() => parsePlan(JSON.stringify({ ...waived, feeTx: ZERO32 })), code("FEE_WAIVED_BUT_STATED"));
+  assert.throws(() => lib.parseFeePlan(JSON.stringify({ ...waived, feeWallet: null })), code("FEE_WAIVED_BUT_STATED"));
+});
+
+test("HH1: the launch is held to the sale less the plan's fee: all of it when waived, 95% at 500 bps", () => {
+  const M = 10n ** 6n;
+  const at = (feeBps: bigint) => ({ ...plan, feeBps, feeWallet: feeBps === 0n ? null : plan.feeWallet });
+  const sale = 1_000n * M;
+  const r = (spend: bigint) => read({ saleProceeds: sale, safeUsdc: spend, allowance: spend });
+  const p = (spend: bigint) => params({ openingBuyQuote: spend - 10n });
+  // Waived: the whole 1,000 USDC goes in; a launch built as if 2.5% had been taken leaves 25 USDC of the sale behind.
+  assert.equal(checkLaunchTerms(p(sale), at(0n), r(sale)).saleAfterFee, sale);
+  assert.throws(() => checkLaunchTerms(p(975n * M), at(0n), r(975n * M)), code("USDC_NOT_FROM_SALE"));
+  assert.throws(() => checkLaunchTerms(p(975n * M), at(0n), r(975n * M)), /with the fee waived/);
+  // 250 bps: 975 USDC; 500 bps: 950 USDC. Each refuses the others' spend.
+  assert.doesNotThrow(() => checkLaunchTerms(p(975n * M), at(250n), r(975n * M)));
+  assert.throws(() => checkLaunchTerms(p(sale), at(250n), r(sale)), code("USDC_NOT_FROM_SALE"));
+  assert.equal(checkLaunchTerms(p(950n * M), at(500n), r(950n * M)).saleAfterFee, 950n * M);
+  assert.throws(() => checkLaunchTerms(p(975n * M), at(500n), r(975n * M)), code("USDC_NOT_FROM_SALE"));
+  // The approval's spend follows the same rule.
+  assert.equal(lib.approveSpend({ safeUsdc: sale, saleProceeds: sale, feeBps: 0n }).spend, sale);
+  assert.throws(() => lib.approveSpend({ safeUsdc: 975n * M, saleProceeds: sale, feeBps: 0n }), code("USDC_NOT_FROM_SALE"));
+  assert.equal(lib.approveSpend({ safeUsdc: 950n * M, saleProceeds: sale, feeBps: 500n }).spend, 950n * M);
 });
 
 test("R9-14: a plan symbol with any flag is refused: invisible characters, the old symbol, a quote's", () => {
@@ -309,7 +351,7 @@ test("R9-14: a plan symbol with any flag is refused: invisible characters, the o
   for (const s of ["KAIRO​2", "KAIRO 2", "kairo", "ＫＡＩＲＯ", "usdc", "EURC", "K\u{e0041}", ""]) assert.throws(() => lib.checkLaunchSymbol(s, o), code("SYMBOL_FLAGGED"), JSON.stringify(s));
 });
 
-test("R9-35: the step-7 fee's denominator is 10,000 (250 bps)", () => {
+test("R9-35: the step-7 fee's denominator is 10,000 (at 250 bps, the example fee)", () => {
   assert.equal(feeFor(10_000n), 250n);
   assert.equal(feeFor(39_999n), 999n);
   assert.equal(feeFor(40_000n), 1_000n);
@@ -322,7 +364,7 @@ test("R9-35: wrong-checksum addresses in the plan's wallets, the snipe list and 
   for (const k of ["payoutWallet", "feeWallet", "migration", "safe", "portal"] as const) {
     assert.doesNotThrow(() => parsePlan(JSON.stringify({ ...withMixed, [k]: k === "feeWallet" ? MIXED : withMixed[k] })), k);
     const value = k === "feeWallet" ? MIXED : MIXED;
-    assert.throws(() => parsePlan(JSON.stringify({ ...withMixed, [k]: badChecksum(value) })), code("PLAN_FILE"), `${k} with a wrong checksum`);
+    assert.throws(() => parsePlan(JSON.stringify({ ...withMixed, [k]: badChecksum(value) })), code(k === "feeWallet" ? "FEE_WALLET" : "PLAN_FILE"), `${k} with a wrong checksum`);
     if (k !== "safe") assert.doesNotThrow(() => parsePlan(JSON.stringify({ ...withMixed, [k]: k === "feeWallet" ? lower(MIXED) : lower(withMixed[k] as Address) })), `${k} lower-case`);
   }
   assert.deepEqual(parsePlan(JSON.stringify({ ...GOOD_PLAN, snipeList: [MIXED] })).snipeList, [MIXED]);

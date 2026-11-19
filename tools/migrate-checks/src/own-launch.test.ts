@@ -256,14 +256,27 @@ test("a stranger's swap bundled beside the sale is noise", () => assert.equal(ch
 test("the sale's refusals", () => {
   for (const bad of [sale({ status: "reverted" }), sale({ logs: [] }), sale({ logs: [paidLog({ logIndex: 0 }), swapLog({ logIndex: 1 }), paidLog({ logIndex: 2 }), swapLog({ logIndex: 3 })] }), sale({ logs: [paidLog(), swapLog({ address: STRANGER })] }), sale({ logs: [paidLog(), swapLog({ recipient: STRANGER })] }), sale({ withdrawn: 999n }), sale({ logs: [paidLog(), swapLog({ amount0: 5n })] }), sale({ phase: 1 }), sale({ blockNumber: 101n }), sale({ blockNumber: 100n, transactionIndex: 3 })]) assert.throws(() => checkSale(bad), /Z2 SALE_TX/);
 });
-test("the launch must spend what the sale left after the 2.5%, within a dollar, or the shortfall is stated", () => {
-  assert.equal(checkDevBuySpend(40_000_000_000n, 39_000_000_000n, undefined), 0n);
-  assert.equal(checkDevBuySpend(40_000_000_000n, 38_999_000_000n, undefined), 1_000_000n);
-  assert.throws(() => checkDevBuySpend(40_000_000_000n, 38_998_999_999n, undefined), /DEV_BUY_SHORT/);
-  assert.throws(() => checkDevBuySpend(40_000_000_000n, 19_500_000_000n, undefined), /DEV_BUY_SHORT/);
-  assert.equal(checkDevBuySpend(40_000_000_000n, 19_500_000_000n, 19_500_000_000n), 19_500_000_000n);
-  assert.throws(() => checkDevBuySpend(40_000_000_000n, 19_500_000_000n, 1n), /DEV_BUY_SHORT/);
-  assert.equal(checkDevBuySpend(40_000_000_000n, 50_000_000_000n, undefined), 0n);
+test("the launch must spend what the sale left after the plan's fee (250 bps here), within a dollar, or the shortfall is stated", () => {
+  assert.equal(checkDevBuySpend(40_000_000_000n, 39_000_000_000n, undefined, 250n), 0n);
+  assert.equal(checkDevBuySpend(40_000_000_000n, 38_999_000_000n, undefined, 250n), 1_000_000n);
+  assert.throws(() => checkDevBuySpend(40_000_000_000n, 38_998_999_999n, undefined, 250n), /DEV_BUY_SHORT/);
+  assert.throws(() => checkDevBuySpend(40_000_000_000n, 19_500_000_000n, undefined, 250n), /DEV_BUY_SHORT/);
+  assert.equal(checkDevBuySpend(40_000_000_000n, 19_500_000_000n, 19_500_000_000n, 250n), 19_500_000_000n);
+  assert.throws(() => checkDevBuySpend(40_000_000_000n, 19_500_000_000n, 1n, 250n), /DEV_BUY_SHORT/);
+  assert.equal(checkDevBuySpend(40_000_000_000n, 50_000_000_000n, undefined, 250n), 0n);
+});
+
+test("HH1: the launch must spend what the sale left after the plan's fee: all of it when waived, 95% at the 500 bps cap", () => {
+  // Waived: the whole 40,000 USDC goes in; a launch that spent 2.5% less (as if a fee had been taken) is short by 1,000 USDC.
+  assert.equal(checkDevBuySpend(40_000_000_000n, 40_000_000_000n, undefined, 0n), 0n);
+  assert.equal(checkDevBuySpend(40_000_000_000n, 39_999_000_000n, undefined, 0n), 1_000_000n);
+  assert.throws(() => checkDevBuySpend(40_000_000_000n, 39_000_000_000n, undefined, 0n), /DEV_BUY_SHORT.*fee waived/);
+  // 500 bps: 38,000 USDC goes in.
+  assert.equal(checkDevBuySpend(40_000_000_000n, 38_000_000_000n, undefined, 500n), 0n);
+  assert.throws(() => checkDevBuySpend(40_000_000_000n, 37_998_999_999n, undefined, 500n), /DEV_BUY_SHORT/);
+  // Out of range is refused, never clamped.
+  assert.throws(() => checkDevBuySpend(40_000_000_000n, 38_000_000_000n, undefined, 501n), /FEE_ABOVE_CAP/);
+  assert.throws(() => checkDevBuySpend(40_000_000_000n, 38_000_000_000n, undefined, -1n), /FEE_INVALID/);
 });
 test("holdings must equal the dev buy, or the exact difference is stated", () => {
   checkHoldingsMatchDevBuy(1000n, 1000n, {});

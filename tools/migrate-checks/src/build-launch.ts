@@ -32,11 +32,12 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { createPublicClient, formatUnits, getAddress, http, parseAbi, type Address, type Hex, type PublicClient } from "viem";
-import { approveData, approveSpend, checkLaunchSymbol, checkLaunchTerms, feeFor, LaunchRefused, LaunchSimFailed, parsePlan } from "./check-launch-lib.js";
+import { approveData, approveSpend, checkLaunchSymbol, checkLaunchTerms, LaunchRefused, LaunchSimFailed, parsePlan } from "./check-launch-lib.js";
+import { FeeRefused, feeLine, feePercent } from "./fee.js";
 import { ARC_HOOK_FACTORY, BuildRefused, flatTxJson, launchData, launchParamsFrom, mineLaunchSalts, minTokensOutFor, parseSalts, RUNBOOK_TAX_BPS, saltsJson, saltsMismatch, type SaltInputs, type SaltReads } from "./build-launch-lib.js";
 import { execThroughSafe, ForkFailed, measureThroughSafe, startFork, stopFork } from "./fork-sim.js";
 import { openingBuyCurve } from "./launch-curve.js";
-import { readFeePaid, readSale, readSymbolContext, USDC } from "./launch-reads.js";
+import { readFeeSettled, readSale, readSymbolContext, USDC } from "./launch-reads.js";
 import { safeMessage, withRetry } from "./lib.js";
 import { ARC_PORTAL, migrationProblem, portalPinProblem } from "./migration-checks.js";
 import { LAUNCHED_TOPIC } from "./own-launch.js";
@@ -157,7 +158,8 @@ async function main(): Promise<number> {
   const usdcLeft = values["ack-usdc-left"] === undefined ? undefined : BigInt(values["ack-usdc-left"]);
   const usdcVsSale = values["ack-usdc-vs-sale"] === undefined ? undefined : BigInt(values["ack-usdc-vs-sale"]);
   const sale = await readSale(client, plan, block, { sourcePool, oldToken, quoteToken, withdrawn, deposited, ackSold });
-  await readFeePaid(client, plan, block, feeFor(sale.proceeds), sale);
+  // HH1: a paid fee from step 7's receipt; a waived one, no USDC out of the Safe since the sale.
+  await readFeeSettled(client, plan, block, sale);
 
   const [terms, safeUsdc, allowance, registry] = await Promise.all([
     withRetry(() => client.readContract({ address: ARC_PORTAL, abi: PORTAL, functionName: "previewTerms", args: [USDC, RUNBOOK_TAX_BPS, RUNBOOK_TAX_BPS, plan.alloc as unknown as readonly [number, number, number, number]], blockNumber: block })),
@@ -167,7 +169,7 @@ async function main(): Promise<number> {
   ]);
   const [termsHash, seed, , launchFee, priceUsed] = terms;
   const decimals = await withRetry(() => client.readContract({ address: registry, abi: REGISTRY, functionName: "decimals", args: [USDC], blockNumber: block }));
-  const { spend } = approveSpend({ safeUsdc, usdcLeft, saleProceeds: sale.proceeds, usdcVsSale });
+  const { spend } = approveSpend({ safeUsdc, usdcLeft, saleProceeds: sale.proceeds, usdcVsSale, feeBps: plan.feeBps });
   const openingBuy = spend - seed - launchFee;
   const curve = openingBuyCurve({ token: salts.token, quote: USDC, priceUsd: priceUsed, decimals, seed, openingBuy, buyTaxBps: RUNBOOK_TAX_BPS });
   const params = launchParamsFrom({ salts, plan, openingBuy, minTokensOut: minTokensOutFor(curve.tokensOut, plan.slippageMarginBps), seed, launchFee, termsHash, deadline: readBlock.timestamp + plan.deadlineWindowSeconds });
@@ -207,7 +209,8 @@ async function main(): Promise<number> {
 
   const usd = (raw: bigint) => `${formatUnits(raw, 6)} USDC (${raw} raw)`;
   console.log(`BUILD-LAUNCH, chain ${chainId}, block ${block}${block === head.number ? " (head)" : ` (${head.number - block} blocks behind the head ${head.number})`}.`);
-  console.log(`  The sale paid ${usd(sale.proceeds)}; the 2.5% left in ${plan.feeTx}. The Safe holds ${usd(safeUsdc)}${usdcLeft === undefined ? "" : `, ${usdcLeft} raw of it stated to stay`}.`);
+  console.log(feeLine(plan));
+  console.log(`  The sale paid ${usd(sale.proceeds)}; ${plan.feeBps === 0n ? "the fee is waived, so there was no step 7 and no USDC left the Safe since the sale" : `the ${feePercent(plan.feeBps)} fee left in ${plan.feeTx}`}. The Safe holds ${usd(safeUsdc)}${usdcLeft === undefined ? "" : `, ${usdcLeft} raw of it stated to stay`}.`);
   console.log(`  The launch spends ${usd(spend)}: opening buy ${usd(openingBuy)}, seed ${usd(seed)}, launch fee ${usd(launchFee)}.`);
   console.log(`  ${JSON.stringify(plan.name)} / ${JSON.stringify(plan.symbol)} at ${salts.token}; payout and creator of record ${plan.payoutWallet}; taxes 100/100; alloc [${plan.alloc.join(", ")}]; snipe list ${plan.snipeList.length === 0 ? "empty" : plan.snipeList.join(", ")}.`);
   console.log(`  The curve pays ${curve.tokensOut}; minTokensOut ${params.minTokensOut} (the plan's ${plan.slippageMarginBps} bps, rounded up). Deadline ${params.deadline}, ${plan.deadlineWindowSeconds} s after this block. Terms hash ${termsHash}.`);
@@ -228,7 +231,7 @@ main()
   .then(
     (code) => code,
     (error) => {
-      if (error instanceof LaunchRefused || error instanceof BuildRefused || error instanceof ModulesRefused || error instanceof TxFileRefused || error instanceof PlanRefused || error instanceof SafeTxGasRefused) {
+      if (error instanceof LaunchRefused || error instanceof BuildRefused || error instanceof ModulesRefused || error instanceof TxFileRefused || error instanceof PlanRefused || error instanceof SafeTxGasRefused || error instanceof FeeRefused) {
         console.error(`REFUSED: ${safeMessage(error)}`);
         return 2;
       }

@@ -70,7 +70,7 @@ test("the salts file: round trip, strict, and refused for any other launcher, na
   assert.match(saltsMismatch({ ...s, partsSalt: keccak256("0x99") }, inputs) ?? "", /partsSalt/);
 });
 
-const plan: LaunchPlan = { name: "Kairo Reborn", symbol: "KAIROR", payoutWallet: TEAM, feeWallet: a(0x500), feeTx: `0x${"0".repeat(64)}`, migration: a(0x400), migrationDeployTx: `0x${"0".repeat(64)}`, safe: SAFE, portal: PORTAL, saleTx: `0x${"0".repeat(64)}`, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: 1_000_000n, maxLaunchFeeRaw: 1_000_000n, deadlineWindowSeconds: 3_600n, snipeList: [], allowedModules: [] };
+const plan: LaunchPlan = { name: "Kairo Reborn", symbol: "KAIROR", payoutWallet: TEAM, feeBps: 250n, feeWallet: a(0x500), feeTx: `0x${"0".repeat(64)}`, migration: a(0x400), migrationDeployTx: `0x${"0".repeat(64)}`, safe: SAFE, portal: PORTAL, saleTx: `0x${"0".repeat(64)}`, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: 1_000_000n, maxLaunchFeeRaw: 1_000_000n, deadlineWindowSeconds: 3_600n, snipeList: [], allowedModules: [] };
 
 test("the launch build passes check-launch's own term checks, and its minTokensOut is the least allowed", async () => {
   const s = await mineLaunchSalts(fakeReads(), inputs);

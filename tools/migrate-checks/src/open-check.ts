@@ -22,7 +22,8 @@ import { execThroughSafe, ForkFailed, startFork, stopFork } from "./fork-sim.js"
 import { safeMessage, withRetry } from "./lib.js";
 import { migrationProblem, migrationSummary } from "./migration-checks.js";
 import { modulesLines, ModulesRefused, requireStatedModules } from "./safe-modules.js";
-import { allowedModulesFromPlanFile } from "./plan-modules.js";
+import { planFromFile } from "./plan-modules.js";
+import { FeeRefused, feeLine } from "./fee.js";
 import { checkBalances, checkExcluded, checkPoolAccount, checkLpAgainstChain, checkLpSource, checkOpenCall, checkOpened, checkSnapshot, checkSupply, checkUri, isRevert, LP_POOL_ABI, NPM_ABI, OPEN_ABI, openDepositsData, OpenRefused, OpenSimFailed, parseSnapshot, positionValueCalls, uriKeccak, utc, type LpPosition, type LpReading, type OpenedEvent } from "./open-check-lib.js";
 import { SAFE_EXECUTION_FAILURE_TOPIC, SAFE_EXECUTION_SUCCESS_TOPIC } from "./own-launch.js";
 import { parseSafeTxFile, readSafeTxHash, SAFE_ABI, TxFileRefused } from "./safe-tx.js";
@@ -112,7 +113,6 @@ async function main(): Promise<number> {
   const { values } = parseArgs({ options: { migration: { type: "string" }, "migration-deploy-tx": { type: "string" }, safe: { type: "string" }, portal: { type: "string" }, snapshot: { type: "string" }, uri: { type: "string" }, expected: { type: "boolean" }, tx: { type: "string" }, block: { type: "string" }, json: { type: "string" }, plan: { type: "string" } } });
   const url = process.env.ARC_RPC_URL;
   if (!url) throw new Error("ARC_RPC_URL is not set, so nothing was checked. Do not sign");
-  const allowedModules = allowedModulesFromPlanFile(values.plan);
   if ((values.expected === true) === (values.tx !== undefined)) throw new Error("exactly one of --expected and --tx is required");
   if (values.json !== undefined && !values.expected) throw new Error("--json only goes with --expected");
   for (const name of ["migration", "safe", "portal"] as const) if (!values[name] || !isAddress(values[name]!, { strict: true })) throw new Error(`--${name} must be an address, with a valid checksum if it's mixed case`);
@@ -123,6 +123,8 @@ async function main(): Promise<number> {
   const migration = getAddress(values.migration!);
   const safe = getAddress(values.safe!);
   const portal = getAddress(values.portal!);
+  // DD3, and HH1: the fee is set before openDeposits and locked from then on, so every signer sees it here.
+  const { allowedModules, fee } = planFromFile(values.plan, [["--safe", safe], ["--migration", migration], ["--portal", portal]]);
   const uri = values.uri;
   checkUri(uri);
   const snapshot = parseSnapshot(readFileSync(values.snapshot, "utf8"));
@@ -148,6 +150,7 @@ async function main(): Promise<number> {
   if (threshold === 0n) throw new OpenRefused("NOT_A_SAFE", `${safe} doesn't answer getThreshold, so it isn't a Safe`);
   const liveModules = await requireStatedModules(client, safe, allowedModules, block);
   for (const l of modulesLines(safe, liveModules)) console.log(l);
+  console.log(`${feeLine(fee)}: this is the fee holders are told at step 4; it must not change after openDeposits.`);
   const safeNonce = await withRetry(() => client.readContract({ address: safe, abi: SAFE_ABI, functionName: "nonce", blockNumber: block }));
 
   // ---- the snapshot: the file, then the chain at its block
@@ -253,7 +256,7 @@ main()
   .then(
     (code) => code,
     (error) => {
-      if (error instanceof OpenRefused || error instanceof TxFileRefused || error instanceof ModulesRefused) {
+      if (error instanceof OpenRefused || error instanceof TxFileRefused || error instanceof ModulesRefused || error instanceof FeeRefused) {
         console.error(`REFUSED: ${safeMessage(error)}`);
         return 2;
       }

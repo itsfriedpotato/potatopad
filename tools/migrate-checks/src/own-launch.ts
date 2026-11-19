@@ -23,6 +23,7 @@
  *  - A Safe transaction with a nonzero safeTxGas can fail inside while the outer transaction succeeds, so a receipt's
  *    status alone isn't enough: `ExecutionFailure` is refused separately.
  */
+import { feeOf, feePercent } from "./fee.js";
 import { decodeEventLog, decodeFunctionData, encodeAbiParameters, getAddress, keccak256, parseAbi, toEventSelector, toFunctionSelector, type Address, type Hex } from "viem";
 import { PlanRefused } from "./step10-plan.js";
 
@@ -381,14 +382,14 @@ export function checkUnsoldHeld(stated: bigint | undefined, heldAtSaleBlock: big
   if (stated !== undefined && heldAtSaleBlock < stated) throw new OwnLaunchRefused("SALE_TX", `--ack-sale-below-withdrawn ${stated} says that much of the withdrawn KAIRO wasn't sold, and the Safe held ${heldAtSaleBlock} at the block of ${hash}. It went somewhere else`);
 }
 
-/** Y3 and Y4: everything but the 2.5% goes into the launch. Under by more than this, the rate is too low for good: the curve saturates, so half the money costs under 5% of the tokens. */
+/** Y3 and Y4: everything but the plan's fee goes into the launch (HH1: all of it when the fee is waived). Under by more than this, the rate is too low for good: the curve saturates, so half the money costs under 5% of the tokens. */
 export const DEV_BUY_DUST_RAW = 1_000_000n;
-export const FEE_BPS = 250n;
 
-/** Returns how far the launch's spend is below what the sale left after the fee. More than dust stops the plan until stated exactly. */
-export function checkDevBuySpend(proceeds: bigint, spent: bigint, ack: bigint | undefined): bigint {
-  const expected = proceeds - (proceeds * FEE_BPS) / 10_000n;
+/** Returns how far the launch's spend is below what the sale left after the plan's fee (src/fee.ts). More than dust stops the plan until stated exactly. */
+export function checkDevBuySpend(proceeds: bigint, spent: bigint, ack: bigint | undefined, feeBps: bigint): bigint {
+  const expected = proceeds - feeOf(proceeds, feeBps);
+  const feeText = feeBps === 0n ? "with the fee waived (feeBps 0)" : `after the ${feePercent(feeBps)} fee (${feeBps} bps)`;
   const short = expected > spent ? expected - spent : 0n;
-  if (ack !== undefined ? ack !== short : short > DEV_BUY_DUST_RAW) throw new OwnLaunchRefused("DEV_BUY_SHORT", `the sale paid ${proceeds} raw USDC, which leaves ${expected} after the 2.5% fee, and the launch spent ${spent} on the seed, the dev buy and the fee. Y3 and Y4 say all of it goes in, and the rate this plan sets is permanent. If this really is right, state the exact shortfall with --ack-dev-buy-short`);
+  if (ack !== undefined ? ack !== short : short > DEV_BUY_DUST_RAW) throw new OwnLaunchRefused("DEV_BUY_SHORT", `the sale paid ${proceeds} raw USDC, which leaves ${expected} ${feeText}, and the launch spent ${spent} on the seed, the dev buy and the fee. Y3 and Y4 say all of it goes in, and the rate this plan sets is permanent. If this really is right, state the exact shortfall with --ack-dev-buy-short`);
   return short;
 }
