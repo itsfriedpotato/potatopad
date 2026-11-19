@@ -1,7 +1,7 @@
 /**
  * Ruling Z3: what a late claim pays as a share of the on-time rate, on Arc's current state, using M1.3's method. On a local
  * arc-anvil fork at the current head: deposit d of the 832.4M, sell it through the real pool with sell-floor's printed
- * calldata, take the 2.5% fee, launch on the Portal 9 line from the pinned bytecode with all the rest as one dev buy, deposit
+ * calldata, take the --fee-bps fee (HH1: required, 0 to 500; none when 0), launch on the Portal 9 line from the pinned bytecode with all the rest as one dev buy, deposit
  * it at rateWad = floor(amount * 1e18 / totalDeposited), then run late-quote and send the real late claim to hold it to the swaps.
  *
  *   on-time rate = rateWad / 1e18 new tokens per KAIRO.
@@ -11,7 +11,7 @@
  * The balance is written into the fork, as M1.3's `deal` did: the point is the size of the sale, and real holders can't all be
  * made to deposit. Everything is sent to the local fork. Re-measure at launch (Z3).
  *
- *   ARC_RPC_URL=... npx tsx scripts/measure-z3.ts [--block N]
+ *   ARC_RPC_URL=... npx tsx scripts/measure-z3.ts --fee-bps N [--block N]
  */
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -24,6 +24,7 @@ import { exitAfterStopping, startArcFork } from "./arc-fork-node.js";
 import { TSX_NODE } from "./children.js";
 import { FORK_TX_GAS } from "../src/fork-sim.js";
 import { readModules } from "../src/safe-modules.js";
+import { feeBpsFromText, feeOf } from "../src/fee.js";
 import { LIVE_SAFE, livePortal9Line, PORTAL, TEAM, USDC, type SendTx } from "./portal9-line.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -48,7 +49,8 @@ function assert(condition: unknown, message: string): asserts condition {
 }
 
 async function main() {
-  const { values } = parseArgs({ options: { block: { type: "string" } } });
+  const { values } = parseArgs({ options: { block: { type: "string" }, "fee-bps": { type: "string" } } });
+  const feeBps = feeBpsFromText(values["fee-bps"]);
   const upstream = process.env.ARC_RPC_URL;
   if (!upstream) throw new Error("ARC_RPC_URL is not set, so nothing was measured");
   const head = createPublicClient({ transport: http(upstream, { retryCount: 2, timeout: 60_000 }) }) as PublicClient;
@@ -119,8 +121,8 @@ async function main() {
     assert(recovered >= BigInt(f.minOut), "sold below the floor");
 
     // Step 7: the fee. Step 8: everything else as one dev buy.
-    const fee = (recovered * 250n) / 10_000n;
-    await tx(safe, USDC, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [FEE_WALLET, fee] }), "fee");
+    const fee = feeOf(recovered, feeBps);
+    if (fee > 0n) await tx(safe, USDC, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [FEE_WALLET, fee] }), "fee");
     const net = recovered - fee;
     const alloc = [10_000, 0, 0, 0] as const;
     const name = "Kairo Reborn";

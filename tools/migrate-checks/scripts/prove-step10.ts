@@ -108,7 +108,7 @@ function safeLaunch(c: ReturnType<typeof chain>, portal: Address, token: Address
 }
 
 /** A migration at the phase depositNewToken needs, with TOTAL deposited through the real deposit path. */
-async function withdrawnMigration(client: PublicClient, opts: { deposit?: boolean; newTokenFeeBps?: bigint; stopBeforeWithdraw?: boolean; launched?: boolean; quoteOverride?: Address; tokensOut?: bigint; sold?: bigint } = {}) {
+async function withdrawnMigration(client: PublicClient, opts: { deposit?: boolean; newTokenFeeBps?: bigint; stopBeforeWithdraw?: boolean; launched?: boolean; quoteOverride?: Address; tokensOut?: bigint; sold?: bigint; usdcOutBeforeLaunch?: bigint } = {}) {
   const c = chain(client);
   await c.raw("anvil_setCode", [OWNER, SAFE.deployedBytecode.object]); // Z2: the owner is a Safe, and anvil still lets it send
   await c.raw("anvil_setBalance", [OWNER, "0x56BC75E2D63100000"]);
@@ -138,6 +138,11 @@ async function withdrawnMigration(client: PublicClient, opts: { deposit?: boolea
   await c.tx(OWNER, oldT, call(TOKEN.abi, "approve", [pool, TOTAL]) as Hex);
   const sold = await c.tx(HOLDER, pool, call(POOL.abi, "announceSale", [OWNER, opts.stopBeforeWithdraw || opts.deposit === false ? 0n : (opts.sold ?? TOTAL), -1n]) as Hex);
   saleTxOf.set(mig, sold.transactionHash);
+  // HH1: a USDC transfer out of the Safe between the sale and the launch, for the waived-fee cases.
+  if (opts.usdcOutBeforeLaunch !== undefined) {
+    await c.tx(OWNER, usdc, call(TOKEN.abi, "mint", [OWNER, opts.usdcOutBeforeLaunch]) as Hex);
+    await c.tx(OWNER, usdc, call(TOKEN.abi, "transfer", [OUTSIDER, opts.usdcOutBeforeLaunch]) as Hex);
+  }
   // The Safe's launch, after the withdrawal as in the runbook. launched: false is a Safe transaction that launched nothing.
   const launch = await safeLaunch(c, portal, newT, opts.quoteOverride ?? usdc, opts.launched === false, opts.tokensOut ?? HELD);
   launchTxOf.set(mig, launch.transactionHash);
@@ -147,7 +152,8 @@ async function withdrawnMigration(client: PublicClient, opts: { deposit?: boolea
 
 // DD3: the planner needs --plan stating the owner Safe's modules. MockLaunchingSafe has none, so the plan states [].
 const noModulesPlan = join(mkdtempSync(join(tmpdir(), "step10-plan-")), "plan.json");
-writeFileSync(noModulesPlan, JSON.stringify({ allowedModules: [] }));
+// HH1: every plan states feeBps; 250 is the 2.5% example.
+writeFileSync(noModulesPlan, JSON.stringify({ allowedModules: [], feeBps: 250, feeWallet: "0x00000000000000000000000000000000000fee01" }));
 /** Plain anvil's full path, for the planner's fork, which no longer looks anvil up on PATH (R9-26). */
 function plainAnvil(): string {
   if (process.env.ARC_ANVIL) return process.env.ARC_ANVIL;
@@ -444,6 +450,32 @@ async function main() {
   const again = planner(rpc, baseArgs(mig, newT, HELD));
   assert(again.status === 2, `after the deposit: ${again.status} ${again.stderr}`);
   pass("planning again after the deposit: refused, wrong phase");
+
+  // ---- HH1 (PRD v2.1): the plan's feeBps. 0 waives it: then no USDC may leave the Safe between the sale and the launch.
+  {
+    const FW = "0x00000000000000000000000000000000000fee01";
+    const planWith = (o: Record<string, unknown>, name: string) => {
+      const path = join(tmp, `plan-hh1-${name}.json`);
+      writeFileSync(path, JSON.stringify({ allowedModules: [], ...o }));
+      return path;
+    };
+    const ok = (await withdrawnMigration(client));
+    for (const [o, line, name] of [[{ feeBps: 0 }, "Fee: WAIVED (0 bps)", "0"], [{ feeBps: 250, feeWallet: FW }, `Fee: 2.5% (250 bps) to ${FW}`, "250"], [{ feeBps: 500, feeWallet: FW }, `Fee: 5% (500 bps) to ${FW}`, "500"]] as const) {
+      const r = planner(rpc, [...baseArgs(ok.mig, ok.newT, HELD), "--plan", planWith(o, name)]);
+      assert(r.status === 0 && /PLAN OK/.test(r.stdout), `feeBps ${name}: ${r.status} ${r.stderr}`);
+      assert(r.stdout.split("\n").includes(line), `feeBps ${name}: the fee line wasn't printed on its own line`);
+      pass(`HH1: feeBps ${name}: PLAN OK, and the fee printed on its own line`);
+    }
+    for (const [o, c, name] of [[{ feeWallet: FW }, "FEE_NOT_STATED", "no feeBps"], [{ feeBps: 501, feeWallet: FW }, "FEE_ABOVE_CAP", "501"], [{ feeBps: -1, feeWallet: FW }, "FEE_INVALID", "-1"], [{ feeBps: 2.5, feeWallet: FW }, "FEE_INVALID", "2.5"], [{ feeBps: 0, feeWallet: FW }, "FEE_WAIVED_BUT_STATED", "0 with a fee wallet"], [{ feeBps: 0, feeTx: `0x${"ab".repeat(32)}` }, "FEE_WAIVED_BUT_STATED", "0 with a feeTx"]] as const) {
+      const r = planner(rpc, [...baseArgs(ok.mig, ok.newT, HELD), "--plan", planWith(o, `bad-${c}-${name.replace(/\W/g, "")}`)]);
+      assert(r.status === 2 && r.stderr.includes(c), `${name}: ${r.status} ${r.stderr}`);
+      pass(`HH1: a plan with ${name}: refused, ${c}`);
+    }
+    const out = await withdrawnMigration(client, { usdcOutBeforeLaunch: 1n });
+    const refusedOut = planner(rpc, [...baseArgs(out.mig, out.newT, HELD), "--plan", planWith({ feeBps: 0 }, "out")]);
+    assert(refusedOut.status === 2 && /FEE_WAIVED_USDC_OUT/.test(refusedOut.stderr), `usdc out, waived: ${refusedOut.status} ${refusedOut.stderr}`);
+    pass("HH1: a waived migration where one raw USDC left the Safe between the sale and the launch: refused, FEE_WAIVED_USDC_OUT");
+  }
 
   console.log(`\nPROOF PASSED: ${cases} cases.`);
 }

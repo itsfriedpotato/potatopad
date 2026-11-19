@@ -6,6 +6,7 @@
  * uses the nonce (ExecutionFailure: re-sign). bundle-sell prints its own; the launch's is measured here, as build-launch does.
  * R9-04: bundle-sell has no --recent-reference-blocks any more.
  */
+import { feeOf } from "../src/fee.js";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -57,7 +58,7 @@ async function main() {
   /** Step 7 and the approval, then the launch's calldata for what the Safe holds. */
   const toLaunch = async (a: { mig: Address; deployTx: Hex; saleTx: Hex }, o: { fee?: bigint; thenSend?: bigint } = {}) => {
     const proceeds = await balance(USDC, safe);
-    const fee = o.fee ?? (proceeds * 250n) / 10_000n;
+    const fee = o.fee ?? feeOf(proceeds, 250n);
     const feeTx = (await r.safeExec(safe, USDC, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [FEE_WALLET, fee] }), "the fee")).transactionHash;
     if (o.thenSend) await r.safeExec(safe, USDC, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [STRANGER, o.thenSend] }), "money that isn't the fee");
     const net = await balance(USDC, safe);
@@ -73,7 +74,7 @@ async function main() {
     assert(safeExecutionOutcome(measured, safe) === "success", "the launch didn't succeed when measured");
     await r.raw("evm_revert", [probe]);
     const safeTxGas = safeTxGasFromMeasured(measured.gasUsed);
-    const plan = write({ name: "Kairo Reborn", symbol: "KAIRO2", payoutWallet: TEAM, feeWallet: FEE_WALLET, feeTx, migration: a.mig, migrationDeployTx: a.deployTx, safe, portal, saleTx: a.saleTx, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1000000", maxLaunchFeeRaw: "2000000", deadlineWindowSeconds: "3600", snipeList: [], allowedModules: r.allowedModules });
+    const plan = write({ name: "Kairo Reborn", symbol: "KAIRO2", payoutWallet: TEAM, feeBps: 250, feeWallet: FEE_WALLET, feeTx, migration: a.mig, migrationDeployTx: a.deployTx, safe, portal, saleTx: a.saleTx, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1000000", maxLaunchFeeRaw: "2000000", deadlineWindowSeconds: "3600", snipeList: [], allowedModules: r.allowedModules });
     const flat = { to: portal, value: "0", data, operation: 0, safeTxGas: safeTxGas.toString() };
     return { data, token: m.token, plan, tx: write(flat), flat, safeTxGas, measuredGas: measured.gasUsed, call: { ...plain(portal, data), safeTxGas } };
   };
@@ -148,7 +149,7 @@ async function main() {
     const proceeds = BigInt(s.batch.expectedOut);
     const extra = (await balance(USDC, safe)) - proceeds;
     assert(extra > 0n, "the stranger's swap should have paid the Safe");
-    const l = await toLaunch(a, { fee: (proceeds * 250n) / 10_000n });
+    const l = await toLaunch(a, { fee: feeOf(proceeds, 250n) });
     const refused = tool("check-launch", ["--tx", l.tx, "--plan", l.plan]);
     assert(refused.status === 2 && refused.stderr.includes("USDC_NOT_FROM_SALE"), `a stranger's money in the Safe must be seen: exit ${refused.status}, ${refused.stderr.slice(0, 200)}`);
     const ok = tool("check-launch", ["--tx", l.tx, "--plan", l.plan, `--ack-usdc-vs-sale=${extra}`]);
@@ -205,7 +206,7 @@ async function main() {
     const sale = await r.safeCall(safe, s.call);
     const proceeds = await balance(USDC, safe);
     const short = 10_000_000n;
-    const l = await toLaunch({ mig: s.mig, deployTx: s.deployTx, saleTx: sale.transactionHash }, { fee: (proceeds * 250n) / 10_000n, thenSend: short });
+    const l = await toLaunch({ mig: s.mig, deployTx: s.deployTx, saleTx: sale.transactionHash }, { fee: feeOf(proceeds, 250n), thenSend: short });
     const res = tool("check-launch", ["--tx", l.tx, "--plan", l.plan, `--ack-usdc-vs-sale=-${short}`]);
     assert(res.status === 0, `exit ${res.status}, ${res.stderr.slice(0, 200)}`);
     assert(!res.stdout.includes("the dev buy matches the sale"), "it still says the dev buy matches the sale");

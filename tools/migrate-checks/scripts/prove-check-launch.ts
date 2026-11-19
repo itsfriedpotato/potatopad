@@ -1,11 +1,12 @@
 /**
  * AA3: holds check-launch to the real Portal 9 line. On arc-anvil's fork of Arc: real KAIRO, the Portal 9 line from the pinned bytecode,
- * a real 2-of-2 Safe, and the runbook's own steps: bundle-sell's batch (5, 6), the 2.5% (7), the approval, then the launch (8) and the planner
+ * a real 2-of-2 Safe, and the runbook's own steps: bundle-sell's batch (5, 6), the fee (7; the plan's feeBps, 250 here, the 2.5% example), the approval, then the launch (8) and the planner
  * (9), the last two from the exact bytes check-launch passed. The correct plan passes. Each refusal comes from its own mutated transaction.
  * The sale's size is written into the fork, as forge's `deal` does, because real holders can't all be made to deposit.
  * M1.10: the launch carries safeTxGas, 1.2x its gas measured through the Safe here (R9-09); the approval is exactly the spend (R9-10);
  * the deadline window is at most an hour (R9-18).
  */
+import { feeOf } from "../src/fee.js";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -35,7 +36,7 @@ async function main() {
   await r.passWindow();
 
   let fileNo = 0;
-  const planObject = (o: Record<string, unknown> = {}) => ({ name: NAME, symbol: SYMBOL, payoutWallet: TEAM, feeWallet: FEE_WALLET, feeTx: `0x${"cd".repeat(32)}`, migration: mig, migrationDeployTx: deployTx, safe, portal, saleTx: `0x${"ab".repeat(32)}`, slippageMarginBps: MARGIN, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1000000", maxLaunchFeeRaw: "2000000", deadlineWindowSeconds: "3600", snipeList: [], allowedModules: r.allowedModules, ...o });
+  const planObject = (o: Record<string, unknown> = {}) => ({ name: NAME, symbol: SYMBOL, payoutWallet: TEAM, feeBps: 250, feeWallet: FEE_WALLET, feeTx: `0x${"cd".repeat(32)}`, migration: mig, migrationDeployTx: deployTx, safe, portal, saleTx: `0x${"ab".repeat(32)}`, slippageMarginBps: MARGIN, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1000000", maxLaunchFeeRaw: "2000000", deadlineWindowSeconds: "3600", snipeList: [], allowedModules: r.allowedModules, ...o });
   const write = (o: unknown) => {
     const path = join(tmp, `f${fileNo++}.json`);
     writeFileSync(path, typeof o === "string" ? o : JSON.stringify(o, (_, v) => (typeof v === "bigint" ? v.toString() : v)));
@@ -113,7 +114,7 @@ async function main() {
   refused(check(flat(noFee.data), { ...planBase, feeTx: null }), "FEE_NOT_PAID", "step 7's fee not sent, so the buy would include it");
 
   // ---- step 7, and the exact approval
-  const fee25 = (proceeds * 250n) / 10_000n;
+  const fee25 = feeOf(proceeds, 250n);
   planBase.feeTx = (await r.safeExec(safe, USDC, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [FEE_WALLET, fee25] }), "the fee")).transactionHash;
   assert((await balance(USDC, FEE_WALLET)) === fee25, "the fee wallet");
   const net = await balance(USDC, safe);

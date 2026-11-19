@@ -7,6 +7,7 @@
  * The planner is pointed at this fork as if it were Arc. Everything is sent to the local fork, and ARC_RPC_URL only serves
  * reads to it. Prerequisite: `forge build` in contracts-migrate, and arc-anvil at ~/.arc-foundry/v0.8.0-2/bin (or ARC_ANVIL).
  */
+import { feeOf } from "../src/fee.js";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -105,7 +106,7 @@ async function main() {
   const admitQuote = (quote: Address) => tx(LIVE_SAFE, line.reg, encodeFunctionData({ abi: parseAbi(["function admitQuote(address,uint8,bool,uint256,uint8)"]), functionName: "admitQuote", args: [quote, 0, true, 1_000_000n, 0] }), `admitQuote ${quote}`);
   // DD3: plan-step10 needs --plan stating the owner Safe's modules: the real Safe's two, which this proof leaves in place.
   const planFile = join(tmp, "plan.json");
-  writeFileSync(planFile, JSON.stringify({ allowedModules: await readModules(client, LIVE_SAFE) }));
+  writeFileSync(planFile, JSON.stringify({ allowedModules: await readModules(client, LIVE_SAFE), feeBps: 250, feeWallet: "0x00000000000000000000000000000000000fee01" }));
   pass(`the LIVE Portal 9 line ${portal} at block ${PIN}, on Arc's real PoolManager and USDC`);
 
   // ---- DD2: the planner takes only the pinned Safe on Arc. Each owner Safe below is therefore the REAL Safe's address, made on this
@@ -565,7 +566,7 @@ async function main() {
   needs(await planner(planArgs(mig, token, held, launch.transactionHash), { keepLineSafe: true }), /LINE_SAFE_NOT_PINNED/, "round 2 M-3 / DD2: the live line naming another Safe (rewritten on the fork): refused, LINE_SAFE_NOT_PINNED");
   {
     const empty = join(tmp, "plan-empty.json");
-    writeFileSync(empty, JSON.stringify({ allowedModules: [] }));
+    writeFileSync(empty, JSON.stringify({ allowedModules: [], feeBps: 250, feeWallet: "0x00000000000000000000000000000000000fee01" }));
     await setLineSafe(safe);
     needs(await planner([...planArgs(mig, token, held, launch.transactionHash), "--plan", empty], { keepLineSafe: true }), /MODULES_NOT_STATED/, "DD3: a plan stating [] while the real Safe has two modules: refused, MODULES_NOT_STATED");
   }
@@ -619,7 +620,7 @@ async function main() {
   const usdcBefore = await balance(USDC, saleSafe);
   const bigMigration = await newMigration(saleSafe, { holder: bigHolder });
   const proceeds = (await balance(USDC, saleSafe)) - usdcBefore;
-  const afterFee = proceeds - (proceeds * 250n) / 10_000n;
+  const afterFee = proceeds - feeOf(proceeds, 250n);
   console.log(`       a real sale of ${bigAmount / 10n ** 18n} KAIRO paid ${proceeds} raw USDC`);
   const beforeLaunch = (await raw("evm_snapshot", [])) as Hex;
   const half = await prepareLaunch(saleSafe, USDC, "HALF", { openingBuy: afterFee / 2n });

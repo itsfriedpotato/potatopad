@@ -120,7 +120,8 @@ export async function startRig() {
   const allowedModules = await readModules(client, firstSafe);
   const planDir = mkdtempSync(join(tmpdir(), "rig-plan-"));
   const planFile = join(planDir, "plan.json");
-  writeFileSync(planFile, JSON.stringify({ allowedModules }));
+  // HH1: every plan states feeBps; the rig's is the 2.5% example, paid to the test fee wallet. Proofs of 0 and 500 pass their own --plan.
+  writeFileSync(planFile, JSON.stringify({ allowedModules, feeBps: 250, feeWallet: FEE_WALLET }));
   console.log(`  the LIVE Portal 9 line ${portal} on Arc's real PoolManager and USDC, block ${PIN}; the REAL owner Safe ${firstSafe} (its 30 USDC zeroed on this fork); its modules ${allowedModules.join(", ") || "none"}, stated in the rig's plan file`);
 
   /** Rewrites LineControl's `safe` immutable on the fork. Only for refusal cases: the tools refuse any line Safe but the pin (DD2). */

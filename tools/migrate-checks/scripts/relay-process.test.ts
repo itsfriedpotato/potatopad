@@ -91,6 +91,8 @@ test("T13: the relay exits by itself when its parent dies without stopping it", 
 });
 
 /** Every script that starts the relay. measure-z3 is a measurement, not a proof, and starts it the same way. */
+/** HH1: measure-z3 takes a required --fee-bps (no default); without one it refuses before it forks. */
+const SCRIPT_ARGS: Record<string, string[]> = { "measure-z3": ["--fee-bps", "250"] };
 const FORK_SCRIPTS = ["prove-own-launch", "prove-sell-floor", "prove-late-quote", "measure-z3", "prove-fee", "prove-check-launch", "prove-bundle-sell", "prove-audit-fixes"];
 
 test("T13: every fork proof exits, with no relay left, when its fork can't start", { skip: !existsSync(ARTIFACT) && "needs `forge build` in contracts-migrate, as the proofs do", timeout: 240_000 }, async () => {
@@ -98,7 +100,7 @@ test("T13: every fork proof exits, with no relay left, when its fork can't start
   const runs = FORK_SCRIPTS.map(
     (script) =>
       new Promise<{ script: string; code: number | null; out: string }>((ok) => {
-        const child = spawn(process.execPath, [...TSX_NODE, join(here, `${script}.ts`)], { cwd: root, env: { ...process.env, ARC_RPC_URL: up.url, ARC_ANVIL: process.execPath }, stdio: ["ignore", "pipe", "pipe"] });
+        const child = spawn(process.execPath, [...TSX_NODE, join(here, `${script}.ts`), ...(SCRIPT_ARGS[script] ?? [])], { cwd: root, env: { ...process.env, ARC_RPC_URL: up.url, ARC_ANVIL: process.execPath }, stdio: ["ignore", "pipe", "pipe"] });
         let out = "";
         child.stdout!.on("data", (d) => (out += d));
         child.stderr!.on("data", (d) => (out += d));

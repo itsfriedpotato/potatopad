@@ -48,7 +48,7 @@ async function main() {
   // ---- DD3: the plan must state the Safe's modules exactly
   const planWith = (mods: unknown) => {
     const path = join(tmp, `plan-${Math.random().toString(16).slice(2)}.json`);
-    writeFileSync(path, JSON.stringify(mods === undefined ? {} : { allowedModules: mods }));
+    writeFileSync(path, JSON.stringify(mods === undefined ? {} : { allowedModules: mods, feeBps: 250, feeWallet: "0x00000000000000000000000000000000000fee01" }));
     return path;
   };
   refused(tool("bundle-sell", args(mig, safe, deployTx), { noPlan: true }), "no --plan", "MODULES_NOT_STATED");

@@ -215,7 +215,7 @@ async function main() {
   // DD3: open-check needs --plan stating the Safe's modules. This Safe 1.4.1 has none, so the default plan states [].
   const planOf = (modules: unknown, name: string) => {
     const path = join(tmp, `plan-${name}.json`);
-    writeFileSync(path, JSON.stringify(modules === undefined ? {} : { allowedModules: modules }));
+    writeFileSync(path, JSON.stringify(modules === undefined ? {} : { allowedModules: modules, feeBps: 250, feeWallet: "0x00000000000000000000000000000000000fee01" }));
     return path;
   };
   const noModules = planOf([], "none");
@@ -369,6 +369,29 @@ async function main() {
     await viaSafe(encodeFunctionData({ abi: parseAbi(["function setFallbackHandler(address)"]), functionName: "setFallbackHandler", args: [oldT] }), "setFallbackHandler through the Safe");
     expectRun(run([...base(), "--expected", "--plan", noModules]), 2, /SAFE_CONFIG_NOT_CANONICAL: .*fallback handler/, "M1.8 tools round 1, M-1: a fallback handler set to a token through the Safe: refused, SAFE_CONFIG_NOT_CANONICAL");
     await raw("evm_revert", [dd3]);
+  }
+
+  // ---- HH1 (PRD v2.1): the plan's feeBps, printed for every signer of openDeposits, and refused when missing, out of range or mixed up.
+  {
+    const FW = "0x00000000000000000000000000000000000fee01";
+    const planRaw = (o: Record<string, unknown>, name: string) => {
+      const path = join(tmp, `plan-fee-${name}.json`);
+      writeFileSync(path, JSON.stringify({ allowedModules: [], ...o }));
+      return path;
+    };
+    const lock = "this is the fee holders are told at step 4; it must not change after openDeposits.";
+    for (const [o, line, name] of [[{ feeBps: 250, feeWallet: FW }, `Fee: 2.5% (250 bps) to ${FW}`, "250"], [{ feeBps: 500, feeWallet: FW }, `Fee: 5% (500 bps) to ${FW}`, "500"], [{ feeBps: 0 }, "Fee: WAIVED (0 bps)", "0"]] as const) {
+      const r = run([...base(), "--tx", txFile, "--plan", planRaw(o, name)]);
+      expectRun(r, 0, /OPEN-CHECK OK/, `HH1: feeBps ${name}: passes`);
+      assert(r.stdout.split("\n").includes(`${line}: ${lock}`), `HH1: feeBps ${name}: the fee line, on its own line, with the step-4 note, wasn't printed`);
+    }
+    expectRun(run([...base(), "--tx", txFile, "--plan", planRaw({ feeWallet: FW }, "missing")]), 2, /FEE_NOT_STATED/, "HH1: no feeBps: refused, FEE_NOT_STATED (no default)");
+    expectRun(run([...base(), "--tx", txFile, "--plan", planRaw({ feeBps: 501, feeWallet: FW }, "501")]), 2, /FEE_ABOVE_CAP/, "HH1: feeBps 501: refused, FEE_ABOVE_CAP");
+    expectRun(run([...base(), "--tx", txFile, "--plan", planRaw({ feeBps: -1, feeWallet: FW }, "neg")]), 2, /FEE_INVALID/, "HH1: feeBps -1: refused, FEE_INVALID");
+    expectRun(run([...base(), "--tx", txFile, "--plan", planRaw({ feeBps: 2.5, feeWallet: FW }, "frac")]), 2, /FEE_INVALID/, "HH1: feeBps 2.5: refused, FEE_INVALID");
+    expectRun(run([...base(), "--tx", txFile, "--plan", planRaw({ feeBps: 0, feeWallet: FW }, "waived-wallet")]), 2, /FEE_WAIVED_BUT_STATED/, "HH1: feeBps 0 with a fee wallet: refused, FEE_WAIVED_BUT_STATED");
+    expectRun(run([...base(), "--tx", txFile, "--plan", planRaw({ feeBps: 250 }, "no-wallet")]), 2, /FEE_WALLET/, "HH1: feeBps 250 with no fee wallet: refused, FEE_WALLET");
+    expectRun(run([...base(), "--tx", txFile, "--plan", planRaw({ feeBps: 250, feeWallet: SAFE }, "wallet-is-safe")]), 2, /FEE_WALLET: feeWallet is --safe/, "HH1: a fee wallet that is the Safe: refused, FEE_WALLET");
   }
 
   // ---- the checked transaction, executed for real through the Safe on the base chain

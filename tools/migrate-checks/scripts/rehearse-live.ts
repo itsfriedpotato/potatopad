@@ -2,7 +2,11 @@
  * PRD v1.9 DD4 (O8): a full fork rehearsal of the KAIRO migration, on the LIVE Portal 9 line and the REAL owner Safe, run as an
  * operator runs it. Re-runnable on launch day:
  *
- *   ARC_RPC_URL=... npm run rehearse:live [-- --block N] [-- --out dir] [-- --skip-table]
+ *   ARC_RPC_URL=... npm run rehearse:live -- --fee-bps N [--block N] [--out dir] [--skip-table]
+ *
+ * --fee-bps (HH1, PRD v2.1) is required, 0 to 500 (src/fee.ts): the fee the rehearsal's plan states and the turnout table uses. With 0
+ * the fee is waived: step 7 doesn't run, the tools are shown refusing it (FEE_WAIVED) and refusing a waived plan that names a fee
+ * wallet (FEE_WAIVED_BUT_STATED), and the launch spends everything the sale paid.
  *
  * --skip-table (development only) and a re-used proofs.json in --out are reported as skipped, and the exit code is then 2, not 0.
  *
@@ -17,7 +21,7 @@
  *      Safe's real execTransaction.
  *   4. Five or more real holders, impersonated on the fork, deposit with their proofs from proofs.json.
  *   5-6. Past the deposit window: preflight again, bundle-sell, each other signer's --verify-tx, the batch through execTransaction.
- *   7. The 2.5% fee to a test fee wallet: check-launch --fee-expected, --step7, through execTransaction.
+ *   7. Only with --fee-bps above 0: the fee to a test fee wallet: check-launch --fee-expected, --step7, through execTransaction.
  *   8. build-launch, as the operator runs it (R9-03): its salts mined at step 3, before the sale; at step 8 launch.json, the exact USDC
  *      approval and the transaction-builder export from the live balances. check-launch --approve, the approval, check-launch --tx
  *      (one signer on each file form), then the launch through execTransaction with build-launch's measured safeTxGas (R9-09). The
@@ -52,6 +56,7 @@ import { forgeScript, scriptEnv as sharedScriptEnv, withForkBroadcast } from "./
 import { TSX_NODE } from "./children.js";
 import { mineNow, rigSaltReads } from "./arc-rig.js";
 import { LIVE_HOOK_FACTORY, PORTAL, TEAM } from "./portal9-line.js";
+import { feeBpsFromText, feeLine, feeOf, feePercent } from "../src/fee.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..");
@@ -99,7 +104,11 @@ function assert(condition: unknown, message: string): asserts condition {
 const fmt = (raw: bigint, d: number) => formatUnits(raw, d);
 
 async function main() {
-  const { values } = parseArgs({ options: { block: { type: "string" }, out: { type: "string" }, "skip-table": { type: "boolean" }, "ack-pool-unexplained-raw": { type: "string" } } });
+  const { values } = parseArgs({ options: { block: { type: "string" }, out: { type: "string" }, "skip-table": { type: "boolean" }, "ack-pool-unexplained-raw": { type: "string" }, "fee-bps": { type: "string" } } });
+  // HH1: no default. The fee the plan states, the turnout table's fee, and whether step 7 exists at all.
+  const feeBps = feeBpsFromText(values["fee-bps"]);
+  const waived = feeBps === 0n;
+  const feeTerms = { feeBps, feeWallet: waived ? null : FEE_WALLET };
   if (values["ack-pool-unexplained-raw"] !== undefined && !/^\d+$/.test(values["ack-pool-unexplained-raw"])) throw new Error("--ack-pool-unexplained-raw must be digits only");
   if (values["skip-table"]) skipped.push("step 1, section 4's table and the late-claim range (--skip-table)");
   const upstream = process.env.ARC_RPC_URL;
@@ -110,7 +119,7 @@ async function main() {
   const block = values.block ? BigInt(values.block) : (await real.getBlockNumber()) - 5n;
   const blockTime = (await real.getBlock({ blockNumber: block })).timestamp;
 
-  head(`fork Arc at block ${block} (${new Date(Number(blockTime) * 1000).toISOString()}), artifacts in ${out}`);
+  head(`fork Arc at block ${block} (${new Date(Number(blockTime) * 1000).toISOString()}), artifacts in ${out}; ${feeLine(feeTerms)} (--fee-bps)`);
   const { rpcUrl, client } = await startArcFork(upstream, block);
   assert((await client.getChainId()) === 5042, "not Arc");
   const raw = (method: string, params: unknown[]) => client.request({ method: method as never, params: params as never }) as Promise<unknown>;
@@ -304,7 +313,7 @@ async function main() {
       await tx(SAFE, KAIRO, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [ROUTER, d] }), "table: approve router");
       await tx(SAFE, ROUTER, encodeFunctionData({ abi: ROUTER_ABI, functionName: "exactInputSingle", args: [{ tokenIn: KAIRO, tokenOut: USDC, fee: 10000, recipient: SAFE, amountIn: d, amountOutMinimum: 0n, sqrtPriceLimitX96: 0n }] }), "table: sell");
       const recovered = (await bal(USDC, SAFE)) - u0;
-      const fee = (recovered * 250n) / 10_000n;
+      const fee = feeOf(recovered, feeBps);
       const net = recovered - fee;
       const l = await launchParams(`T${pct}`, net - seed - launchFee, { minOut: 1n });
       await tx(SAFE, USDC, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [ARC_PORTAL, net] }), "table: approve Portal");
@@ -335,11 +344,11 @@ async function main() {
       log(`   d ${pct}% (${fmt(d, 18).split(".")[0]} KAIRO): recovered ${fmt(recovered, 6)} USDC, fee ${fmt(fee, 6)}, net ${fmt(net, 6)}; new tokens ${fmt(got, 18).split(".")[0]} (${table[table.length - 1].supply} of supply), paper market cap ${table[table.length - 1].mcap}, rate ${table[table.length - 1].rate}; a late claim of 1,000,000 KAIRO pays ${fmt(q.payout, 18)} (${pctOfRate.toFixed(2)}% of the on-time rate; the real claim paid exactly that)`);
     }
     await restoreBase();
-    log("\n   | d (of " + fmt(depositable, 18).split(".")[0] + ") | Recovered (USDC) | 2.5% fee | Net into the dev buy | New supply to depositors | Paper market cap | Rate (new per KAIRO) |");
+    log("\n   | d (of " + fmt(depositable, 18).split(".")[0] + `) | Recovered (USDC) | ${waived ? "Fee (waived)" : `${feePercent(feeBps)} fee`} | Net into the dev buy |` + "  New supply to depositors | Paper market cap | Rate (new per KAIRO) |");
     log("   |---|---|---|---|---|---|---|");
     for (const r of table) log(`   | ${r.d} | ${r.recovered} | ${r.fee} | ${r.net} | ${r.supply} | ${r.mcap} | ${r.rate} |`);
     log(`   Late claims (1,000,000 KAIRO, 100 bps margins): ${lateRange.map((x) => `${x.d} turnout ${x.pct}%`).join(", ")} of the on-time rate.`);
-    write("table.json", { block: block.toString(), depositable: depositable.toString(), table, lateRange });
+    write("table.json", { block: block.toString(), depositable: depositable.toString(), feeBps: feeBps.toString(), table, lateRange });
   }
   // The tools refuse a head more than 60 s old (STALE_HEAD, R9-18), as they should on launch day. The fork keeps block N's clock, so the
   // clock moves to now before the runbook starts, as arc-rig.ts does for every proof. The state is still block N's.
@@ -374,7 +383,9 @@ async function main() {
   assert(deployReceipt.status === "success" && getAddress(deployReceipt.contractAddress!) === mig, "the deployment's receipt");
   log(`   ArgusMigration ${mig}, deployment ${deployTx} (block ${deployReceipt.blockNumber}), owner ${await mread<Address>(mig, "owner")}, portal ${await mread<Address>(mig, "portal")}`);
 
-  const plan: Record<string, unknown> = { name: NAME, symbol: SYMBOL, payoutWallet: TEAM, feeWallet: FEE_WALLET, migration: mig, migrationDeployTx: deployTx, safe: SAFE, portal: ARC_PORTAL, saleTx: `0x${"0".repeat(64)}`, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1000000", maxLaunchFeeRaw: "2000000", deadlineWindowSeconds: "3600", snipeList: [], allowedModules: modules };
+  // HH1: a waived plan has no feeWallet key at all (FEE_WAIVED_BUT_STATED otherwise).
+  const plan: Record<string, unknown> = { name: NAME, symbol: SYMBOL, payoutWallet: TEAM, feeBps: Number(feeBps), ...(waived ? {} : { feeWallet: FEE_WALLET }), migration: mig, migrationDeployTx: deployTx, safe: SAFE, portal: ARC_PORTAL, saleTx: `0x${"0".repeat(64)}`, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1000000", maxLaunchFeeRaw: "2000000", deadlineWindowSeconds: "3600", snipeList: [], allowedModules: modules };
+  const feeOnlyTerms = { feeBps: Number(feeBps), ...(waived ? {} : { feeWallet: FEE_WALLET }) };
   const planFile = () => write("plan.json", plan);
   planFile();
   // R9-03, R9-05: the launch's salts are mined now, before the sale, from the name, symbol, Safe, quote and taxes alone. The name,
@@ -390,9 +401,18 @@ async function main() {
   const openArgs = [...common, "--snapshot", join(snapDir, "proofs.json"), "--uri", URI, "--plan", planFile()];
   const openTx = join(out, "open-tx.json");
   passes(toolRun("open-check", [...openArgs, "--expected", "--json", openTx]), /NOT CHECKED YET|safeTxHash/, "open-check --expected (the proposer builds the transaction)");
-  for (const signer of ["first", "second"]) passes(toolRun("open-check", [...openArgs, "--tx", openTx]), /OPEN-CHECK OK/, `open-check --tx, the ${signer} signer`);
+  for (const signer of ["first", "second"]) {
+    const opened = toolRun("open-check", [...openArgs, "--tx", openTx]);
+    passes(opened, /OPEN-CHECK OK/, `open-check --tx, the ${signer} signer`);
+    // HH1: every signer of openDeposits sees the fee, which is locked from here on.
+    assert(opened.stdout.includes(`${feeLine(feeTerms)}: this is the fee holders are told at step 4; it must not change after openDeposits.`), "open-check didn't print the plan's fee line");
+  }
+  const { feeBps: _fb, ...noFee } = plan;
+  void _fb;
+  refused(toolRun("open-check", [...openArgs.filter((v, i, all) => v !== "--plan" && all[i - 1] !== "--plan"), "--plan", write("plan-nofee.json", noFee), "--tx", openTx]), /FEE_NOT_STATED/, "open-check on a plan with no feeBps (HH1: no default)");
+  refused(toolRun("open-check", [...openArgs.filter((v, i, all) => v !== "--plan" && all[i - 1] !== "--plan"), "--plan", write("plan-fee501.json", { ...plan, feeBps: 501, feeWallet: FEE_WALLET }), "--tx", openTx]), /FEE_ABOVE_CAP/, "open-check on a plan with feeBps 501 (HH1: the cap is 500)");
   refused(toolRun("open-check", [...common, "--snapshot", join(snapDir, "proofs.json"), "--uri", `${URI}x`, "--plan", planFile(), "--tx", openTx]), /CALLDATA_URI/, "open-check with a URI other than the transaction's");
-  refused(toolRun("open-check", [...common, "--snapshot", join(snapDir, "proofs.json"), "--uri", URI, "--plan", write("plan-nomods.json", { allowedModules: [] }), "--tx", openTx]), /MODULES_NOT_STATED/, "open-check with a plan stating [] (the Safe has two modules)");
+  refused(toolRun("open-check", [...common, "--snapshot", join(snapDir, "proofs.json"), "--uri", URI, "--plan", write("plan-nomods.json", { allowedModules: [], ...feeOnlyTerms }), "--tx", openTx]), /MODULES_NOT_STATED/, "open-check with a plan stating [] (the Safe has two modules)");
   const openT = JSON.parse(readFileSync(openTx, "utf8"));
   await safeRun(plainCall(getAddress(openT.to), openT.data, 0), "openDeposits");
   assert((await mread<number>(mig, "phase")) === 1 && (await mread<Hex>(mig, "merkleRoot")) === proofs.root, "openDeposits");
@@ -441,7 +461,7 @@ async function main() {
   for (const signer of ["second", "third"]) passes(toolRun("bundle-sell", [...common, "--verify-tx", proposed, "--plan", planFile()]), /safeTxHash/, `bundle-sell --verify-tx, the ${signer} signer`);
   const tampered = write("proposed-tampered.json", { to: b.multiSend, value: "0", data: (b.data as string).replace(BigInt(b.minOut).toString(16).padStart(64, "0"), (BigInt(b.minOut) - 1n).toString(16).padStart(64, "0")), operation: 1, nonce: nonceNow.toString(), safeTxGas: b.safeTxGas });
   refused(toolRun("bundle-sell", [...common, "--verify-tx", tampered, "--plan", planFile()]), /FLOOR_TOO_WIDE|VERIFY_MISMATCH/, "bundle-sell --verify-tx on a batch whose minOut is one raw unit lower");
-  refused(toolRun("bundle-sell", [...common, "--verify-tx", proposed, "--plan", write("plan-nomods.json", { allowedModules: [] })]), /MODULES_NOT_STATED/, "bundle-sell --verify-tx with a plan stating [] (DD3)");
+  refused(toolRun("bundle-sell", [...common, "--verify-tx", proposed, "--plan", write("plan-nomods.json", { allowedModules: [], ...feeOnlyTerms })]), /MODULES_NOT_STATED/, "bundle-sell --verify-tx with a plan stating [] (DD3)");
   // sell-floor is the runbook's fallback at step 6, when the migration is already Withdrawn. Tools audit round 2, L-3a: its pass line is
   // rehearsed too, on a branch where the Safe withdraws alone through execTransaction; the branch is then undone and bundle-sell sells.
   {
@@ -462,34 +482,44 @@ async function main() {
   // sell-floor's wrong input, after the real sale:
   refused(toolRun("sell-floor", ["--amount", (withdrawn - 1n).toString(), ...common, "--plan", planFile()]), /not what the migration withdrew/, "sell-floor for one raw unit less than was withdrawn");
 
-  // ================================================================ step 7: the fee
-  head(`runbook step 7: 2.5% to the TEST fee wallet ${FEE_WALLET}, as its own Safe transaction`);
+  // ================================================================ step 7: the fee, only when it isn't waived (HH1)
   const ackLeft = ["--ack-usdc-left", safeUsdc0.toString()];
   const feeJson = join(out, "fee.json");
   // R9-05: step 7 runs on a plan without the name, symbol and payout wallet, which may not be settled before the sale.
   const { name: _n, symbol: _s, payoutWallet: _p, ...feeOnly } = plan;
   void _n, _s, _p;
-  passes(toolRun("check-launch", ["--fee-expected", "--plan", write("plan-fee-only.json", feeOnly), "--json", feeJson, ...ackLeft]), /transfer|FEE|safeTxHash/i, "check-launch --fee-expected (the proposer), on a plan with no name, symbol or payout wallet (R9-05)");
-  for (const signer of ["first", "second"]) passes(toolRun("check-launch", ["--step7", feeJson, "--plan", planFile(), ...ackLeft]), /safeTxHash/, `check-launch --step7, the ${signer} signer (the Safe's own ${fmt(safeUsdc0, 6)} USDC stated with --ack-usdc-left)`);
-  refused(toolRun("check-launch", ["--step7", feeJson, "--plan", write("plan-otherfee.json", { ...plan, feeWallet: STRANGER }), ...ackLeft]), /FEE_WRONG_RECIPIENT/, "check-launch --step7 against a plan naming another fee wallet");
-  refused(toolRun("check-launch", ["--step7", feeJson, "--plan", planFile()]), /SAFE_USDC_NOT_SALE/, "check-launch --step7 without stating the Safe's own 30 USDC");
-  const feeT = JSON.parse(readFileSync(feeJson, "utf8"));
-  const feeRaw = (proceeds * 250n) / 10_000n;
-  const feeExec = await safeRun(plainCall(getAddress(feeT.to), feeT.data, 0), "the fee");
-  assert((await bal(USDC, FEE_WALLET)) === feeRaw, "the fee wallet");
-  plan.feeTx = feeExec.transactionHash;
+  let feeRaw = 0n;
+  if (waived) {
+    head("runbook step 7: none. The fee is waived (feeBps 0): no fee wallet, no fee transfer, and all of the sale goes into the launch");
+    refused(toolRun("check-launch", ["--fee-expected", "--plan", write("plan-fee-only.json", feeOnly), "--json", feeJson, ...ackLeft]), /FEE_WAIVED/, "check-launch --fee-expected on a waived plan (HH1: there is no step 7)");
+    refused(toolRun("check-launch", ["--step7", feeJson, "--plan", planFile(), ...ackLeft]), /FEE_WAIVED/, "check-launch --step7 on a waived plan");
+    refused(toolRun("check-launch", ["--fee-expected", "--plan", write("plan-waived-wallet.json", { ...plan, feeWallet: FEE_WALLET }), ...ackLeft]), /FEE_WAIVED_BUT_STATED/, "a waived plan that names a fee wallet (HH1)");
+  } else {
+    head(`runbook step 7: the ${feePercent(feeBps)} fee (${feeBps} bps) to the TEST fee wallet ${FEE_WALLET}, as its own Safe transaction`);
+    passes(toolRun("check-launch", ["--fee-expected", "--plan", write("plan-fee-only.json", feeOnly), "--json", feeJson, ...ackLeft]), /transfer|FEE|safeTxHash/i, "check-launch --fee-expected (the proposer), on a plan with no name, symbol or payout wallet (R9-05)");
+    for (const signer of ["first", "second"]) passes(toolRun("check-launch", ["--step7", feeJson, "--plan", planFile(), ...ackLeft]), /safeTxHash/, `check-launch --step7, the ${signer} signer (the Safe's own ${fmt(safeUsdc0, 6)} USDC stated with --ack-usdc-left)`);
+    refused(toolRun("check-launch", ["--step7", feeJson, "--plan", write("plan-otherfee.json", { ...plan, feeWallet: STRANGER }), ...ackLeft]), /FEE_WRONG_RECIPIENT/, "check-launch --step7 against a plan naming another fee wallet");
+    refused(toolRun("check-launch", ["--step7", feeJson, "--plan", planFile()]), /SAFE_USDC_NOT_SALE/, "check-launch --step7 without stating the Safe's own 30 USDC");
+    const feeT = JSON.parse(readFileSync(feeJson, "utf8"));
+    feeRaw = feeOf(proceeds, feeBps);
+    const feeExec = await safeRun(plainCall(getAddress(feeT.to), feeT.data, 0), "the fee");
+    assert((await bal(USDC, FEE_WALLET)) === feeRaw, "the fee wallet");
+    plan.feeTx = feeExec.transactionHash;
+  }
 
   // ================================================================ step 8: the launch, built by build-launch
   head("runbook step 8: build-launch from the live balances, the exact approval, then the launch on the live Portal");
   const safeUsdcNow = await bal(USDC, SAFE);
-  const spend = safeUsdcNow - safeUsdc0; // everything but the Safe's own money: the sale less the fee
+  const spend = safeUsdcNow - safeUsdc0; // everything but the Safe's own money: the sale less the fee (all of the sale when it's waived)
+  assert(spend === proceeds - feeRaw, `the Safe holds ${spend} raw of the sale's money, and the sale less the fee is ${proceeds - feeRaw}`);
   const openingBuy = spend - seed - launchFee;
   log(`   the live launch fee is ${launchFee} raw (${fmt(launchFee, 6)} USDC); seed ${seed} raw; the opening buy is ${openingBuy} raw (${fmt(openingBuy, 6)} USDC)`);
   const launchJson = join(out, "launch.json");
   const approveJson = join(out, "approve.json");
   const builderJson = join(out, "launch.builder.json");
   refused(toolRun("build-launch", ["--plan", write("plan-nopayout.json", { ...plan, payoutWallet: undefined }), "--salts", saltsJson, "--out", launchJson, ...ackLeft]), /PLAN_FILE/, "build-launch on a plan without the payout wallet (R9-05: step 8 needs it)");
-  refused(toolRun("build-launch", ["--plan", write("plan-fee-is-payout.json", { ...plan, payoutWallet: FEE_WALLET }), "--salts", saltsJson, "--out", launchJson, ...ackLeft]), /PLAN_FILE/, "build-launch on a plan whose payout wallet is the fee wallet (R9-05)");
+  if (waived) refused(toolRun("build-launch", ["--plan", write("plan-waived-feetx.json", { ...plan, feeTx: `0x${"ab".repeat(32)}` }), "--salts", saltsJson, "--out", launchJson, ...ackLeft]), /FEE_WAIVED_BUT_STATED/, "build-launch on a waived plan that names a feeTx (HH1)");
+  else refused(toolRun("build-launch", ["--plan", write("plan-fee-is-payout.json", { ...plan, payoutWallet: FEE_WALLET }), "--salts", saltsJson, "--out", launchJson, ...ackLeft]), /FEE_WALLET/, "build-launch on a plan whose payout wallet is the fee wallet (R9-05)");
   refused(toolRun("build-launch", ["--plan", write("plan-othername.json", { ...plan, name: `${NAME}!` }), "--salts", saltsJson, "--out", launchJson, ...ackLeft]), /SALTS_MISMATCH/, "build-launch with salts mined for another name");
   const built = toolRun("build-launch", ["--plan", planFile(), "--salts", saltsJson, "--out", launchJson, "--approve-json", approveJson, "--builder-json", builderJson, ...ackLeft]);
   passes(built, /BUILD-LAUNCH OK/, "build-launch (the proposer)");
@@ -512,6 +542,13 @@ async function main() {
   passes(launchCheck, /safeTxHash/, "check-launch --tx on build-launch's launch.json (the first signer)");
   const supplyArgs = launchSupply ? ["--ack-safe-supply-bps", launchSupply] : [];
   passes(toolRun("check-launch", ["--tx", builderJson, "--safe-tx-gas", launchGas.toString(), "--plan", planFile(), ...ackLeft, ...supplyArgs]), /CHECK-LAUNCH OK/, "check-launch --tx on build-launch's transaction-builder export with --safe-tx-gas (the second signer)");
+  if (waived) {
+    // HH1: with the fee waived, no USDC may leave the Safe between the sale and the launch. One raw unit out, on a fork snapshot that's undone.
+    const outSnap = (await raw("evm_snapshot", [])) as Hex;
+    await safeRun(plainCall(USDC, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [STRANGER, 1n] }), 0), "one raw USDC out of the Safe (undone)");
+    refused(toolRun("check-launch", ["--tx", launchJson, "--plan", planFile(), ...ackLeft, ...supplyArgs]), /FEE_WAIVED_USDC_OUT/, "check-launch --tx after one raw USDC left the Safe, with the fee waived (HH1)");
+    assert((await raw("evm_revert", [outSnap])) === true, "the fork didn't return from the USDC-out case");
+  }
   const params = decodeLaunch(launchT.data);
   const wrongPayout = launchData({ ...params, payout: { ...params.payout, wallet: STRANGER } });
   refused(toolRun("check-launch", ["--tx", write("launch-wrong.json", { ...launchT, data: wrongPayout }), "--plan", planFile(), ...ackLeft, ...supplyArgs]), /PAYOUT_NOT_TEAM/, "check-launch on a launch paying a stranger as creator");
@@ -541,7 +578,7 @@ async function main() {
   }
   passes(planned, /PLAN OK/, "plan-step10 (each signer)");
   refused(toolRun("plan-step10", [...stepArgs.map((v) => (v === held.toString() ? (held - 1n).toString() : v)), ...(planSupply ? ["--ack-safe-supply-bps", planSupply] : [])]), /not what the owner/, "plan-step10 with --new-tokens-held one raw unit short");
-  refused(toolRun("plan-step10", [...stepArgs.filter((v, i, all) => v !== "--plan" && all[i - 1] !== "--plan"), "--plan", write("plan-nomods.json", { allowedModules: [] }), ...(planSupply ? ["--ack-safe-supply-bps", planSupply] : [])]), /MODULES_NOT_STATED/, "plan-step10 with a plan stating [] (DD3)");
+  refused(toolRun("plan-step10", [...stepArgs.filter((v, i, all) => v !== "--plan" && all[i - 1] !== "--plan"), "--plan", write("plan-nomods.json", { allowedModules: [], ...feeOnlyTerms }), ...(planSupply ? ["--ack-safe-supply-bps", planSupply] : [])]), /MODULES_NOT_STATED/, "plan-step10 with a plan stating [] (DD3)");
   const p9 = JSON.parse(readFileSync(plan9, "utf8"));
   const n = await client.readContract({ address: SAFE, abi: SAFE_ABI, functionName: "nonce" });
   const h = (to: Address, data: Hex, nonce: bigint) => client.readContract({ address: SAFE, abi: SAFE_ABI, functionName: "getTransactionHash", args: [to, 0n, data, 0, 0n, 0n, 0n, "0x0000000000000000000000000000000000000000", "0x0000000000000000000000000000000000000000", nonce] });
@@ -608,7 +645,7 @@ async function main() {
     ["KAIRO deposited (5 holders)", dep, "KAIRO"],
     ["KAIRO withdrawn and sold (= deposited)", withdrawn, "KAIRO"],
     ["USDC from the sale", proceeds, "USDC"],
-    ["  2.5% fee to the test fee wallet", feeRaw, "USDC"],
+    [waived ? "  fee: waived (feeBps 0), no transfer" : `  ${feePercent(feeBps)} fee to the test fee wallet`, feeRaw, "USDC"],
     ["  seed", seed, "USDC"],
     ["  launch fee", launchFee, "USDC"],
     ["  opening (dev) buy", openingBuy, "USDC"],
@@ -634,7 +671,7 @@ async function main() {
   const [ownersEnd, thresholdEnd] = await Promise.all([client.readContract({ address: SAFE, abi: SAFE_ABI, functionName: "getOwners" }), client.readContract({ address: SAFE, abi: SAFE_ABI, functionName: "getThreshold" })]);
   assert(ownersEnd.join() === owners.join() && thresholdEnd === threshold && (await readModules(client, SAFE)).join() === modules.join() && (await configSlots()).join() === config0, "the Safe's owners, threshold, modules, fallback handler, guards or singleton changed");
   log(`   the Safe executed ${safeNonceEnd - safeNonce0} transactions (nonce ${safeNonce0} to ${safeNonceEnd}); its owners, threshold, modules, fallback handler, guards and singleton are unchanged`);
-  write("summary.json", { block: block.toString(), migration: mig, deployTx, newToken: launch.token, proceeds, feeRaw, seed, launchFee, openingBuy, held, rate, claimed, latePaid, penalty, burned: newInMig, table, lateRange });
+  write("summary.json", { block: block.toString(), feeBps: feeBps.toString(), migration: mig, deployTx, newToken: launch.token, proceeds, feeRaw, seed, launchFee, openingBuy, held, rate, claimed, latePaid, penalty, burned: newInMig, table, lateRange });
   if (skipped.length > 0) {
     console.log(`\nREHEARSAL INCOMPLETE at Arc block ${block}: these were not run: ${skipped.join("; ")}. Everything that ran passed. Not a pass.`);
     process.exitCode = 2;

@@ -67,7 +67,7 @@ async function main() {
   const balance = (token: Address, who: Address) => client.readContract({ address: token, abi: ERC20, functionName: "balanceOf", args: [who] });
   // DD3: a signing run needs --plan stating the Safe's modules. Added here, where a run names --safe and no plan of its own.
   const planFile = join(tmp, "plan.json");
-  writeFileSync(planFile, JSON.stringify({ allowedModules: await readModules(client, SAFE) }));
+  writeFileSync(planFile, JSON.stringify({ allowedModules: await readModules(client, SAFE), feeBps: 250, feeWallet: "0x00000000000000000000000000000000000fee01" }));
   const run = (args: string[], env: Record<string, string> = { ARC_RPC_URL: rpc }) => {
     const full = args.includes("--safe") && !args.includes("--rehearsal") && !args.includes("--plan") ? [...args, "--plan", planFile] : args;
     const r = spawnSync(process.execPath, [...TSX_NODE, "src/sell-floor.ts", ...full], { cwd: root, env: { ...process.env, ...env }, encoding: "utf8" });
@@ -206,7 +206,7 @@ async function main() {
   expect(run(["--amount", DEPOSIT.toString(), "--safe", SAFE, "--portal", portal, "--migration", notLineOwner, ...provenance(notLineOwner)]), 2, /OWNER_NOT_SAFE/, "round 4 M-1: a migration whose owner isn't the pinned Safe: refused at step 6, before the sale, not first at step 9");
   {
     const plan = join(tmp, "plan-empty.json");
-    writeFileSync(plan, JSON.stringify({ allowedModules: [] }));
+    writeFileSync(plan, JSON.stringify({ allowedModules: [], feeBps: 250, feeWallet: "0x00000000000000000000000000000000000fee01" }));
     expect(run([...signing, "--plan", plan]), 2, /MODULES_NOT_STATED/, "DD3: a plan stating [] while the real Safe has two modules is refused");
   }
   const shortClaim = await newMigration({ claimDuration: 86_400n });
