@@ -16,11 +16,13 @@ export const CONTRACT_HOLDER_WARNING =
  * What the page says, which depends on whether the snapshot is taken (M1.10 audit round 2, M-1). The page exists only after step 3,
  * when the snapshot block is fixed, so from then on it must say NOT to move anything: the leaf belongs to the address that held the
  * KAIRO at that block, and moving it away leaves that address unable to deposit and the new one not in the snapshot.
- * CONTRACT_HOLDER_WARNING above is the pre-snapshot announcement, for the docs; the page shows it only while no snapshot block is set.
+ * CONTRACT_HOLDER_WARNING above is the pre-snapshot announcement, for the docs only (PRD §5 step 0); the page never shows it.
  */
 export function contractHolderWarning(snapshotBlock: bigint, symbol = "KAIRO"): string {
-  if (snapshotBlock === 0n) return CONTRACT_HOLDER_WARNING;
-  return `The snapshot was taken at block ${snapshotBlock}. Do not move ${symbol} away from the address that held it then: only that address can deposit, and an address that received it later is not in the snapshot. If that address is a contract (a Safe, an ERC-4337 smart account or another contract), this page's buttons can't send for it; it deposits by submitting the two calls the panel below shows through its own wallet, during the deposit window.`;
+  // M1.10 audit round 3 (M-1): the page never gives the pre-snapshot advice. In Created the on-chain snapshotBlock is still 0, yet the
+  // snapshot (step 2) was taken before the deploy (step 3), so 0 means "not yet recorded on chain", never "not yet taken".
+  const when = snapshotBlock === 0n ? "The snapshot has already been taken (its block is recorded on chain when deposits open)." : `The snapshot was taken at block ${snapshotBlock}.`;
+  return `${when} Do not move ${symbol} away from the address that held it then: only that address can deposit, and an address that received it later is not in the snapshot. If that address is a contract (a Safe, an ERC-4337 smart account or another contract), this page's buttons can't send for it; it deposits by submitting the two calls the panel below shows through its own wallet, during the deposit window.`;
 }
 
 /** EIP-7702: a delegated EOA's code is 0xef0100 followed by the 20-byte delegate. It still has a key, so it isn't a contract holder. */

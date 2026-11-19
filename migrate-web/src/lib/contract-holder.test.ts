@@ -74,5 +74,9 @@ test("M1.10 audit round 2 (M-1): once the snapshot block is set, the page says n
   expect(after).toMatch(/Do not move KAIRO/);
   expect(after).not.toMatch(/move it to a key-held address/);
   expect(after).not.toMatch(/before the snapshot/);
-  expect(ch.contractHolderWarning(0n)).toBe(ch.CONTRACT_HOLDER_WARNING);
+  // Round 3 M-1: Created (snapshotBlock still 0 on chain) is after the snapshot too.
+  const created = ch.contractHolderWarning(0n, "KAIRO");
+  expect(created).toMatch(/already been taken/);
+  expect(created).toMatch(/Do not move KAIRO/);
+  expect(created).not.toMatch(/move it to a key-held address|before the snapshot/);
 });

@@ -81,7 +81,8 @@ test("M1.10: every flag in every /team command is one its tool's parseArgs accep
   const states = [m({ phase: 0 }), m({ phase: 1, depositEnd: 5_000n }), m({ phase: 1, depositEnd: 500n }), m({ phase: 2 }), m({ phase: 3, burnAt: 5_000n }), m({ phase: 3, burnAt: 500n })];
   let checked = 0;
   for (const st of states) {
-    for (const line of runbook(st, config).next.split("\n").filter((l) => l.startsWith("npx tsx "))) {
+    // Commands inside comment lines ("# each other signer: npx tsx …") are checked too (audit round 3, L-4).
+    for (const line of runbook(st, config).next.split("\n").filter((l) => l.includes("npx tsx ")).map((l) => l.slice(l.indexOf("npx tsx ")))) {
       const file = line.split(" ")[2];
       const src = readFileSync(join(tools, file), "utf8");
       for (const flag of line.match(/--[a-z0-9-]+/g) ?? []) {
