@@ -619,6 +619,6 @@ export async function fetchTransferLogs<L extends { blockNumber: bigint | null; 
 
 /** EIP-7702 (R9-22): an EOA delegated to `delegate` has exactly the 23 bytes 0xef0100 || delegate as its code. */
 export function eip7702Delegate(code: Hex | undefined): Address | null {
-  if (code === undefined || !/^0xef0100[0-9a-fA-F]{40}$/.test(code)) return null;
+  if (code === undefined || !/^0xef0100[0-9a-f]{40}$/i.test(code)) return null;
   return getAddress(`0x${code.slice(8)}`);
 }
