@@ -62,5 +62,13 @@ test("M1.10 audit (R9-14): lookalike letters, accents, combining marks and punct
   has("U.S.D.C", "LOOKS_LIKE_QUOTE");
   has("K-A-I-R-O", "LOOKS_LIKE_OLD");
   assert.deepEqual(checkSymbol("KAIRON2", opts).flags, [], "plain ASCII stays clean");
-  assert.deepEqual(checkSymbol("USDC2", opts).flags, [], "a longer ASCII symbol is not the quote");
+  assert.deepEqual(checkSymbol("USDCX42", opts).flags, [], "a quote with more than 2 added is not read as the quote");
+});
+
+test("M1.10 audit round 2 (R9-14): ASCII lookalikes and a quote with a short affix are flagged", () => {
+  const f = (sym: string) => checkSymbol(sym, opts).flags;
+  for (const sym of ["KAIR0", "KA1RO", "KAlRO", "KA|RO"]) assert.ok(f(sym).includes("LOOKS_LIKE_OLD"), sym);
+  for (const sym of ["U5DC", "U$DC", "USDC.e", "USDCE", "WUSDC", "USDC2", "EURC.e", "W8TC"]) assert.ok(f(sym).includes("LOOKS_LIKE_QUOTE"), sym);
+  assert.deepEqual(f("KAIRON2"), [], "the successor ticker the tests use stays clean");
+  assert.deepEqual(f("SETH"), [], "a 3-letter quote is matched only exactly");
 });

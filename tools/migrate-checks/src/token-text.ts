@@ -55,6 +55,10 @@ export function normaliseSymbol(s: string): string {
   // lookalikes folded to Latin, and ASCII punctuation dropped (so U.S.D.C compares as USDC). For comparison only (R9-14, M1.10 audit).
   let out = "";
   for (const ch of s.normalize("NFKD")) if (kindOf(ch.codePointAt(0)!, ch) === null) out += ch;
+  // ASCII lookalikes (UTS #39 subset), before upper-casing so a lower-case l is still told from L: KAIR0, KA1RO, U5DC and U$DC compare
+  // as KAIRO and USDC. "$" is folded here, so the punctuation strip below never sees it.
+  const ASCII_FOLD: Record<string, string> = { "0": "O", "1": "I", "l": "I", "|": "I", "!": "I", "5": "S", "$": "S", "2": "Z", "8": "B" };
+  out = [...out].map((c) => ASCII_FOLD[c] ?? c).join("");
   out = out.toUpperCase().normalize("NFKD");
   let folded = "";
   for (const ch of out) folded += CONFUSABLE[ch] ?? ch;
@@ -87,7 +91,12 @@ export function checkSymbol(symbol: string, opts: { oldSymbol: string; quoteSymb
   }
   const n = normaliseSymbol(symbol);
   if (n.length > 0 && n === normaliseSymbol(opts.oldSymbol)) flags.add("LOOKS_LIKE_OLD");
-  if (n.length > 0 && (opts.quoteSymbols ?? QUOTE_SYMBOLS).some((q) => normaliseSymbol(q) === n)) flags.add("LOOKS_LIKE_QUOTE");
+  // A quote symbol of 4 or more letters with at most 2 added around it (USDCE, USDC.e, WUSDC, USDC2) reads as that quote too.
+  const readsAs = (q: string) => {
+    const nq = normaliseSymbol(q);
+    return nq === n || (nq.length >= 4 && n.includes(nq) && n.length - nq.length <= 2);
+  };
+  if (n.length > 0 && (opts.quoteSymbols ?? QUOTE_SYMBOLS).some(readsAs)) flags.add("LOOKS_LIKE_QUOTE");
   const list = [...flags];
   return { flags: list, reasons: list.map((f) => SENTENCE[f]) };
 }
