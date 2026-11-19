@@ -4,10 +4,11 @@
  */
 import type { ReactNode } from "react";
 import mark from "../theme/brand/argus-mark.svg";
+import { buildEnv } from "../config";
 import { argusSiteUrl } from "./site";
 
 export function Shell({ children }: { children: ReactNode }) {
-  const site = argusSiteUrl(import.meta.env as unknown as Record<string, string | undefined>);
+  const site = argusSiteUrl(buildEnv());
   return (
     <div className="shell">
       <header className="site-header">

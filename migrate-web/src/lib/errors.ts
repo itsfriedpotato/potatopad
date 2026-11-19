@@ -96,7 +96,9 @@ const EXTERNAL: ReadonlyArray<[string, string]> = [
   ["error WrappedError(address target, bytes4 selector, bytes reason, bytes details)", "A contract inside the new token's pool refused the swap."],
   ["error CurrencyNotSettled()", "The v4 swap didn't settle. Nothing was taken."],
   ["error PoolNotInitialized()", "The new token's pool doesn't exist."],
-  ["error AlreadyUnlocked()", "The v4 PoolManager is busy. Try again."],
+  // M1.10, R9-27: the late claim unlocks the PoolManager itself, so this means the call came from inside another v4 unlock, as a
+  // holder contract that always calls from one would. Retrying from the same place reverts the same way every time.
+  ["error AlreadyUnlocked()", "The v4 PoolManager was already unlocked: this call came from inside another Uniswap v4 operation (a contract or router that is itself in an unlock). Trying again from there won't help: send it straight from a wallet, not from inside a v4 call."],
   ["error ManagerLocked()", "The v4 PoolManager is locked. Try again."],
   ["error SwapAmountCannotBeZero()", "The swap amount is zero."],
   ["error NonzeroNativeValue()", "The swap was sent with value it shouldn't have."],

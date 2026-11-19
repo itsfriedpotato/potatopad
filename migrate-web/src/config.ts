@@ -12,13 +12,64 @@ export interface PageConfig {
   deployTx: Hex;
   /** The plan file's allowedModules, for the team view. null: no list was stated, so every module is flagged. */
   allowedModules: Address[] | null;
+  /** VITE_LATE_RANGE_TEXT followed by when it was measured (R9-18): "<text> (measured <date> UTC)". */
   lateRangeText: string;
+  /** VITE_CARRY_OVER_TEXT followed by when it was measured (R9-18). */
   carryOverText: string;
+  /** VITE_LATE_RANGE_MEASURED_AT and VITE_CARRY_OVER_MEASURED_AT, as unix seconds (R9-18). */
+  lateRangeMeasuredAt: number;
+  carryOverMeasuredAt: number;
+}
+
+/**
+ * M1.10, R9-12: the only VITE_* variables the page reads. Each is named so Vite replaces exactly that one at build time; passing
+ * `import.meta.env` whole would put every VITE_* variable in the build's environment into the shipped JavaScript.
+ * src/env.build.test.ts builds with a VITE_UNUSED_SECRET set and proves it never reaches dist/.
+ */
+export const PAGE_ENV_KEYS = ["VITE_ARC_RPC_URL", "VITE_MIGRATION_ADDRESS", "VITE_MIGRATION_DEPLOY_TX", "VITE_SNAPSHOT_URL", "VITE_ALLOWED_MODULES", "VITE_LATE_RANGE_TEXT", "VITE_LATE_RANGE_MEASURED_AT", "VITE_CARRY_OVER_TEXT", "VITE_CARRY_OVER_MEASURED_AT", "VITE_ARGUS_SITE_URL"] as const;
+export type PageEnv = Partial<Record<(typeof PAGE_ENV_KEYS)[number], string>>;
+
+export function buildEnv(): PageEnv {
+  const s = (v: unknown) => (typeof v === "string" ? v : undefined);
+  return {
+    VITE_ARC_RPC_URL: s(import.meta.env.VITE_ARC_RPC_URL),
+    VITE_MIGRATION_ADDRESS: s(import.meta.env.VITE_MIGRATION_ADDRESS),
+    VITE_MIGRATION_DEPLOY_TX: s(import.meta.env.VITE_MIGRATION_DEPLOY_TX),
+    VITE_SNAPSHOT_URL: s(import.meta.env.VITE_SNAPSHOT_URL),
+    VITE_ALLOWED_MODULES: s(import.meta.env.VITE_ALLOWED_MODULES),
+    VITE_LATE_RANGE_TEXT: s(import.meta.env.VITE_LATE_RANGE_TEXT),
+    VITE_LATE_RANGE_MEASURED_AT: s(import.meta.env.VITE_LATE_RANGE_MEASURED_AT),
+    VITE_CARRY_OVER_TEXT: s(import.meta.env.VITE_CARRY_OVER_TEXT),
+    VITE_CARRY_OVER_MEASURED_AT: s(import.meta.env.VITE_CARRY_OVER_MEASURED_AT),
+    VITE_ARGUS_SITE_URL: s(import.meta.env.VITE_ARGUS_SITE_URL),
+  };
+}
+
+/**
+ * R9-18: the two re-measured texts are fixed at build time, so each needs the time it was measured, in UTC: `2026-12-01T14:00Z`
+ * (seconds optional). Anything else stops the page. Returns unix seconds.
+ */
+export function measuredAt(name: string, v: string | undefined): number {
+  const t = v?.trim();
+  if (!t) throw new Error(`${name} is not set at build time: the time the figure was measured, in UTC, like 2026-12-01T14:00Z`);
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?Z$/.exec(t);
+  if (!m) throw new Error(`${name} must be a UTC time like 2026-12-01T14:00Z`);
+  const [y, mo, d, h, mi, se] = m.slice(1).map((x) => (x === undefined ? 0 : Number(x)));
+  const ms = Date.UTC(y, mo - 1, d, h, mi, se);
+  const back = new Date(ms);
+  if (back.getUTCFullYear() !== y || back.getUTCMonth() !== mo - 1 || back.getUTCDate() !== d || back.getUTCHours() !== h || back.getUTCMinutes() !== mi || se > 59) throw new Error(`${name} isn't a real date and time`);
+  return ms / 1000;
+}
+
+/** "2026-12-01 14:00 UTC", the form the figure is shown with. */
+export function measuredText(seconds: number): string {
+  return `${new Date(seconds * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
 
 /**
  * PRD AA4 and §5 step 4 want the late-claim range and the carry-over re-measured at launch (npm run rehearse:live prints both).
- * There is no default: a stale figure shown as current is a wrong promise (page audit round 1, L-2).
+ * There is no default: a stale figure shown as current is a wrong promise (page audit round 1, L-2). M1.10, R9-18: each carries the
+ * UTC time it was measured, shown next to it, and the page is rebuilt whenever it is re-measured (README.md).
  */
 
 export function readConfig(env: Record<string, string | undefined>): PageConfig {
@@ -40,13 +91,19 @@ export function readConfig(env: Record<string, string | undefined>): PageConfig 
       return getAddress(a);
     });
   }
+  const lateRange = need("VITE_LATE_RANGE_TEXT");
+  const carryOver = need("VITE_CARRY_OVER_TEXT");
+  const lateRangeMeasuredAt = measuredAt("VITE_LATE_RANGE_MEASURED_AT", env.VITE_LATE_RANGE_MEASURED_AT);
+  const carryOverMeasuredAt = measuredAt("VITE_CARRY_OVER_MEASURED_AT", env.VITE_CARRY_OVER_MEASURED_AT);
   return {
     rpcUrl: need("VITE_ARC_RPC_URL"),
     migration: getAddress(migration),
     snapshotUrl: need("VITE_SNAPSHOT_URL"),
     deployTx: deployTxText.toLowerCase() as Hex,
     allowedModules,
-    lateRangeText: need("VITE_LATE_RANGE_TEXT"),
-    carryOverText: need("VITE_CARRY_OVER_TEXT"),
+    lateRangeText: `${lateRange} (measured ${measuredText(lateRangeMeasuredAt)})`,
+    carryOverText: `${carryOver} (measured ${measuredText(carryOverMeasuredAt)})`,
+    lateRangeMeasuredAt,
+    carryOverMeasuredAt,
   };
 }

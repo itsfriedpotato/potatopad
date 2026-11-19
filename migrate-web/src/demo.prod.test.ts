@@ -9,6 +9,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
 import { expect, test } from "vitest";
+import { isDemoModule, underAnyDir } from "../vite.config";
 
 const root = resolve(fileURLToPath(new URL(".", import.meta.url)), "..");
 const configFile = join(root, "vite.config.ts");
@@ -36,12 +37,52 @@ test("a build that imports anything from src/demo/ fails", async () => {
   await expect(build({ root, configFile, mode: "production", logLevel: "silent", build: { outDir: join(dir, "out"), emptyOutDir: true, rollupOptions: { input: probe } } })).rejects.toThrow(/demo code reached a production build: .*src\/demo\/marker\.ts/);
 }, 180_000);
 
-test("page audit M1.9 round 1, M-1: a build that reaches src/demo/ through a path in another letter case fails too", async () => {
+test("page audit M1.9 round 1, M-1, and M1.10 R9-31: a build that reaches src/demo/ through a path in another letter case fails, on every file system", async () => {
   const dir = mkdtempSync(join(tmpdir(), "migrate-web-probe-"));
   const probe = join(dir, "probe.ts");
-  // One helper only, so the marker is tree-shaken away and only the load check can catch it. macOS file names ignore case.
-  writeFileSync(probe, `import { loopbackRpc } from ${JSON.stringify(join(root, "src/Demo/wallet.ts"))};\nconsole.log(loopbackRpc("http://127.0.0.1:1"));\n`);
-  await expect(build({ root, configFile, mode: "production", logLevel: "silent", build: { outDir: join(dir, "out"), emptyOutDir: true, rollupOptions: { input: probe } } })).rejects.toThrow(/demo code reached a production build/i);
+  const miscased = join(root, "src/Demo/wallet.ts");
+  const real = join(root, "src/demo/wallet.ts");
+  // One helper only, so the marker is tree-shaken away and only the path check can catch it. On a case-sensitive file system the
+  // miscased file doesn't exist, so this probe's own resolver serves it there (it runs after demoGuard): the guard must refuse it by
+  // its path alone, whatever the file system does with case. Nothing is skipped on any platform.
+  writeFileSync(probe, `import { loopbackRpc } from ${JSON.stringify(miscased)};\nconsole.log(loopbackRpc("http://127.0.0.1:1"));\n`);
+  const serveMiscased = { name: "probe-serve-miscased", resolveId: (id: string) => (id === miscased ? miscased : null), load: (id: string) => (id === miscased ? readFileSync(real, "utf8") : null) };
+  await expect(build({ root, configFile, mode: "production", logLevel: "silent", plugins: [serveMiscased], build: { outDir: join(dir, "out"), emptyOutDir: true, rollupOptions: { input: probe } } })).rejects.toThrow(/demo code reached a production build/i);
+}, 180_000);
+
+test("M1.10 R9-31: the path comparison folds case always, so it holds on a case-sensitive or case-insensitive file system alike", () => {
+  const dirs = ["/w/migrate-web/src/demo", "/w/migrate-web/demo", "/w/migrate-web/e2e"];
+  for (const p of ["/w/migrate-web/src/demo/wallet.ts", "/w/migrate-web/src/Demo/wallet.ts", "/W/Migrate-Web/SRC/DEMO/marker.ts", "/w/migrate-web/src/DEMO", "\\w\\migrate-web\\Src\\Demo\\x.ts", "/w/migrate-web/Demo/run.ts", "/w/migrate-web/E2E/helpers.ts", "/w/migrate-web/e2e"]) {
+    expect(underAnyDir(p, dirs), p).toBe(true);
+  }
+  for (const p of ["/w/migrate-web/src/demolition.ts", "/w/migrate-web/src/views/Holder.tsx", "/w/migrate-web/demos/x.ts", "/w/migrate-web/e2e-other/x.ts", "/w/other/src/demo/wallet.ts", ""]) {
+    expect(underAnyDir(p, dirs), p).toBe(false);
+  }
+  // The real guard, with the real folders, in another case: true whatever this machine's file system is.
+  expect(isDemoModule(join(root, "SRC/DEMO/wallet.ts"))).toBe(true);
+  expect(isDemoModule(join(root, "Demo/run.ts"))).toBe(true);
+  expect(isDemoModule(join(root, "E2e/helpers.ts"))).toBe(true);
+  expect(isDemoModule(join(root, "src/views/Holder.tsx"))).toBe(false);
+  // R9-31 as found: the guard folded case only on darwin and win32. Run as if on Linux (a case-insensitive Linux mount is the bypass).
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+  try {
+    Object.defineProperty(process, "platform", { value: "linux" });
+    expect(isDemoModule(join(root, "src/Demo/not-a-file-r9-31.ts"))).toBe(true);
+  } finally {
+    Object.defineProperty(process, "platform", platform);
+  }
+});
+
+test("M1.10 R9-27: a build that reaches the top-level e2e/ folder fails", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "migrate-web-probe-"));
+  writeFileSync(join(dir, "probe.ts"), `import { buildTree } from ${JSON.stringify(join(root, "e2e/merkle.ts"))};\nconsole.log(buildTree);\n`);
+  await expect(probeBuild(dir, join(dir, "probe.ts"))).rejects.toThrow(/demo code reached a production build: .*e2e\/merkle\.ts/);
+}, 180_000);
+
+test("M1.10 R9-27: a build that reaches the top-level demo/ folder fails", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "migrate-web-probe-"));
+  writeFileSync(join(dir, "probe.ts"), `console.log(new URL(${JSON.stringify(join(root, "demo/scenarios.ts"))}, import.meta.url).href);\n`);
+  await expect(probeBuild(dir, join(dir, "probe.ts"))).rejects.toThrow(/demo code reached a production build: .*demo\/scenarios\.ts/);
 }, 180_000);
 
 test("a build whose output carries the demo marker fails, wherever the code came from", async () => {

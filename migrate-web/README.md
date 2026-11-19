@@ -6,7 +6,7 @@ PRD v1.9 §9 (ruling DD5, M, 2026-11-15). A **reference implementation** for Pot
 
 - **Holder view** (`/`): the phase and its countdowns, your snapshot balance and deposit, and the one action that fits the phase: deposit, refund, claim, or a late deposit-and-claim with minimums.
 - **Burn what's left** (M1.9): after `burnAt`, any connected wallet can send the permissionless `burnAll()`. Before `burnAt` the page refuses it with a sentence.
-- **Team view** (`/team`), read-only: every immutable, phase and totals, the owner Safe (threshold, owners, modules), the source pool, and the runbook (PRD §5) as a checklist read on chain, with the next CLI command. It has no wallet, builds no transaction and signs nothing.
+- **Team view** (`/team`), read-only: every immutable, phase and totals, the owner Safe (threshold, every owner's address, modules), the source pool, and the runbook (PRD §5) as a checklist read on chain, with the next CLI command. It has no wallet, builds no transaction and signs nothing.
 
 ## Run it
 
@@ -14,13 +14,21 @@ Machine: any machine with Node 24 or later. From the repo root:
 
 ```
 cd migrate-web
+npm run check:ages           # first (M1.10, R9-15): exits 1 if any package in package-lock.json is under 7 days old
 npm ci
 cp .env.example .env.local    # then fill it in; .env.local is never committed
 npm run dev                   # http://127.0.0.1:5173 (Vite picks another port if that one is taken)
+npm run check:ages           # again, right before every build
 npm run build                 # typecheck, then a static build in dist/
 ```
 
-Configuration is **build time only** (`.env.example` lists it): `VITE_ARC_RPC_URL`, `VITE_MIGRATION_ADDRESS`, `VITE_SNAPSHOT_URL` (where `proofs.json` is published, Q11), `VITE_MIGRATION_DEPLOY_TX` (runbook step 3's hash: required, because the runtime code alone can't prove the contract's storage), `VITE_LATE_RANGE_TEXT` and `VITE_CARRY_OVER_TEXT` (the re-measured AA4 range and carry-over, from `npm run rehearse:live` on launch day: required, with no default), and optionally `VITE_ALLOWED_MODULES` (the plan file's `allowedModules`, for the team view) and `VITE_ARGUS_SITE_URL` (the header's link back to Argus: an https URL; the default is the live site, `https://argus.world`, which `arguspad.io` redirects to). No RPC or snapshot URL is written in any file. A missing or malformed value stops the page with the reason.
+**Build tools at least 7 days old (M1.10, R9-15).** `npm run check:ages` (`scripts/check-ages.mjs`) reads each lockfile package's publish time from the npm registry's public metadata (what `npm view <pkg> time` prints) and exits 1 if any version was published less than 7 days ago, or has no publish time. It installs and runs nothing. Run it before `npm ci` and before every `npm run build`; if it refuses, pin the named package to the newest version at least 7 days old in `package.json` `"overrides"`, `npm install`, and run it again. M1.10 pinned `postcss` 8.5.32, `@rolldown/pluginutils` 1.1.0, `@jridgewell/resolve-uri` 3.1.2 and `rolldown` 1.2.19 that way.
+
+Configuration is **build time only** (`.env.example` lists it): `VITE_ARC_RPC_URL`, `VITE_MIGRATION_ADDRESS`, `VITE_SNAPSHOT_URL` (where `proofs.json` is published, Q11), `VITE_MIGRATION_DEPLOY_TX` (runbook step 3's hash: required, because the runtime code alone can't prove the contract's storage), `VITE_LATE_RANGE_TEXT` and `VITE_CARRY_OVER_TEXT` (the re-measured AA4 range and carry-over, from `npm run rehearse:live` on launch day: required, with no default) with `VITE_LATE_RANGE_MEASURED_AT` and `VITE_CARRY_OVER_MEASURED_AT` (M1.10, R9-18: when each was measured, in UTC, like `2026-12-01T14:00Z`; required, and shown next to the figure as "(measured 2026-12-01 14:00 UTC)"), and optionally `VITE_ALLOWED_MODULES` (the plan file's `allowedModules`, for the team view) and `VITE_ARGUS_SITE_URL` (the header's link back to Argus: an https URL; the default is the live site, `https://argus.world`, which `arguspad.io` redirects to). No RPC or snapshot URL is written in any file. A missing or malformed value stops the page with the reason.
+
+**Every `VITE_*` value is public (M1.10, R9-12).** Vite compiles them into the page's JavaScript, so anyone who loads the page can read them. **That includes the RPC endpoint and any key in its URL: `VITE_ARC_RPC_URL` must be a key made for this page, read-only, origin-restricted to the page's domain and rate-limited, never the operator's `ARC_RPC_URL` or a key that can do anything else.** The page reads only the keys it names (`src/config.ts` `PAGE_ENV_KEYS` and `buildEnv`), never `import.meta.env` whole, so no other `VITE_*` variable in the build's environment reaches `dist/`: `src/env.build.test.ts` builds with a dummy `VITE_UNUSED_SECRET` set and fails if it appears in any output file.
+
+**The two re-measured texts are fixed at build time (R9-18).** The page can't re-measure them. Rebuild and republish it whenever either figure is re-measured, and at least once during the deposit window and again when claims open, with the new `*_MEASURED_AT`.
 
 **Network:** the page talks to exactly two places, the RPC and the snapshot URL. The link back to Argus is a link a visitor clicks, never a request. No analytics, no CDN (the Inter font and the Argus mark are bundled, `src/theme/`), no WalletConnect relay (wagmi's injected connector only), and viem's CCIP-read is off so a revert can't make it fetch a URL a contract names.
 
@@ -63,7 +71,7 @@ Every send is simulated first against the configured RPC (`src/lib/send.ts`), so
 
 `npm run demo` (`DEMO.md`) serves the page through Vite's dev server in `demo` mode, which swaps the entry to `src/demo/main.tsx`: the production page, unchanged, under a DEMO banner, with a demo wallet that sends by impersonation to the local fork. Everything demo lives in `src/demo/` and `demo/`.
 
-`vite.config.ts` `demoGuard` fails any build that loads a module from `src/demo/`, any build whose output contains the demo marker (`src/demo/marker.ts`), and any `--mode demo` build. `src/demo.prod.test.ts` runs a real production build and checks it holds no demo code, then proves each refusal. With the guard removed, three of its four tests fail. The production entry, `src/main.tsx`, never imports `src/demo/`. The demo wallet also refuses an RPC that isn't a loopback address answered by anvil.
+`vite.config.ts` `demoGuard` fails any build that loads a module from `src/demo/`, `demo/` or `e2e/` (M1.10, R9-27), compared by real path and always lower-cased, on every file system (R9-31: a case-insensitive Linux mount would otherwise let `src/Demo/` through), any build whose output contains the demo marker (`src/demo/marker.ts`), and any `--mode demo` build. `src/demo.prod.test.ts` runs a real production build and checks it holds no demo code, then proves each refusal. (M1.10: 12 tests, none skipped on any platform; the case test serves the miscased path itself where the file system doesn't.) The production entry, `src/main.tsx`, never imports `src/demo/`. The demo wallet also refuses an RPC that isn't a loopback address answered by anvil.
 
 ## Errors
 

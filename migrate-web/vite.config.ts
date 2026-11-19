@@ -7,35 +7,47 @@ import { defineConfig, type Plugin } from "vite";
 const here = fileURLToPath(new URL(".", import.meta.url));
 const tools = fileURLToPath(new URL("../tools/migrate-checks/src", import.meta.url));
 const contracts = fileURLToPath(new URL("../contracts-migrate/out", import.meta.url));
-const demoDir = fileURLToPath(new URL("./src/demo/", import.meta.url));
+// M1.10, R9-27: everything demo or test-only: src/demo/ (the demo wallet and entry), demo/ (the demo launcher and scenarios) and e2e/
+// (the fork kit, the fixture, the test wallet). None of it may reach a production build.
+const demoDirs = ["./src/demo/", "./demo/", "./e2e/"].map((d) => fileURLToPath(new URL(d, import.meta.url)));
 const DEMO_MARKER = /ARGUS-MIGRATE-DEMO-ONLY-a91f3c/;
 
 /**
  * M1.9 (EE2): demo code can never reach a production build.
  * - `vite build --mode demo` is refused outright: the demo is only ever served by the dev server (`npm run demo`).
- * - Any build that loads a module from src/demo/ fails, naming the module.
+ * - Any build that loads a module from src/demo/, demo/ or e2e/ fails, naming the module (M1.10, R9-27: demo/ and e2e/ added).
  * - Any output chunk or asset containing the demo marker (src/demo/marker.ts) fails the build.
  * src/demo.prod.test.ts proves all three.
  */
 /**
- * Page audit M1.9 round 1, M-1: is this module id inside src/demo/? Compared by real path (symlinks resolved), with any ?query dropped,
- * and case-folded where the file system ignores case (macOS, Windows), so `src/Demo/wallet.ts` can't slip past.
+ * M1.10, R9-31: is `path` one of `dirs` or inside one? Separators are normalised and both sides are always lower-cased, on every
+ * platform: a case-insensitive file system (macOS, Windows, or a case-insensitive Linux mount) would otherwise let `src/Demo/x.ts`
+ * load the demo while missing the check. Folding on a case-sensitive file system too only ever refuses more.
+ */
+export function underAnyDir(path: string, dirs: readonly string[]): boolean {
+  const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  const p = norm(path);
+  if (p === "") return false;
+  return dirs.some((d) => {
+    const dir = norm(d);
+    return p === dir || p.startsWith(`${dir}/`);
+  });
+}
+
+/**
+ * Page audit M1.9 round 1, M-1: is this module id inside a demo or test folder (src/demo/, demo/, e2e/)? Compared by real path
+ * (symlinks resolved), with any ?query dropped, and always case-folded (R9-31), so `src/Demo/wallet.ts` can't slip past anywhere.
  */
 export function isDemoModule(id: string): boolean {
-  const fold = (p: string) => {
-    let real = p;
+  const real = (p: string) => {
     try {
-      real = realpathSync.native(p);
+      return realpathSync.native(p);
     } catch {
-      // not a file (a virtual id): compare the path as given
+      return p; // not a file (a virtual id): compare the path as given
     }
-    real = real.replace(/\\/g, "/");
-    return process.platform === "darwin" || process.platform === "win32" ? real.toLowerCase() : real;
   };
   const path = id.replace(/^\0/, "").split("?")[0];
-  const dir = fold(demoDir.replace(/\/$/, ""));
-  const p = fold(path);
-  return p === dir || p.startsWith(`${dir}/`);
+  return underAnyDir(real(path), demoDirs.map((d) => real(d.replace(/\/$/, ""))));
 }
 
 /**

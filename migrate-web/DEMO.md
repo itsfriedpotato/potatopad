@@ -14,7 +14,7 @@ One command:
    - **Open**: deposits open for 14 days; holder 2 has deposited a quarter of its balance.
    - **Withdrawn**: the Safe has taken the deposits; no new token yet.
    - **Claiming**: the Safe sold, paid the 2.5% fee, launched the new token on Portal 9 and deposited it. Holders 1 and 2 deposited on time; holder 3 didn't and can late-claim.
-   - **Past burnAt**: the 30-day claim window is over, and nobody has burned yet.
+   - **Past burnAt**: the 90-day claim window (the Arc pin; every scenario uses the pinned windows, M1.10 R9-08) is over, and nobody has burned yet.
 4. Serves the page once per migration, with a demo wallet that lets you act as one of four real KAIRO snapshot holders, the owner Safe, or a stranger who isn't in the snapshot. Sends go to the local fork by impersonation.
 
 It reuses the e2e suite's own code (`e2e/fork-kit.ts`, `e2e/fixture.ts`, `e2e/servers.ts`), so the demo and the tests can't drift apart.

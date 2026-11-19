@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import { createClient, http } from "viem";
 import { createConfig, WagmiProvider } from "wagmi";
 import { injected } from "wagmi/connectors";
-import { readConfig, type PageConfig } from "./config";
+import { buildEnv, readConfig, type PageConfig } from "./config";
 import { arcChain, readClient } from "./lib/arc";
 import { Holder } from "./views/Holder";
 import { Team } from "./views/Team";
@@ -12,7 +12,7 @@ const queryClient = new QueryClient();
 
 function load(): { config: PageConfig } | { error: string } {
   try {
-    return { config: readConfig(import.meta.env as unknown as Record<string, string | undefined>) };
+    return { config: readConfig(buildEnv()) };
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) };
   }

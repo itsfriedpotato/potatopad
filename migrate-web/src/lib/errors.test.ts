@@ -34,6 +34,12 @@ describe("every error has a plain sentence", () => {
     expect(wrapped.slice(0, 10)).toBe("0x90bfb865");
     expect(decodeRevertData(wrapped)).toBe("USDC refused a blocked address.");
   });
+  test("M1.10 R9-27: AlreadyUnlocked says retrying won't help when the caller is already inside a v4 unlock", () => {
+    const s = decodeRevertData(encodeErrorResult({ abi: parseAbi(["error AlreadyUnlocked()"]), errorName: "AlreadyUnlocked" }));
+    expect(s).not.toMatch(/try again/i);
+    expect(s).toMatch(/inside .*unlock/i);
+    expect(s).toMatch(/won't help|never work/i);
+  });
   test("strings and unknown data", () => {
     expect(sentenceForString("SPL")).toMatch(/price limit/);
     expect(decodeRevertData("0xdeadbeef" as Hex)).toMatch(/unknown reason 0xdeadbeef/);

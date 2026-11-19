@@ -37,28 +37,69 @@ export function runbook(m: MigrationState, config: PageConfig): { steps: Runbook
   const withdrawn = m.phase === PHASE.Withdrawn || m.phase === PHASE.Claiming || m.phase === PHASE.Burned;
   const claiming = m.phase === PHASE.Claiming || m.phase === PHASE.Burned;
   const cancelled = m.phase === PHASE.Cancelled;
+  // R9-20: day 44 (depositEnd + cancelGrace) is the deadline for withdrawDeposits. It is a race, not a stop: after it,
+  // withdrawDeposits still works until someone calls cancelStale(), which anyone may then do.
+  const day44 = m.depositEnd + m.cancelGrace;
+  const day44Passed = m.depositEnd !== 0n && m.now >= day44;
+  const deadline = day44Passed
+    ? `day 44 (${utc(day44)}) has passed: withdrawDeposits still works until someone calls cancelStale(), and anyone can call cancelStale() now`
+    : `day 44, ${utc(day44)}, is the deadline: after it, withdrawDeposits still works only until someone calls cancelStale()`;
   const s = (cond: boolean, nextIf: boolean): StepStatus => (cancelled && !cond ? "skipped" : cond ? "done" : nextIf ? "next" : "pending");
   const steps: RunbookStep[] = [
     { id: "1", title: "Re-measure the pool at the snapshot block and re-run §4", status: opened ? "done" : "manual", evidence: opened ? "deposits are open, so the snapshot was taken" : "off chain: tools/migrate-checks g2-recovery" },
-    { id: "2", title: "Snapshot with tools/migrate-snapshot (--other-lp include, O13)", status: opened ? "done" : "manual", evidence: opened ? `root ${m.merkleRoot} at block ${m.snapshotBlock}` : "off chain" },
+    { id: "2", title: "Snapshot with tools/migrate-snapshot (--other-lp include, O13)", status: opened ? "done" : "manual", evidence: opened ? `root ${m.merkleRoot} at block ${m.snapshotBlock}` : "off chain: run tools/migrate-snapshot twice at the same block, --out snapshot-a and --out snapshot-b (one folder each: a second run into the same folder overwrites the first), and compare the two roots" },
     { id: "3", title: "Deploy through the script; preflight; open-check; the Safe calls openDeposits", status: s(opened, !opened), evidence: opened ? `phase ${PHASES[m.phase]}, depositEnd ${utc(m.depositEnd)}, URI ${m.snapshotUri}` : "the migration is deployed and pinned; deposits not open" },
     { id: "4", title: "Announce", status: opened ? "done" : "pending", evidence: "off chain" },
-    { id: "5-6", title: "Day 14 or later: the bundled withdrawDeposits + sale (bundle-sell), or cancel()", status: cancelled ? "done" : s(withdrawn, m.phase === PHASE.Open), evidence: cancelled ? "cancelled" : withdrawn ? `withdrawn ${fmt(m.withdrawnAmount, m.old.decimals, m.old.symbol)}` : m.phase === PHASE.Open ? `deposit window ${countdown(m.depositEnd, m.now)}` : "" },
-    { id: "7", title: "2.5% to the fee wallet (check-launch --step7)", status: claiming ? "done" : cancelled ? "skipped" : withdrawn ? "next" : "pending", evidence: claiming ? "claims are open, so step 9 ran after it" : "not readable from the migration alone: check-launch reads it from plan.json's feeTx" },
-    { id: "8", title: "Portal 9 launch from the Safe (check-launch --tx)", status: claiming ? "done" : cancelled ? "skipped" : "pending", evidence: claiming ? `new token ${m.newToken}` : "not readable from the migration alone until step 9" },
+    { id: "5-6", title: "Day 14 or later: the bundled withdrawDeposits + sale (bundle-sell), or cancel()", status: cancelled ? "done" : s(withdrawn, m.phase === PHASE.Open), evidence: cancelled ? "cancelled" : withdrawn ? `withdrawn ${fmt(m.withdrawnAmount, m.old.decimals, m.old.symbol)}` : m.phase === PHASE.Open ? `deposit window ${countdown(m.depositEnd, m.now)}; ${deadline}` : "" },
+    { id: "7", title: "2.5% to the fee wallet (check-launch --step7; the plan needs only feeWallet, O3, here)", status: claiming ? "done" : cancelled ? "skipped" : withdrawn ? "next" : "pending", evidence: claiming ? "claims are open, so step 9 ran after it" : "not readable from the migration alone: check-launch reads it from plan.json's feeTx" },
+    { id: "8", title: "Portal 9 launch from the Safe: build-launch, then the USDC approval (check-launch --approve) and the launch (check-launch --tx)", status: claiming ? "done" : cancelled ? "skipped" : "pending", evidence: claiming ? `new token ${m.newToken}` : "not readable from the migration alone until step 9" },
     { id: "9", title: "Approve and depositNewToken (plan-step10)", status: s(claiming, withdrawn), evidence: claiming ? `rateWad ${m.rateWad}, outstanding ${m.outstanding}` : "" },
     { id: "10", title: "Claims and late claims for 90 days, then anyone calls burnAll()", status: m.phase === PHASE.Burned ? "done" : claiming ? "next" : cancelled ? "skipped" : "pending", evidence: claiming ? `burnAt ${countdown(m.burnAt, m.now)}` : "" },
   ];
   const base = `--migration ${config.migration} --safe ${ARC_OWNER_SAFE} --portal ${ARC_PORTAL} --migration-deploy-tx ${config.deployTx ?? "<step 3 hash>"}`;
   let next: string;
-  if (m.phase === PHASE.Created) next = `npx tsx src/plan-step10.ts --preflight ${base}\nnpx tsx src/open-check.ts ${base} --snapshot proofs.json --uri <exact URI> --plan plan.json --tx proposed.json`;
-  else if (m.phase === PHASE.Open && m.now < m.depositEnd) next = `# deposits close ${utc(m.depositEnd)}. Then:\nnpx tsx src/plan-step10.ts --preflight ${base}\nnpx tsx src/bundle-sell.ts ${base} --plan plan.json --builder-json batch.json --json batch-full.json`;
-  else if (m.phase === PHASE.Open) next = `npx tsx src/plan-step10.ts --preflight ${base}\nnpx tsx src/bundle-sell.ts ${base} --plan plan.json --builder-json batch.json --json batch-full.json\n# each other signer: npx tsx src/bundle-sell.ts ${base} --plan plan.json --verify-tx proposed.json\n# must execute before cancelStale opens: ${utc(m.depositEnd + m.cancelGrace)}`;
-  else if (m.phase === PHASE.Withdrawn) next = `npx tsx src/check-launch.ts --fee-expected --plan plan.json --json fee.json\nnpx tsx src/check-launch.ts --step7 fee.json --plan plan.json\nnpx tsx src/check-launch.ts --tx launch.json --plan plan.json\nnpx tsx src/plan-step10.ts ${base} --new-token <addr> --new-tokens-held <raw> --sale-tx <hash> --launch-tx <hash> --plan plan.json --json plan9.json`;
+  if (m.phase === PHASE.Created) next = `npx tsx src/plan-step10.ts --preflight ${base}\nnpx tsx src/open-check.ts ${base} --snapshot proofs.json --uri <exact URI> --plan plan.json --tx proposed.json\n# before deposits open (R9-03, R9-05): dry-run step 8 end to end on a fork (build-launch --mine-salts, then build-launch --nonce <a later nonce>), using a placeholder name, ticker and payout wallet`;
+  else if (m.phase === PHASE.Open && m.now < m.depositEnd) next = `# deposits close ${utc(m.depositEnd)}; ${deadline}. Then:\nnpx tsx src/plan-step10.ts --preflight ${base}\nnpx tsx src/bundle-sell.ts ${base} --plan plan.json --builder-json batch.json --json batch-full.json`;
+  else if (m.phase === PHASE.Open) next = `# ${deadline}\nnpx tsx src/plan-step10.ts --preflight ${base}\nnpx tsx src/bundle-sell.ts ${base} --plan plan.json --builder-json batch.json --json batch-full.json\n# each other signer: npx tsx src/bundle-sell.ts ${base} --plan plan.json --verify-tx proposed.json`;
+  else if (m.phase === PHASE.Withdrawn) next = [
+    "# --ack-usdc-left: the exact raw USDC the Safe holds beyond the sale. Re-read the Safe's balance before each run; 0 once its own 30 USDC was moved out before step 5.",
+    "# step 7: plan.json needs feeWallet (O3); name, symbol and payoutWallet may still be missing",
+    "npx tsx src/check-launch.ts --fee-expected --plan plan.json --json fee.json",
+    "npx tsx src/check-launch.ts --step7 fee.json --plan plan.json --ack-usdc-left <raw>",
+    "# step 8: the full plan (name, symbol, payoutWallet, and feeTx from step 7)",
+    "npx tsx src/build-launch.ts --mine-salts --plan plan.json --out salts.json",
+    "npx tsx src/build-launch.ts --plan plan.json --salts salts.json --out launch.json --approve-json approve.json --builder-json launch.builder.json --ack-usdc-left <raw>",
+    "npx tsx src/check-launch.ts --approve approve.json --plan plan.json --ack-usdc-left <raw>",
+    "npx tsx src/check-launch.ts --tx launch.json --plan plan.json --ack-usdc-left <raw>",
+    "# step 9",
+    `npx tsx src/plan-step10.ts ${base} --new-token <addr> --new-tokens-held <raw> --sale-tx <hash> --launch-tx <hash> --plan plan.json --json plan9.json`,
+  ].join("\n");
   else if (m.phase === PHASE.Claiming && m.now < m.burnAt) next = `# claims are open until ${utc(m.burnAt)}. Late-claim quotes:\nnpx tsx src/late-quote.ts --migration ${config.migration} --amount <raw>`;
   else if (m.phase === PHASE.Claiming) next = `# anyone: burnAll() on ${config.migration}`;
   else next = "# nothing: the migration is over";
   return { steps, next };
+}
+
+/** M1.10, R9-27: the threshold and every owner's address, not only "N of M". */
+export function SafeOwners({ owners, threshold }: { owners: readonly Address[]; threshold: bigint }) {
+  return (
+    <>
+      <dt>Threshold</dt>
+      <dd data-testid="team-threshold">
+        {threshold.toString()} of {owners.length}
+      </dd>
+      <dt>Owners</dt>
+      <dd>
+        <ul data-testid="team-owners">
+          {owners.map((o) => (
+            <li key={o} className="mono">
+              {o}
+            </li>
+          ))}
+        </ul>
+      </dd>
+    </>
+  );
 }
 
 export function Team({ config, read }: { config: PageConfig; read: PublicClient }) {
@@ -160,7 +201,7 @@ export function Team({ config, read }: { config: PageConfig; read: PublicClient 
               <dl className="grid">
                 <dt>Address</dt><dd className="mono">{m.owner}</dd>
                 <dt>Version</dt><dd>{safe.version}</dd>
-                <dt>Threshold</dt><dd data-testid="team-threshold">{safe.threshold.toString()} of {safe.owners.length}</dd>
+                <SafeOwners owners={safe.owners} threshold={safe.threshold} />
                 <dt>Nonce</dt><dd>{safe.nonce.toString()}</dd>
                 <dt>Modules</dt>
                 <dd data-testid="team-modules">

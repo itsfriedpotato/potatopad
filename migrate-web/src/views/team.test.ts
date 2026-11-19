@@ -1,10 +1,12 @@
 import { expect, test } from "vitest";
 import { getAddress } from "viem";
-import { runbook } from "./Team";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { runbook, SafeOwners } from "./Team";
 import type { MigrationState } from "../lib/reads";
 
 const m = (o: Partial<MigrationState>): MigrationState => ({ block: 1n, now: 1_000n, chainId: 5042, phase: 0, owner: getAddress("0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB"), portal: getAddress("0x4B3E00D773BF865804acDb956aFB5993285d50EB"), oldToken: getAddress("0x3EAd4E80e9e5bC0e01682D7Ee74C4881b040D3EA"), quoteToken: getAddress("0x3600000000000000000000000000000000000000"), sourcePool: getAddress("0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db"), poolManager: getAddress("0x8366a39CC670B4001A1121B8F6A443A643e40951"), newToken: "0x0000000000000000000000000000000000000000", depositDuration: 1n, claimDuration: 1n, cancelGrace: 1n, latePenaltyBps: 2500, merkleRoot: `0x${"0".repeat(64)}`, snapshotBlock: 0n, snapshotUri: "", depositEnd: 0n, claimStart: 0n, burnAt: 0n, rateWad: 0n, totalDeposited: 0n, withdrawnAmount: 0n, newTokenDeposited: 0n, outstanding: 0n, totalClaimed: 0n, totalRefunded: 0n, totalLateDeposited: 0n, totalLatePaid: 0n, totalPenaltyHeld: 0n, old: { symbol: "KAIRO", decimals: 18 }, fresh: null, ...o });
-const config = { rpcUrl: "x", migration: getAddress("0x00000000000000000000000000000000000000aa"), snapshotUrl: "/p", deployTx: `0x${"ab".repeat(32)}` as `0x${string}`, allowedModules: null, lateRangeText: "", carryOverText: "" };
+const config = { rpcUrl: "x", migration: getAddress("0x00000000000000000000000000000000000000aa"), snapshotUrl: "/p", deployTx: `0x${"ab".repeat(32)}` as `0x${string}`, allowedModules: null, lateRangeText: "", carryOverText: "", lateRangeMeasuredAt: 0, carryOverMeasuredAt: 0 };
 
 test("the next command for each phase names the migration, the pins and --plan where a Safe transaction is built", () => {
   const created = runbook(m({ phase: 0 }), config);
@@ -22,4 +24,72 @@ test("the next command for each phase names the migration, the pins and --plan w
   const cancelled = runbook(m({ phase: 5 }), config);
   expect(cancelled.steps.find((s) => s.id === "9")!.status).toBe("skipped");
   expect(runbook(m({ phase: 4 }), config).steps.find((s) => s.id === "10")!.status).toBe("done");
+});
+
+const owners = ["0x7d613c6316eDe9d257f3BF512777Cb4Ea4A6beE4", "0x80e550d91e6b018C8618ac8bF16480859fC25C02", "0x9d8E7171CEA1B2619859c526B01085FA45B444a7"].map((a) => getAddress(a));
+
+test("M1.10 R9-27: the team view lists every owner of the Safe, not just N of M", () => {
+  const html = renderToStaticMarkup(createElement(SafeOwners, { owners, threshold: 2n }));
+  expect(html).toContain("2 of 3");
+  for (const o of owners) expect(html).toContain(o);
+  expect(html.match(/<li/g)).toHaveLength(3);
+});
+
+const DAY = 86_400n;
+const openPast = (now: bigint) => m({ phase: 1, depositEnd: 14n * DAY, cancelGrace: 30n * DAY, now });
+
+test("M1.10 R9-18 and R9-20: day 44 is the deadline for withdrawDeposits; after it, withdrawal works only until someone calls cancelStale", () => {
+  const during = runbook(openPast(10n * DAY), config).next;
+  expect(during).toMatch(/deposits close .*is the deadline: after it, withdrawDeposits still works only until someone calls cancelStale\(\)/);
+  const before = runbook(openPast(20n * DAY), config).next;
+  expect(before).toMatch(/deadline/i);
+  expect(before).toContain("1970-02-14");
+  expect(before).not.toMatch(/has passed/);
+  const after = runbook(openPast(45n * DAY), config).next;
+  expect(after).not.toMatch(/must execute before cancelStale opens/);
+  expect(after).toMatch(/day 44 .*has passed/i);
+  expect(after).toMatch(/withdrawDeposits still works until someone calls cancelStale/);
+  expect(after).toMatch(/anyone can call cancelStale\(\) now/);
+  const step = runbook(openPast(45n * DAY), config).steps.find((s) => s.id === "5-6")!;
+  expect(step.evidence).toMatch(/until someone calls cancelStale/);
+});
+
+test("M1.10: Withdrawn's commands are the new tools' (R9-05 partial plan for step 7, R9-03 build-launch, R9-10 --approve) and state --ack-usdc-left (R9-18)", () => {
+  const next = runbook(m({ phase: 2 }), config).next;
+  expect(next).toMatch(/check-launch\.ts --fee-expected --plan plan\.json/);
+  expect(next).toMatch(/check-launch\.ts --step7 fee\.json --plan plan\.json --ack-usdc-left /);
+  expect(next).toMatch(/build-launch\.ts .*--plan plan\.json/);
+  expect(next).toMatch(/check-launch\.ts --approve approve\.json --plan plan\.json --ack-usdc-left /);
+  expect(next).toMatch(/check-launch\.ts --tx launch\.json --plan plan\.json --ack-usdc-left /);
+  expect(next).toMatch(/name, symbol and payoutWallet/);
+  expect(next).not.toMatch(/--ack-below-reference-bps|--recent-reference-blocks/);
+  for (const phase of [0, 1, 2, 3, 4, 5]) expect(runbook(m({ phase, depositEnd: 500n, burnAt: 2_000n }), config).next).not.toMatch(/--ack-below-reference-bps|--recent-reference-blocks/);
+});
+
+test("M1.10 R9-28: step 2 runs the snapshot into two folders and compares the roots", () => {
+  const step = runbook(m({ phase: 0 }), config).steps.find((s) => s.id === "2")!;
+  expect(step.evidence).toMatch(/--out snapshot-a/);
+  expect(step.evidence).toMatch(/--out snapshot-b/);
+  expect(step.evidence).toMatch(/compare the two roots/i);
+});
+
+test("M1.10: every flag in every /team command is one its tool's parseArgs accepts (the commands track the real CLIs)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { fileURLToPath } = await import("node:url");
+  const { join, dirname } = await import("node:path");
+  const tools = join(dirname(fileURLToPath(import.meta.url)), "../../../tools/migrate-checks");
+  const states = [m({ phase: 0 }), m({ phase: 1, depositEnd: 5_000n }), m({ phase: 1, depositEnd: 500n }), m({ phase: 2 }), m({ phase: 3, burnAt: 5_000n }), m({ phase: 3, burnAt: 500n })];
+  let checked = 0;
+  for (const st of states) {
+    for (const line of runbook(st, config).next.split("\n").filter((l) => l.startsWith("npx tsx "))) {
+      const file = line.split(" ")[2];
+      const src = readFileSync(join(tools, file), "utf8");
+      for (const flag of line.match(/--[a-z0-9-]+/g) ?? []) {
+        const name = flag.slice(2);
+        expect(src.includes(`"${name}":`) || new RegExp(`[{,]\\s*${name}:\\s*\\{`).test(src), `${file} has no option ${flag}`).toBe(true);
+        checked++;
+      }
+    }
+  }
+  expect(checked).toBeGreaterThan(30);
 });

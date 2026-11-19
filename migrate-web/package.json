@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "e2e": "playwright test",
-    "demo": "tsx demo/run.ts"
+    "demo": "tsx demo/run.ts",
+    "check:ages": "node scripts/check-ages.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "5.107.1",
@@ -29,5 +30,11 @@
     "typescript": "7.0.2",
     "vite": "8.3.6",
     "vitest": "5.1.0"
+  },
+  "overrides": {
+    "postcss": "8.5.32",
+    "@rolldown/pluginutils": "1.1.0",
+    "@jridgewell/resolve-uri": "3.1.2",
+    "rolldown": "1.2.19"
   }
 }
