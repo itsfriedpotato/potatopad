@@ -110,7 +110,7 @@ test("HH1: /team shows the fee, and with the fee waived its Withdrawn commands h
   expect(paid.steps.find((x) => x.id === "7")!.status).toBe("next");
   expect(paid.next).toMatch(/check-launch\.ts --fee-expected/);
   expect(paid.next).toMatch(/check-launch\.ts --step7/);
-  expect(paid.next).toMatch(/plan\.json needs feeBps 250 and feeWallet/);
+  expect(paid.next).toMatch(/plan\.json needs the feeBps open-check printed at step 3 and feeWallet .* built with 250 bps: if open-check's Fee line differs, stop/);
   const waived = runbook(m({ phase: 2 }), { ...config, feeBps: 0n });
   const seven = waived.steps.find((x) => x.id === "7")!;
   expect(seven.title).toBe("No step 7: the fee is waived (feeBps 0)");
@@ -142,5 +142,5 @@ test("tools audit round 1, M-2, and page audit round 2, M-1: /team's signing com
   for (const l of open.filter((x) => x.startsWith("npx tsx src/bundle-sell.ts"))) expect(l.endsWith(ANNOUNCED_PLACEHOLDER)).toBe(true);
   expect(open.find((x) => x.includes("--preflight"))).not.toMatch(/announced/);
   // Page audit round 2, L-1: check:fee is printed with the paths that work from tools/migrate-checks.
-  expect(runbook(m({ phase: 0 }), config).next).toContain("(cd ../../migrate-web && npm run check:fee -- --plan ../tools/migrate-checks/plan.json)");
+  expect(runbook(m({ phase: 0 }), config).next).toContain("(cd ../../migrate-web && npm run check:fee -- --plan ../tools/migrate-checks/plan.json --announced-fee-bps <the bps in the step 4 announcement>)");
 });

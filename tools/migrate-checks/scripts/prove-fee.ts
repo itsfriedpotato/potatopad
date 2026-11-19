@@ -330,7 +330,7 @@ async function main() {
     assert(passed.stdout.includes("The fee is waived, so all of it goes in"), "the summary should say all of the sale goes in");
     // Built as if 2.5% had been taken, with that 2.5% stated as left in the Safe: refused, because a waived fee means the launch takes it all.
     const short = await launchFile(fee);
-    refused(tool("check-launch", ["--tx", short.file, "--plan", write(waivedPlan()), "--ack-usdc-left", fee.toString()]), "USDC_NOT_FROM_SALE", "a waived launch that leaves 2.5% behind");
+    refused(tool("check-launch", ["--tx", short.file, "--plan", write(waivedPlan()), "--ack-usdc-left", fee.toString()]), "FEE_WAIVED_USDC_OUT", "a waived launch that leaves 2.5% behind");
     const landed = await r.safeCall(safe, plain(portal, l.data, 0, 0n, l.safeTxGas));
     assert(landed.status === "success", "the launch");
     const plan = await plannerHeld(l.token, landed.transactionHash, waivedPlan());

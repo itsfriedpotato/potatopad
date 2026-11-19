@@ -71,7 +71,7 @@ export function runbook(m: MigrationState, config: PageConfig): { steps: Runbook
   ];
   const base = `--migration ${config.migration} --safe ${ARC_OWNER_SAFE} --portal ${ARC_PORTAL} --migration-deploy-tx ${config.deployTx ?? "<step 3 hash>"}`;
   let next: string;
-  if (m.phase === PHASE.Created) next = `npx tsx src/plan-step10.ts --preflight ${base}\n# HH1: open-check prints the plan's Fee line; it is what step 4 announces. After every page build, from tools/migrate-checks: (cd ../../migrate-web && npm run check:fee -- --plan ../tools/migrate-checks/plan.json)\nnpx tsx src/open-check.ts ${base} --snapshot proofs.json --uri <exact URI> --plan plan.json --tx proposed.json\n# before deposits open (R9-03, R9-05): dry-run steps 5 to 9 end to end on a fork, build-launch included, with a placeholder name, ticker and payout wallet in the rehearsal's plan: npm run rehearse:live (build-launch's own build mode needs a Withdrawn migration)`;
+  if (m.phase === PHASE.Created) next = `npx tsx src/plan-step10.ts --preflight ${base}\n# HH1: open-check prints the plan's Fee line; it is what step 4 announces. After every page build, from tools/migrate-checks: (cd ../../migrate-web && npm run check:fee -- --plan ../tools/migrate-checks/plan.json --announced-fee-bps <the bps in the step 4 announcement>)\nnpx tsx src/open-check.ts ${base} --snapshot proofs.json --uri <exact URI> --plan plan.json --tx proposed.json\n# before deposits open (R9-03, R9-05): dry-run steps 5 to 9 end to end on a fork, build-launch included, with a placeholder name, ticker and payout wallet in the rehearsal's plan: npm run rehearse:live (build-launch's own build mode needs a Withdrawn migration)`;
   else if (m.phase === PHASE.Open && m.now < m.depositEnd) next = `# deposits close ${utc(m.depositEnd)}; ${deadline}. Then:\nnpx tsx src/plan-step10.ts --preflight ${base}\nnpx tsx src/bundle-sell.ts ${base} --plan plan.json --builder-json batch.json --json batch-full.json`;
   else if (m.phase === PHASE.Open) next = `# ${deadline}\nnpx tsx src/plan-step10.ts --preflight ${base}\nnpx tsx src/bundle-sell.ts ${base} --plan plan.json --builder-json batch.json --flat-json batch.flat.json --json batch-full.json\n# each other signer, on the flat file (a builder export needs --safe-tx-gas <the printed safeTxGas>):\nnpx tsx src/bundle-sell.ts ${base} --plan plan.json --verify-tx batch.flat.json`;
   else if (m.phase === PHASE.Withdrawn) next = [
@@ -79,7 +79,7 @@ export function runbook(m: MigrationState, config: PageConfig): { steps: Runbook
     ...(waived
       ? ["# no step 7: the fee is waived (plan.json says feeBps 0, with no feeWallet and no feeTx). Step 8 follows the sale.", "# step 8: the full plan (name, symbol, payoutWallet, feeBps 0). Under R9-05's fallback (KAIRO's own name and ticker, byte for byte) add --ack-old-symbol to build-launch and to both check-launch runs"]
       : [
-          `# step 7: plan.json needs feeBps ${config.feeBps} and feeWallet (O3); name, symbol and payoutWallet may still be missing`,
+          `# step 7: plan.json needs the feeBps open-check printed at step 3 and feeWallet (O3); name, symbol and payoutWallet may still be missing. This page was built with ${config.feeBps} bps: if open-check's Fee line differs, stop`,
           "npx tsx src/check-launch.ts --fee-expected --plan plan.json --json fee.json --ack-usdc-left <raw>",
           "npx tsx src/check-launch.ts --step7 fee.json --plan plan.json --ack-usdc-left <raw>",
           "# step 8: the full plan (name, symbol, payoutWallet, and feeTx from step 7). Under R9-05's fallback (KAIRO's own name and ticker, byte for byte) add --ack-old-symbol to build-launch and to both check-launch runs",
@@ -190,7 +190,7 @@ export function Team({ config, read }: { config: PageConfig; read: PublicClient 
             {/* HH1 page audit round 1, L-1: the fee is a build setting, not on chain, so it is not listed with the immutables. */}
             <h3>Fee (build setting VITE_FEE_BPS, not on chain)</h3>
             <p data-testid="team-fee">{teamFeeText(config.feeBps)}</p>
-            <p className="muted">It must equal plan.json's feeBps and open-check's Fee line. After every build, from tools/migrate-checks: (cd ../../migrate-web && npm run check:fee -- --plan ../tools/migrate-checks/plan.json) refuses a build that differs. This figure is what the page shows; the signing tools' --announced-fee-bps comes from the step 4 announcement, not from here.</p>
+            <p className="muted">It must equal plan.json's feeBps and open-check's Fee line. After every build, from tools/migrate-checks: {"(cd ../../migrate-web && npm run check:fee -- --plan ../tools/migrate-checks/plan.json --announced-fee-bps <the bps in the step 4 announcement>)"} refuses a build that differs. This figure is what the page shows; the signing tools' --announced-fee-bps comes from the step 4 announcement, not from here.</p>
             <h3>Immutables</h3>
             <dl className="grid">
               <dt>Migration</dt><dd className="mono">{config.migration}</dd>
