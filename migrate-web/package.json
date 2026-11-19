@@ -11,7 +11,8 @@
     "test": "vitest run",
     "e2e": "playwright test",
     "demo": "tsx demo/run.ts",
-    "check:ages": "node scripts/check-ages.mjs"
+    "check:ages": "node scripts/check-ages.mjs",
+    "check:fee": "tsx scripts/check-fee.ts"
   },
   "dependencies": {
     "@tanstack/react-query": "5.107.1",

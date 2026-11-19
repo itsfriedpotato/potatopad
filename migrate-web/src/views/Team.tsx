@@ -68,7 +68,7 @@ export function runbook(m: MigrationState, config: PageConfig): { steps: Runbook
   ];
   const base = `--migration ${config.migration} --safe ${ARC_OWNER_SAFE} --portal ${ARC_PORTAL} --migration-deploy-tx ${config.deployTx ?? "<step 3 hash>"}`;
   let next: string;
-  if (m.phase === PHASE.Created) next = `npx tsx src/plan-step10.ts --preflight ${base}\nnpx tsx src/open-check.ts ${base} --snapshot proofs.json --uri <exact URI> --plan plan.json --tx proposed.json\n# before deposits open (R9-03, R9-05): dry-run steps 5 to 9 end to end on a fork, build-launch included, with a placeholder name, ticker and payout wallet in the rehearsal's plan: npm run rehearse:live (build-launch's own build mode needs a Withdrawn migration)`;
+  if (m.phase === PHASE.Created) next = `npx tsx src/plan-step10.ts --preflight ${base}\n# HH1: open-check prints the plan's Fee line; this page says ${config.feeBps === 0n ? "WAIVED (0 bps)" : `${config.feeBps} bps`}. After every page build: (cd migrate-web && npm run check:fee -- --plan plan.json)\nnpx tsx src/open-check.ts ${base} --snapshot proofs.json --uri <exact URI> --plan plan.json --tx proposed.json\n# before deposits open (R9-03, R9-05): dry-run steps 5 to 9 end to end on a fork, build-launch included, with a placeholder name, ticker and payout wallet in the rehearsal's plan: npm run rehearse:live (build-launch's own build mode needs a Withdrawn migration)`;
   else if (m.phase === PHASE.Open && m.now < m.depositEnd) next = `# deposits close ${utc(m.depositEnd)}; ${deadline}. Then:\nnpx tsx src/plan-step10.ts --preflight ${base}\nnpx tsx src/bundle-sell.ts ${base} --plan plan.json --builder-json batch.json --json batch-full.json`;
   else if (m.phase === PHASE.Open) next = `# ${deadline}\nnpx tsx src/plan-step10.ts --preflight ${base}\nnpx tsx src/bundle-sell.ts ${base} --plan plan.json --builder-json batch.json --flat-json batch.flat.json --json batch-full.json\n# each other signer, on the flat file (a builder export needs --safe-tx-gas <the printed safeTxGas>): npx tsx src/bundle-sell.ts ${base} --plan plan.json --verify-tx batch.flat.json`;
   else if (m.phase === PHASE.Withdrawn) next = [
@@ -179,10 +179,13 @@ export function Team({ config, read }: { config: PageConfig; read: PublicClient 
               Phase: <span data-testid="team-phase">{PHASES[m.phase]}</span>
             </h2>
             <p className="muted">Read at block {m.block.toString()}, chain time {utc(m.now)}</p>
+            {/* HH1 page audit round 1, L-1: the fee is a build setting, not on chain, so it is not listed with the immutables. */}
+            <h3>Fee (build setting VITE_FEE_BPS, not on chain)</h3>
+            <p data-testid="team-fee">{teamFeeText(config.feeBps)}</p>
+            <p className="muted">It must equal plan.json's feeBps and open-check's Fee line. After every build: npm run check:fee -- --plan plan.json (in migrate-web) refuses a build that differs.</p>
             <h3>Immutables</h3>
             <dl className="grid">
               <dt>Migration</dt><dd className="mono">{config.migration}</dd>
-              <dt>Fee</dt><dd data-testid="team-fee">{teamFeeText(config.feeBps)}</dd>
               <dt>owner</dt><dd className="mono">{m.owner} {m.owner === ARC_OWNER_SAFE ? "(the pinned Safe)" : "(NOT the pinned Safe)"}</dd>
               <dt>portal</dt><dd className="mono">{m.portal} {m.portal === ARC_PORTAL ? "(the pinned Portal)" : "(NOT the pinned Portal)"}</dd>
               <dt>oldToken</dt><dd className="mono">{m.oldToken} ({m.old.symbol})</dd>

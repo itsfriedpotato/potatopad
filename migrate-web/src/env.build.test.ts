@@ -31,3 +31,19 @@ test("R9-12: a VITE_ variable the page doesn't name never reaches the built page
     else process.env.VITE_UNUSED_SECRET = had;
   }
 }, 180_000);
+
+test("HH1 page audit round 1, M-1: the build stamps VITE_FEE_BPS into index.html, where check:fee reads it", async () => {
+  const had = process.env.VITE_FEE_BPS;
+  process.env.VITE_FEE_BPS = "375";
+  try {
+    const outDir = mkdtempSync(join(tmpdir(), "migrate-web-fee-"));
+    await build({ root, configFile: join(root, "vite.config.ts"), mode: "production", logLevel: "silent", build: { outDir, emptyOutDir: true } });
+    const { builtFeeBps, checkPageFee } = await import("./lib/fee-check");
+    const htmlText = readFileSync(join(outDir, "index.html"), "utf8");
+    expect(builtFeeBps(htmlText)).toBe(375n);
+    expect(() => checkPageFee(htmlText, JSON.stringify({ feeBps: 250 }))).toThrow(/PAGE_FEE_NOT_PLAN/);
+  } finally {
+    if (had === undefined) delete process.env.VITE_FEE_BPS;
+    else process.env.VITE_FEE_BPS = had;
+  }
+}, 180_000);
