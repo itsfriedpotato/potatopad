@@ -12,6 +12,7 @@
  *
  *   ARC_RPC_URL=... npx tsx scripts/prove-sell-floor.ts
  */
+import { withAnnouncedFee } from "./announced-fee.js";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -70,7 +71,7 @@ async function main() {
   writeFileSync(planFile, JSON.stringify({ allowedModules: await readModules(client, SAFE), feeBps: 250, feeWallet: "0x00000000000000000000000000000000000fee01" }));
   const run = (args: string[], env: Record<string, string> = { ARC_RPC_URL: rpc }) => {
     const full = args.includes("--safe") && !args.includes("--rehearsal") && !args.includes("--plan") ? [...args, "--plan", planFile] : args;
-    const r = spawnSync(process.execPath, [...TSX_NODE, "src/sell-floor.ts", ...full], { cwd: root, env: { ...process.env, ...env }, encoding: "utf8" });
+    const r = spawnSync(process.execPath, [...TSX_NODE, "src/sell-floor.ts", ...withAnnouncedFee("sell-floor", full)], { cwd: root, env: { ...process.env, ...env }, encoding: "utf8" });
     assert(!(r.stdout + r.stderr).includes(upstream), "the upstream URL reached the output");
     return r;
   };

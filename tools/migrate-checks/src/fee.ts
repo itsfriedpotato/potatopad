@@ -16,7 +16,7 @@ import { getAddress, isAddress, type Address, type Hex } from "viem";
 export const MAX_FEE_BPS = 500n;
 const BPS_DENOMINATOR = 10_000n;
 
-export type FeeCode = "FEE_NOT_STATED" | "FEE_ABOVE_CAP" | "FEE_INVALID" | "FEE_WAIVED_BUT_STATED" | "FEE_WAIVED" | "FEE_WALLET" | "FEE_WAIVED_USDC_OUT";
+export type FeeCode = "FEE_NOT_STATED" | "FEE_ABOVE_CAP" | "FEE_INVALID" | "FEE_WAIVED_BUT_STATED" | "FEE_WAIVED" | "FEE_WALLET" | "FEE_WAIVED_USDC_OUT" | "FEE_NOT_ANNOUNCED" | "FEE_CHANGED";
 
 export class FeeRefused extends Error {
   constructor(
@@ -130,14 +130,54 @@ const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a
 type Position = { blockNumber: bigint; transactionIndex: number };
 const before = (a: Position, b: Position) => a.blockNumber < b.blockNumber || (a.blockNumber === b.blockNumber && a.transactionIndex < b.transactionIndex);
 
+/** One USDC transfer out of the Safe, stated by hand with --ack-usdc-out <transaction hash>:<raw amount>. */
+export interface StatedOut {
+  transactionHash: Hex;
+  amount: bigint;
+}
+
+export function parseUsdcOutAck(text: string): StatedOut {
+  const m = /^(0x[0-9a-fA-F]{64}):(0|[1-9]\d*)$/.exec(text.trim());
+  if (!m) throw new FeeRefused("FEE_WAIVED_USDC_OUT", `--ack-usdc-out ${JSON.stringify(text)} must be <transaction hash>:<raw USDC>, one per transfer`);
+  return { transactionHash: m[1].toLowerCase() as Hex, amount: BigInt(m[2]) };
+}
+
 /**
  * HH1, a waived fee: no USDC Transfer may leave the Safe from the sale's own transaction (inclusive) until the launch (exclusive), so
- * every raw unit the sale paid is still there for the launch. Any one, of any size and to anyone, is FEE_WAIVED_USDC_OUT. Nothing states it away.
+ * every raw unit the sale paid is still there for the launch. Any one, of any size and to anyone, is FEE_WAIVED_USDC_OUT.
+ * Tools audit round 1, M-1: a transfer the signers know about can be stated, each exactly (its transaction and amount, every one of
+ * them, nothing stated that didn't happen), so the migration isn't stuck for good. A statement never lets the launch take less than
+ * the sale paid: checkWaivedSpend refuses that, with no flag, so a fee paid under a waived plan can't be stated away; the money has to be back.
  */
-export function checkNoUsdcOut(logs: readonly UsdcOutLog[], i: { safe: Address; usdc: Address; from: Position; until: Position }): void {
+export function checkNoUsdcOut(logs: readonly UsdcOutLog[], i: { safe: Address; usdc: Address; from: Position; until: Position; stated?: readonly StatedOut[] }): UsdcOutLog[] {
   const word = `0x${i.safe.slice(2).toLowerCase().padStart(64, "0")}`;
   const out = logs.filter((l) => getAddress(l.address) === getAddress(i.usdc) && l.topics[0]?.toLowerCase() === TRANSFER_TOPIC && l.topics[1]?.toLowerCase() === word && !before(l, i.from) && before(l, i.until));
-  if (out.length === 0) return;
-  const shown = out.slice(0, 3).map((l) => `${BigInt(l.data)} raw to ${getAddress(`0x${l.topics[2]!.slice(26)}`)} in ${l.transactionHash}`).join("; ");
-  throw new FeeRefused("FEE_WAIVED_USDC_OUT", `the fee is waived (feeBps 0), so all of the sale's USDC goes into the launch, but ${out.length} USDC transfer${out.length === 1 ? "" : "s"} left the Safe between the sale and the launch: ${shown}${out.length > 3 ? "; ..." : ""}. Find out why before anything is signed. If a fee was really paid, the plan must say so (feeBps above 0, feeWallet, feeTx)`);
+  const stated = [...(i.stated ?? [])];
+  const unstated: UsdcOutLog[] = [];
+  for (const l of out) {
+    const k = stated.findIndex((s) => s.transactionHash === l.transactionHash.toLowerCase() && s.amount === BigInt(l.data));
+    if (k === -1) unstated.push(l);
+    else stated.splice(k, 1);
+  }
+  if (stated.length > 0) throw new FeeRefused("FEE_WAIVED_USDC_OUT", `--ack-usdc-out states ${stated.map((s) => `${s.amount} raw in ${s.transactionHash}`).join("; ")}, and no such USDC transfer left the Safe between the sale and the launch. State only what happened, exactly`);
+  if (unstated.length === 0) return out;
+  const shown = unstated.slice(0, 3).map((l) => `${BigInt(l.data)} raw to ${getAddress(`0x${l.topics[2]!.slice(26)}`)} in ${l.transactionHash}`).join("; ");
+  throw new FeeRefused("FEE_WAIVED_USDC_OUT", `the fee is waived (feeBps 0), so all of the sale's USDC goes into the launch, but ${unstated.length} USDC transfer${unstated.length === 1 ? "" : "s"} left the Safe between the sale and the launch: ${shown}${unstated.length > 3 ? "; ..." : ""}. Find out why before anything is signed. The fee announced at step 3 can't change. If the signers sent it and know why, the Safe must hold the whole sale again (send it back), and each transfer is stated exactly with --ack-usdc-out <transaction hash>:<raw>`);
+}
+
+/** HH1 with a waived fee (tools audit round 1, M-1 and L-1): the launch spends at least every raw unit the sale paid. No dust, no flag. */
+export function checkWaivedSpend(spent: bigint, proceeds: bigint): void {
+  if (spent < proceeds) throw new FeeRefused("FEE_WAIVED_USDC_OUT", `the fee is waived (feeBps 0), so the launch must take all ${proceeds} raw USDC the sale paid, and it takes ${spent}: ${proceeds - spent} short. Some of the sale's money has left the Safe. Nothing states this away: the Safe must hold it again`);
+}
+
+/**
+ * Tools audit round 1, M-2: the fee is set before openDeposits and announced at step 4 (HH1), and a plan edited later must not change
+ * it. Every signing tool after step 3 takes --announced-fee-bps, the figure holders were told, typed from the announcement and not
+ * from plan.json, and refuses a plan whose feeBps differs.
+ */
+export function checkAnnouncedFee(planBps: bigint, text: string | undefined): bigint {
+  if (text === undefined || text.trim() === "") throw new FeeRefused("FEE_NOT_ANNOUNCED", `--announced-fee-bps is required: the fee holders were told at step 4, in basis points, from the announcement (not from plan.json). open-check printed it at step 3. The plan says ${planBps}`);
+  const announced = feeBpsFromText(text, "--announced-fee-bps");
+  if (announced !== planBps) throw new FeeRefused("FEE_CHANGED", `the plan's feeBps is ${planBps} (${planBps === 0n ? "waived" : feePercent(planBps)}), and holders were told ${announced} (${announced === 0n ? "waived" : feePercent(announced)}). The fee is locked from openDeposits (HH1): fix the plan, not the announcement`);
+  return announced;
 }

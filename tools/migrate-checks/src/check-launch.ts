@@ -39,7 +39,7 @@ import { execThroughSafe, ForkFailed, measureThroughSafe, startFork, stopFork } 
 import { safeMessage, withRetry } from "./lib.js";
 import { openingBuyCurve } from "./launch-curve.js";
 import { approveSpend, checkApproveCall, checkFeeCall, checkFeeTransfer, checkLaunchSimulation, checkLaunchSymbol, checkLaunchTerms, checkUsdcBeforeFee, decodeLaunchCall, feeTransferData, LaunchRefused, LaunchSimFailed, parseFeePlan, parsePlan, type FeePlan, type LaunchPlan, type LaunchStated } from "./check-launch-lib.js";
-import { FeeRefused, feeLine, feeOf, feePercent, requirePaidFee } from "./fee.js";
+import { checkAnnouncedFee, FeeRefused, feeLine, feeOf, feePercent, parseUsdcOutAck, requirePaidFee, type StatedOut } from "./fee.js";
 import { logsOf, readFeeSettled, readSale, readSymbolContext } from "./launch-reads.js";
 import { ARC_PORTAL, migrationProblem, migrationSummary } from "./migration-checks.js";
 import { modulesLines, ModulesRefused, requireStatedModules } from "./safe-modules.js";
@@ -71,7 +71,7 @@ async function main(): Promise<number> {
     const path = arg === "--json" ? process.argv[i + 1] : arg.startsWith("--json=") ? arg.slice("--json=".length) : undefined;
     if (path) rmSync(path, { force: true });
   });
-  const { values } = parseArgs({ options: { tx: { type: "string" }, approve: { type: "string" }, step7: { type: "string" }, "fee-expected": { type: "boolean" }, plan: { type: "string" }, block: { type: "string" }, "safe-tx-gas": { type: "string" }, "ack-old-symbol": { type: "boolean" }, "ack-usdc-left": { type: "string" }, "ack-usdc-vs-sale": { type: "string" }, "ack-sale-below-withdrawn": { type: "string" }, "ack-safe-supply-bps": { type: "string" }, json: { type: "string" } } });
+  const { values } = parseArgs({ options: { tx: { type: "string" }, approve: { type: "string" }, step7: { type: "string" }, "fee-expected": { type: "boolean" }, plan: { type: "string" }, block: { type: "string" }, "safe-tx-gas": { type: "string" }, "ack-old-symbol": { type: "boolean" }, "ack-usdc-left": { type: "string" }, "ack-usdc-vs-sale": { type: "string" }, "ack-sale-below-withdrawn": { type: "string" }, "ack-safe-supply-bps": { type: "string" }, json: { type: "string" }, "announced-fee-bps": { type: "string" }, "ack-usdc-out": { type: "string", multiple: true } } });
   const url = process.env.ARC_RPC_URL;
   if (!url) throw new Error("ARC_RPC_URL is not set, so nothing was checked. Do not sign");
   if (!values.plan) throw new Error("--plan is required");
@@ -93,6 +93,12 @@ async function main(): Promise<number> {
   const plan: FeePlan = step8 ? parsePlan(planText) : parseFeePlan(planText);
   // HH1: a waived fee has no step 7. Refused before anything is read.
   const paid = step8 ? null : requirePaidFee(plan);
+  // Tools audit round 1, M-2: the fee holders were told, typed from the announcement, must be the plan's.
+  checkAnnouncedFee(plan.feeBps, values["announced-fee-bps"]);
+  // Round 1, M-1: a waived fee's known USDC transfers out of the Safe, each stated exactly (the Safe must still hold the whole sale).
+  const statedOut: StatedOut[] = (values["ack-usdc-out"] ?? []).map(parseUsdcOutAck);
+  if (statedOut.length > 0 && (!step8 || plan.feeBps !== 0n)) throw new FeeRefused("FEE_WAIVED_USDC_OUT", "--ack-usdc-out states USDC that left the Safe under a waived fee (feeBps 0), at step 8 or 9 only. A paid fee is read from feeTx");
+  for (const o of statedOut) console.log(`STATED BY HAND: --ack-usdc-out ${o.transactionHash}:${o.amount}: that USDC left the Safe after the sale, and the Safe must hold the whole sale again. Be sure of it.`);
 
   const client = createPublicClient({ transport: http(url, { retryCount: 0, timeout: 60_000 }) }) as PublicClient;
   const chainId = await withRetry(() => client.getChainId());
@@ -180,7 +186,7 @@ async function main(): Promise<number> {
   const { oldSymbolStated } = checkLaunchSymbol(full.symbol, { ...(await readSymbolContext(client, oldToken, USDC, block)), name: full.name, ackOldSymbol: values["ack-old-symbol"] });
   if (oldSymbolStated) console.log(`STATED BY HAND: --ack-old-symbol. The owner's R9-05 fallback: the new token launches under the old token's own name ${JSON.stringify(full.name)} and symbol ${JSON.stringify(full.symbol)}, so holders see two tokens that read alike. Only LOOKS_LIKE_OLD was waived. An open question for M.`);
   if (values.approve !== undefined && ackSupply !== undefined) throw new Error("--ack-safe-supply-bps is about the launch, not the approval");
-  if (values.approve !== undefined) return approveMode(client, full, { chainId, block, head, safeNonce, url, sourcePool, oldToken, quoteToken, withdrawn, deposited, ackSold, stated, leftText, saleText, file: values.approve, json: values.json });
+  if (values.approve !== undefined) return approveMode(client, full, { chainId, block, head, safeNonce, url, sourcePool, oldToken, quoteToken, withdrawn, deposited, ackSold, stated, leftText, saleText, file: values.approve, json: values.json, statedOut });
 
   const tx = withStatedGas(parseSafeTxFile(readFileSync(values.tx!, "utf8"), { chainId, safe: plan.safe }), values["safe-tx-gas"]);
   const p = decodeLaunchCall(tx, { planPortal: plan.portal, migrationPortal, pin: ARC_PORTAL, usdc: USDC, safeNonce });
@@ -194,7 +200,7 @@ async function main(): Promise<number> {
   const sale = await readSale(client, plan, block, { sourcePool, oldToken, quoteToken, withdrawn, deposited, ackSold });
   const saleProceeds = sale.proceeds;
   // HH1: a paid fee is read from step 7's receipt; a waived one means no USDC left the Safe since the sale.
-  const feePaid = await readFeeSettled(client, plan, block, sale);
+  const feePaid = await readFeeSettled(client, plan, block, sale, statedOut);
 
   const curve = openingBuyCurve({ token, quote: USDC, priceUsd: priceUsed, decimals, seed, openingBuy: p.openingBuyQuote, buyTaxBps: p.buyTaxBps });
   const math = checkLaunchTerms(p, full, { safe: plan.safe, priceUsd: priceUsed, safeUsdc, allowance, seed, launchFee, termsHash, isQuoteSymbol, blockTimestamp: readBlock.timestamp, saleProceeds, curveTokensOut: curve.tokensOut, curveUnfilled: curve.unfilled }, stated);
@@ -291,10 +297,10 @@ function withStatedGas(tx: SafeTx, stated: string | undefined): SafeTx {
 }
 
 /** R9-10: step 8's approval. USDC.approve(the Portal, exactly what the launch will spend), checked, simulated, and its safeTxHash printed. */
-async function approveMode(client: PublicClient, plan: LaunchPlan, c: { chainId: number; block: bigint; head: { number: bigint }; safeNonce: bigint; url: string; sourcePool: Address; oldToken: Address; quoteToken: Address; withdrawn: bigint; deposited: bigint; ackSold?: bigint; stated: LaunchStated; leftText?: string; saleText?: string; file: string; json?: string }): Promise<number> {
+async function approveMode(client: PublicClient, plan: LaunchPlan, c: { chainId: number; block: bigint; head: { number: bigint }; safeNonce: bigint; url: string; sourcePool: Address; oldToken: Address; quoteToken: Address; withdrawn: bigint; deposited: bigint; ackSold?: bigint; stated: LaunchStated; leftText?: string; saleText?: string; file: string; json?: string; statedOut: StatedOut[] }): Promise<number> {
   const { block, safeNonce } = c;
   const sale = await readSale(client, plan, block, { sourcePool: c.sourcePool, oldToken: c.oldToken, quoteToken: c.quoteToken, withdrawn: c.withdrawn, deposited: c.deposited, ackSold: c.ackSold });
-  await readFeeSettled(client, plan, block, sale);
+  await readFeeSettled(client, plan, block, sale, c.statedOut);
   const safeUsdc = await withRetry(() => client.readContract({ address: USDC, abi: ERC20, functionName: "balanceOf", args: [plan.safe], blockNumber: block }));
   const { spend, saleAfterFee, saleDifference } = approveSpend({ safeUsdc, usdcLeft: c.stated.usdcLeft, saleProceeds: sale.proceeds, usdcVsSale: c.stated.usdcVsSale, feeBps: plan.feeBps });
   const tx = parseSafeTxFile(readFileSync(c.file, "utf8"), { chainId: c.chainId, safe: plan.safe });

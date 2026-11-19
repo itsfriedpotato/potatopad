@@ -5,6 +5,7 @@
  * this proof's own chain; the planner itself no longer looks anvil up on PATH).
  * prove:own-launch runs the same planner on an Arc fork, with chain 5042's pins and the real Portal 9 line.
  */
+import { withAnnouncedFee } from "./announced-fee.js";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -165,7 +166,7 @@ function plainAnvil(): string {
 const forkBinary = plainAnvil();
 function planner(rpc: string | undefined, args: string[], env: Record<string, string> = {}) {
   const full = args.includes("--preflight") || args.includes("--plan") ? args : [...args, "--plan", noModulesPlan];
-  const r = spawnSync(process.execPath, [...TSX_NODE, "src/plan-step10.ts", ...full], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc, ARC_ANVIL: forkBinary, ...env }, encoding: "utf8" });
+  const r = spawnSync(process.execPath, [...TSX_NODE, "src/plan-step10.ts", ...withAnnouncedFee("plan-step10", full)], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc, ARC_ANVIL: forkBinary, ...env }, encoding: "utf8" });
   if (rpc) assert(!(r.stdout + r.stderr).includes(rpc), "the RPC URL reached the output");
   return r;
 }
@@ -453,7 +454,7 @@ async function main() {
 
   // ---- HH1 (PRD v2.1): the plan's feeBps. 0 waives it: then no USDC may leave the Safe between the sale and the launch.
   {
-    const FW = "0x00000000000000000000000000000000000fee01";
+    const FW = getAddress("0x00000000000000000000000000000000000fee01");
     const planWith = (o: Record<string, unknown>, name: string) => {
       const path = join(tmp, `plan-hh1-${name}.json`);
       writeFileSync(path, JSON.stringify({ allowedModules: [], ...o }));

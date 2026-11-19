@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { getAddress, type Address, type Hex } from "viem";
-import { checkNoUsdcOut, FeeRefused, feeBpsFromJson, feeBpsFromText, feeLine, feeOf, feePercent, feeTermsOf, MAX_FEE_BPS, requirePaidFee, type UsdcOutLog } from "./fee.js";
+import { checkAnnouncedFee, checkNoUsdcOut, checkWaivedSpend, parseUsdcOutAck, FeeRefused, feeBpsFromJson, feeBpsFromText, feeLine, feeOf, feePercent, feeTermsOf, MAX_FEE_BPS, requirePaidFee, type UsdcOutLog } from "./fee.js";
 
 const a = (n: number) => getAddress(`0x${n.toString(16).padStart(40, "0")}`);
 const code = (c: string) => (e: unknown) => e instanceof FeeRefused && e.code === c;
@@ -96,4 +96,37 @@ test("HH1: a waived fee refuses any USDC Transfer out of the Safe from the sale'
   // Another token's Transfer, a Transfer into the Safe, and another event aren't USDC leaving the Safe.
   assert.doesNotThrow(() => checkNoUsdcOut([log(15n, 0, { address: a(0x999) }), log(15n, 0, { topics: [T, word(a(0xbad)), word(SAFE)] }), log(15n, 0, { topics: [`0x${"22".repeat(32)}`, word(SAFE), word(a(0xbad))] })], i));
   assert.throws(() => checkNoUsdcOut([log(15n, 0, { address: getAddress(USDC.toLowerCase()) })], i), code("FEE_WAIVED_USDC_OUT"));
+});
+
+test("tools audit round 1, M-1: a waived fee's known USDC transfers out can be stated, each exactly; anything unstated, or stated but absent, is refused", () => {
+  const word = (x: Address) => `0x${x.slice(2).toLowerCase().padStart(64, "0")}` as Hex;
+  const T = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef" as Hex;
+  const H1 = `0x${"11".repeat(32)}` as Hex;
+  const H2 = `0x${"22".repeat(32)}` as Hex;
+  const out = (h: Hex, amount: bigint): UsdcOutLog => ({ address: USDC, topics: [T, word(SAFE), word(a(0xbad))], data: `0x${amount.toString(16).padStart(64, "0")}`, blockNumber: 15n, transactionIndex: 0, transactionHash: h });
+  const i = { safe: SAFE, usdc: USDC, from: { blockNumber: 10n, transactionIndex: 0 }, until: { blockNumber: 20n, transactionIndex: 0 } };
+  assert.equal(checkNoUsdcOut([out(H1, 30n)], { ...i, stated: [{ transactionHash: H1, amount: 30n }] }).length, 1);
+  assert.throws(() => checkNoUsdcOut([out(H1, 30n)], { ...i, stated: [{ transactionHash: H1, amount: 29n }] }), code("FEE_WAIVED_USDC_OUT"), "the wrong amount");
+  assert.throws(() => checkNoUsdcOut([out(H1, 30n), out(H2, 1n)], { ...i, stated: [{ transactionHash: H1, amount: 30n }] }), code("FEE_WAIVED_USDC_OUT"), "one of two unstated");
+  assert.throws(() => checkNoUsdcOut([], { ...i, stated: [{ transactionHash: H1, amount: 30n }] }), /states 30 raw .* and no such USDC transfer/, "stated but absent");
+  assert.throws(() => checkNoUsdcOut([out(H1, 1n)], i), /send it back/, "the refusal says what to do, and not to relabel the fee (L-4)");
+  assert.doesNotMatch(String((() => { try { checkNoUsdcOut([out(H1, 1n)], i); } catch (e) { return (e as Error).message; } })()), /If a fee was really paid/);
+  assert.deepEqual(parseUsdcOutAck(`${H1.toUpperCase().replace("0X", "0x")}:30`), { transactionHash: H1, amount: 30n });
+  for (const bad of ["30", `${H1}:`, `${H1}:-1`, `${H1}:01`, `0x12:30`]) assert.throws(() => parseUsdcOutAck(bad), code("FEE_WAIVED_USDC_OUT"), bad);
+});
+
+test("tools audit round 1, M-1 and L-1: with the fee waived the launch spends at least every raw unit the sale paid", () => {
+  assert.doesNotThrow(() => checkWaivedSpend(1_000n, 1_000n));
+  assert.doesNotThrow(() => checkWaivedSpend(1_001n, 1_000n));
+  assert.throws(() => checkWaivedSpend(999n, 1_000n), code("FEE_WAIVED_USDC_OUT"));
+});
+
+test("tools audit round 1, M-2: the announced fee is required after step 3 and must equal the plan's", () => {
+  for (const b of [0n, 250n, 500n]) assert.equal(checkAnnouncedFee(b, b.toString()), b);
+  assert.throws(() => checkAnnouncedFee(250n, undefined), code("FEE_NOT_ANNOUNCED"));
+  assert.throws(() => checkAnnouncedFee(250n, " "), code("FEE_NOT_ANNOUNCED"));
+  assert.throws(() => checkAnnouncedFee(500n, "250"), code("FEE_CHANGED"));
+  assert.throws(() => checkAnnouncedFee(250n, "0"), code("FEE_CHANGED"));
+  assert.throws(() => checkAnnouncedFee(0n, "250"), code("FEE_CHANGED"));
+  assert.throws(() => checkAnnouncedFee(250n, "2.5"), code("FEE_INVALID"));
 });

@@ -3,6 +3,7 @@
  * learned here. It exists so the first real run is not also the first run.
  *   Prerequisite: `forge build` in contracts-migrate.
  */
+import { withAnnouncedFee } from "./announced-fee.js";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -85,7 +86,7 @@ async function main() {
   for (let i = 0; i < 5; i++) await send(pool, poolAbi, "sell", [(BigInt(i) + 1n) * 10n ** 18n]);
 
   const run = (script: string, args: string[], env: Record<string, string | undefined>) =>
-    spawnSync(process.execPath, [...TSX_NODE, `src/${script}.ts`, ...args], { cwd: root, env: { ...process.env, ...env }, encoding: "utf8" });
+    spawnSync(process.execPath, [...TSX_NODE, `src/${script}.ts`, ...withAnnouncedFee(script, args)], { cwd: root, env: { ...process.env, ...env }, encoding: "utf8" });
 
   // ---- G2 with the factory recognised as the shared one, and not
   const g2Args = ["--pool", pool, "--token", kairo, "--chunk", "3"];

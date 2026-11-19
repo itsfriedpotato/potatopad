@@ -10,7 +10,7 @@
  *  - dev lock: src/ArgusV6Portal.sol:518-521. The recipient gets only the liquid part, so the Safe's holdings wouldn't match the dev buy.
  *  - the Launched and OpeningBuy events: src/libraries/ArgusV6LaunchMath.sol:413, src/ArgusV6Portal.sol:522.
  */
-import { feeOf, feePercent, feeTermsOf } from "./fee.js";
+import { checkWaivedSpend, feeOf, feePercent, feeTermsOf } from "./fee.js";
 import { parseAllowedModules, repeatedJsonKey } from "./safe-modules.js";
 import { decodeFunctionData, encodeFunctionData, getAddress, isAddress, parseAbi, toEventSelector, type Address, type Hex } from "viem";
 import { LAUNCH_SELECTOR, LAUNCH_WITH_PERMIT_SELECTOR, SAFE_EXECUTION_FAILURE_TOPIC, SAFE_EXECUTION_SUCCESS_TOPIC, type LaunchLog } from "./own-launch.js";
@@ -348,6 +348,8 @@ export function checkLaunchTerms(p: LaunchParams, plan: LaunchPlan, r: LaunchRea
 
 /** The launch's spend against what the sale left after the plan's fee (HH1: all of it when the fee is waived): within dust, or exactly the stated difference. */
 function saleDifferenceFor(spent: bigint, saleProceeds: bigint, usdcVsSale: bigint | undefined, feeBps: bigint): { saleAfterFee: bigint; saleDifference: bigint } {
+  // Tools audit round 1, M-1 and L-1: a waived fee means the launch takes every raw unit the sale paid; no dust and no --ack-usdc-vs-sale below it.
+  if (feeBps === 0n) checkWaivedSpend(spent, saleProceeds);
   const saleAfterFee = saleProceeds - feeOf(saleProceeds, feeBps);
   const feeText = feeBps === 0n ? "with the fee waived (feeBps 0)" : `after the ${feePercent(feeBps)} fee (${feeBps} bps)`;
   const saleDifference = spent - saleAfterFee;

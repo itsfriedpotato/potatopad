@@ -41,7 +41,7 @@ import { readPoolState } from "./pool-state.js";
 import { migrationProblem, migrationSummary } from "./migration-checks.js";
 import { modulesLines, ModulesRefused, requireStatedModules } from "./safe-modules.js";
 import { planFromFile } from "./plan-modules.js";
-import { FeeRefused, feeLine } from "./fee.js";
+import { checkAnnouncedFee, FeeRefused, feeLine } from "./fee.js";
 import { BUNDLE_ROUTER, bundleCall, BundleRefused, BundleSimFailed, checkAtomic, checkBundleIsSale, checkDeadlineSeconds, checkGivenTerms, checkMultiSend, checkSafeTxGas, checkSaleEnd, decodeGivenSale, DEFAULT_DEADLINE_SECONDS, MAX_HEAD_AGE_SECONDS, parseGivenBundle, saleLegs, statedSafeTxGas } from "./bundle-sell-lib.js";
 import { computeFloor, FloorRefused } from "./sell-floor-lib.js";
 
@@ -89,6 +89,7 @@ async function main(): Promise<number> {
       recipient: { type: "string" },
       json: { type: "string" },
       plan: { type: "string" },
+      "announced-fee-bps": { type: "string" },
     },
   });
   const url = process.env.ARC_RPC_URL;
@@ -117,7 +118,9 @@ async function main(): Promise<number> {
   } else if (values.safe || values.migration || values.portal || values["migration-deploy-tx"]) throw new Error("--safe, --migration, --portal and --migration-deploy-tx don't apply to --rehearsal");
   // Read after the input checks above, so a missing or malformed flag is exit 1 before the plan is asked for.
   // HH1: a plan states feeBps in every mode that has one; the sale's own output prints it.
-  const planRead = rehearsal ? null : planFromFile(values.plan);
+  // Tools audit round 1, L-3: the command line's roles can't be the fee wallet either. M-2: the announced fee.
+  const planRead = rehearsal ? null : planFromFile(values.plan, ["safe", "migration", "portal"].flatMap((k) => (values[k as "safe"] && isAddress(values[k as "safe"]!, { strict: true }) ? [[`--${k}`, getAddress(values[k as "safe"]!)] as const] : [])));
+  if (planRead) checkAnnouncedFee(planRead.fee.feeBps, values["announced-fee-bps"]);
   const allowedModules = planRead?.allowedModules ?? [];
   const pool = POOL;
   const named = rehearsal ? values.recipient : values.safe;

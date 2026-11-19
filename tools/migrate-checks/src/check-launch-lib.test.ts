@@ -332,8 +332,10 @@ test("HH1: the launch is held to the sale less the plan's fee: all of it when wa
   const p = (spend: bigint) => params({ openingBuyQuote: spend - 10n });
   // Waived: the whole 1,000 USDC goes in; a launch built as if 2.5% had been taken leaves 25 USDC of the sale behind.
   assert.equal(checkLaunchTerms(p(sale), at(0n), r(sale)).saleAfterFee, sale);
-  assert.throws(() => checkLaunchTerms(p(975n * M), at(0n), r(975n * M)), code("USDC_NOT_FROM_SALE"));
-  assert.throws(() => checkLaunchTerms(p(975n * M), at(0n), r(975n * M)), /with the fee waived/);
+  // Tools audit round 1, M-1 and L-1: waived, the launch takes every raw unit; one short is refused, with no dust and no statement.
+  assert.throws(() => checkLaunchTerms(p(975n * M), at(0n), r(975n * M)), code("FEE_WAIVED_USDC_OUT"));
+  assert.throws(() => checkLaunchTerms(p(sale - 1n), at(0n), r(sale - 1n)), code("FEE_WAIVED_USDC_OUT"));
+  assert.throws(() => checkLaunchTerms(p(sale - 1n), at(0n), r(sale - 1n), { usdcVsSale: -1n }), code("FEE_WAIVED_USDC_OUT"));
   // 250 bps: 975 USDC; 500 bps: 950 USDC. Each refuses the others' spend.
   assert.doesNotThrow(() => checkLaunchTerms(p(975n * M), at(250n), r(975n * M)));
   assert.throws(() => checkLaunchTerms(p(sale), at(250n), r(sale)), code("USDC_NOT_FROM_SALE"));
@@ -341,7 +343,7 @@ test("HH1: the launch is held to the sale less the plan's fee: all of it when wa
   assert.throws(() => checkLaunchTerms(p(975n * M), at(500n), r(975n * M)), code("USDC_NOT_FROM_SALE"));
   // The approval's spend follows the same rule.
   assert.equal(lib.approveSpend({ safeUsdc: sale, saleProceeds: sale, feeBps: 0n }).spend, sale);
-  assert.throws(() => lib.approveSpend({ safeUsdc: 975n * M, saleProceeds: sale, feeBps: 0n }), code("USDC_NOT_FROM_SALE"));
+  assert.throws(() => lib.approveSpend({ safeUsdc: 975n * M, saleProceeds: sale, feeBps: 0n }), code("FEE_WAIVED_USDC_OUT"));
   assert.equal(lib.approveSpend({ safeUsdc: 950n * M, saleProceeds: sale, feeBps: 500n }).spend, 950n * M);
 });
 

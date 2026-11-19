@@ -390,6 +390,37 @@ async function main() {
     }
   });
 
+  await scenario("HH1-6 (tools audit round 1, M-2) the fee announced at step 4 is required after step 3, and a plan edited to another fee is refused", async () => {
+    const l = await launchFile();
+    refused(tool("check-launch", ["--tx", l.file, "--plan", write(planObject())], { noAnnounce: true }), "FEE_NOT_ANNOUNCED", "check-launch --tx without --announced-fee-bps");
+    refused(tool("check-launch", ["--fee-expected", "--plan", write(planObject({ feeBps: 500 })), "--announced-fee-bps", "250"]), "FEE_CHANGED", "step 7 on a plan edited from the announced 2.5% to 5%");
+    refused(tool("check-launch", ["--tx", l.file, "--plan", write(waivedPlan()), "--announced-fee-bps", "250"]), "FEE_CHANGED", "a plan edited from the announced 2.5% to waived");
+    refused(tool("bundle-sell", bundleArgs(["--plan", write(planObject()), "--announced-fee-bps", "0"])), "FEE_CHANGED", "bundle-sell, announced waived, plan 2.5%");
+    refused(tool("bundle-sell", bundleArgs(["--plan", write(planObject())]), { noAnnounce: true }), "FEE_NOT_ANNOUNCED", "bundle-sell without it");
+  });
+
+  await scenario("HH1-7 (tools audit round 1, M-1) waived: a USDC transfer out after the sale is stated exactly and the Safe made whole, and only then does the launch pass", async () => {
+    const out = await pay(STRANGER, 5_000_000n);
+    const l = await launchFile(0n, true);
+    // Out, not stated: refused. Stated, but the launch takes 5 USDC less than the sale: refused, whatever else is stated.
+    refused(tool("check-launch", ["--tx", l.file, "--plan", write(waivedPlan())]), "FEE_WAIVED_USDC_OUT", "unstated");
+    refused(tool("check-launch", ["--tx", l.file, "--plan", write(waivedPlan()), "--ack-usdc-out", `${out}:5000000`, "--ack-usdc-vs-sale=-5000000"]), "FEE_WAIVED_USDC_OUT", "stated, not made whole");
+    refused(tool("check-launch", ["--tx", l.file, "--plan", write(waivedPlan()), "--ack-usdc-out", `${out}:4999999`]), "FEE_WAIVED_USDC_OUT", "stated with the wrong amount");
+    // A fee paid under a waived plan can't be stated away either: the money is gone.
+    // Made whole: the 5 USDC comes back, the launch is rebuilt for the whole sale, and with the transfer stated it passes, and step 9 plans.
+    await r.fundUsdc(safe, 5_000_000n);
+    const whole = await launchFile(0n, true);
+    refused(tool("check-launch", ["--tx", whole.file, "--plan", write(waivedPlan())]), "FEE_WAIVED_USDC_OUT", "made whole, the transfer still unstated");
+    const passed = tool("check-launch", ["--tx", whole.file, "--plan", write(waivedPlan()), "--ack-usdc-out", `${out}:5000000`]);
+    assert(passed.status === 0 && passed.stdout.includes(`STATED BY HAND: --ack-usdc-out ${out}:5000000`), `made whole and stated: exit ${passed.status}, ${passed.stderr.slice(0, 300)}`);
+    refused(tool("check-launch", ["--tx", whole.file, "--plan", write(planObject({ feeTx: out })), "--ack-usdc-out", `${out}:5000000`]), "FEE_", "--ack-usdc-out under a paid plan");
+    const landed = await r.safeCall(safe, plain(portal, whole.data, 0, 0n, whole.safeTxGas));
+    const step9 = async (extra: string[]) => tool("plan-step10", ["--migration", mig, "--new-token", whole.token, "--new-tokens-held", (await balance(whole.token, safe)).toString(), "--safe", safe, "--portal", portal, "--migration-deploy-tx", deployTx, "--sale-tx", sale.transactionHash, "--launch-tx", landed.transactionHash, "--plan", write(waivedPlan()), ...extra]);
+    refused(await step9([]), "FEE_WAIVED_USDC_OUT", "plan-step10, unstated");
+    const planned = await step9(["--ack-usdc-out", `${out}:5000000`]);
+    assert(planned.status === 0 && planned.stdout.includes("PLAN OK"), `plan-step10, stated: exit ${planned.status}, ${planned.stderr.slice(0, 300)}`);
+  });
+
   const failed = results.filter((x) => !x[1]);
   console.log(`\nprove:fee: ${results.length - failed.length} of ${results.length} passed.`);
   if (failed.length > 0) process.exitCode = 1;

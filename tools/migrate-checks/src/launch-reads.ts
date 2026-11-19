@@ -4,7 +4,7 @@
  */
 import { TransactionReceiptNotFoundError, getAddress, parseAbi, parseAbiItem, type Address, type Hex, type PublicClient } from "viem";
 import { checkFeeTransfer, LaunchRefused, type FeePlan } from "./check-launch-lib.js";
-import { checkNoUsdcOut, feeOf, type UsdcOutLog } from "./fee.js";
+import { checkNoUsdcOut, feeOf, type StatedOut, type UsdcOutLog } from "./fee.js";
 import { withRetry } from "./lib.js";
 import { checkSale, checkUnsoldHeld, OwnLaunchRefused, type LaunchLog } from "./own-launch.js";
 import { QUOTE_SYMBOLS } from "./token-text.js";
@@ -74,14 +74,15 @@ export async function readUsdcOut(client: PublicClient, token: Address, safe: Ad
  * from step 7's own receipt, as before. A waived one (0) has no step 7: then no USDC Transfer may leave the Safe from the sale's
  * transaction through the read block (FEE_WAIVED_USDC_OUT). Returns the fee the launch is held to: feeOf(proceeds, feeBps).
  */
-export async function readFeeSettled(client: PublicClient, plan: Pick<FeePlan, "feeBps" | "feeTx" | "safe" | "feeWallet">, block: bigint, sale: { proceeds: bigint; blockNumber: bigint; transactionIndex: number }): Promise<bigint> {
+export async function readFeeSettled(client: PublicClient, plan: Pick<FeePlan, "feeBps" | "feeTx" | "safe" | "feeWallet">, block: bigint, sale: { proceeds: bigint; blockNumber: bigint; transactionIndex: number }, stated: readonly StatedOut[] = []): Promise<bigint> {
   const fee = feeOf(sale.proceeds, plan.feeBps);
   if (plan.feeBps > 0n) {
+    if (stated.length > 0) throw new LaunchRefused("FEE_NOT_PAID", "--ack-usdc-out is for a waived fee only; a paid fee is read from feeTx");
     await readFeePaid(client, plan, block, fee, sale);
     return fee;
   }
   const logs = await readUsdcOut(client, USDC, plan.safe, sale.blockNumber, block);
-  checkNoUsdcOut(logs, { safe: plan.safe, usdc: USDC, from: sale, until: { blockNumber: block + 1n, transactionIndex: 0 } });
+  checkNoUsdcOut(logs, { safe: plan.safe, usdc: USDC, from: sale, until: { blockNumber: block + 1n, transactionIndex: 0 }, stated });
   return 0n;
 }
 

@@ -35,6 +35,7 @@
  * Safe's 30 USDC of protocol money stays where it is, and the tools are told so exactly (--ack-usdc-left), as on launch day.
  * Nothing is sent to ARC_RPC_URL but reads.
  */
+import { withAnnouncedFee } from "./announced-fee.js";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -153,7 +154,7 @@ async function main() {
     // round 2, L-3c: an assertion that couldn't fail is gone). The snapshot runs below do get ARC_RPC_URL, and are checked.
     // R9-18: the tools refuse a head over 60 s old, so an empty block is mined first: on Arc a block is never that far away.
     mineNow(rpcUrl);
-    return spawnSync(process.execPath, [...TSX_NODE, `src/${script}.ts`, ...args], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpcUrl }, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+    return spawnSync(process.execPath, [...TSX_NODE, `src/${script}.ts`, ...withAnnouncedFee(script, args)], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpcUrl }, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   };
   const passes = (r: SpawnSyncReturns<string>, line: RegExp, what: string) => {
     if (r.status !== 0 || !line.test(r.stdout)) {

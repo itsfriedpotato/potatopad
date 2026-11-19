@@ -7,6 +7,7 @@
  * The planner is pointed at this fork as if it were Arc. Everything is sent to the local fork, and ARC_RPC_URL only serves
  * reads to it. Prerequisite: `forge build` in contracts-migrate, and arc-anvil at ~/.arc-foundry/v0.8.0-2/bin (or ARC_ANVIL).
  */
+import { withAnnouncedFee } from "./announced-fee.js";
 import { feeOf } from "../src/fee.js";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -213,7 +214,7 @@ async function main() {
     const full = args.includes("--preflight") || args.includes("--plan") ? args : [...args, "--plan", planFile];
     // R9-18: the tools refuse a head over 60 s old; an empty block stamped now first (toNow), as Arc always has a recent one.
     await toNow();
-    const r = spawnSync(process.execPath, [...TSX_NODE, "src/plan-step10.ts", ...full], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
+    const r = spawnSync(process.execPath, [...TSX_NODE, "src/plan-step10.ts", ...withAnnouncedFee("plan-step10", full)], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
     assert(!(r.stdout + r.stderr).includes(upstream), "the upstream URL reached the output");
     return r;
   };

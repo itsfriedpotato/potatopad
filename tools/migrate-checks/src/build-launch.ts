@@ -33,7 +33,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { createPublicClient, formatUnits, getAddress, http, parseAbi, type Address, type Hex, type PublicClient } from "viem";
 import { approveData, approveSpend, checkLaunchSymbol, checkLaunchTerms, LaunchRefused, LaunchSimFailed, parsePlan } from "./check-launch-lib.js";
-import { FeeRefused, feeLine, feePercent } from "./fee.js";
+import { checkAnnouncedFee, FeeRefused, feeLine, feePercent, parseUsdcOutAck } from "./fee.js";
 import { ARC_HOOK_FACTORY, BuildRefused, flatTxJson, launchData, launchParamsFrom, mineLaunchSalts, minTokensOutFor, parseSalts, RUNBOOK_TAX_BPS, saltsJson, saltsMismatch, type SaltInputs, type SaltReads } from "./build-launch-lib.js";
 import { execThroughSafe, ForkFailed, measureThroughSafe, startFork, stopFork } from "./fork-sim.js";
 import { openingBuyCurve } from "./launch-curve.js";
@@ -92,13 +92,18 @@ async function main(): Promise<number> {
       if (path) rmSync(path, { force: true });
     });
   }
-  const { values } = parseArgs({ options: { "mine-salts": { type: "boolean" }, "cross-check-miner": { type: "boolean" }, "ack-old-symbol": { type: "boolean" }, plan: { type: "string" }, salts: { type: "string" }, out: { type: "string" }, "approve-json": { type: "string" }, "builder-json": { type: "string" }, nonce: { type: "string" }, block: { type: "string" }, "ack-usdc-left": { type: "string" }, "ack-usdc-vs-sale": { type: "string" }, "ack-sale-below-withdrawn": { type: "string" } } });
+  const { values } = parseArgs({ options: { "mine-salts": { type: "boolean" }, "cross-check-miner": { type: "boolean" }, "ack-old-symbol": { type: "boolean" }, plan: { type: "string" }, salts: { type: "string" }, out: { type: "string" }, "approve-json": { type: "string" }, "builder-json": { type: "string" }, nonce: { type: "string" }, block: { type: "string" }, "ack-usdc-left": { type: "string" }, "ack-usdc-vs-sale": { type: "string" }, "ack-sale-below-withdrawn": { type: "string" }, "announced-fee-bps": { type: "string" }, "ack-usdc-out": { type: "string", multiple: true } } });
   const url = process.env.ARC_RPC_URL;
   if (!url) throw new Error("ARC_RPC_URL is not set, so nothing was built");
   if (!values.plan || !values.out) throw new Error("--plan and --out are required");
   for (const name of ["block", "nonce", "ack-usdc-left", "ack-sale-below-withdrawn"] as const) if (values[name] !== undefined && !/^\d+$/.test(values[name]!)) throw new Error(`--${name} must be digits only`);
   if (values["ack-usdc-vs-sale"] !== undefined && !/^-?\d+$/.test(values["ack-usdc-vs-sale"])) throw new Error("--ack-usdc-vs-sale must be a whole signed number of raw USDC. Write a negative one as --ack-usdc-vs-sale=-5");
   const plan = parsePlan(readFileSync(values.plan, "utf8"));
+  // Tools audit round 1, M-2 (the build only: salts can be mined before anything is announced) and M-1, as check-launch.
+  if (!values["mine-salts"]) checkAnnouncedFee(plan.feeBps, values["announced-fee-bps"]);
+  const statedOut = (values["ack-usdc-out"] ?? []).map(parseUsdcOutAck);
+  if (statedOut.length > 0 && (values["mine-salts"] || plan.feeBps !== 0n)) throw new FeeRefused("FEE_WAIVED_USDC_OUT", "--ack-usdc-out states USDC that left the Safe under a waived fee (feeBps 0), at step 8 or 9 only. A paid fee is read from feeTx");
+  for (const o of statedOut) console.log(`STATED BY HAND: --ack-usdc-out ${o.transactionHash}:${o.amount}: that USDC left the Safe after the sale, and the Safe must hold the whole sale again. Be sure of it.`);
 
   const client = createPublicClient({ transport: http(url, { retryCount: 0, timeout: 60_000 }) }) as PublicClient;
   const chainId = await withRetry(() => client.getChainId());
@@ -159,7 +164,7 @@ async function main(): Promise<number> {
   const usdcVsSale = values["ack-usdc-vs-sale"] === undefined ? undefined : BigInt(values["ack-usdc-vs-sale"]);
   const sale = await readSale(client, plan, block, { sourcePool, oldToken, quoteToken, withdrawn, deposited, ackSold });
   // HH1: a paid fee from step 7's receipt; a waived one, no USDC out of the Safe since the sale.
-  await readFeeSettled(client, plan, block, sale);
+  await readFeeSettled(client, plan, block, sale, statedOut);
 
   const [terms, safeUsdc, allowance, registry] = await Promise.all([
     withRetry(() => client.readContract({ address: ARC_PORTAL, abi: PORTAL, functionName: "previewTerms", args: [USDC, RUNBOOK_TAX_BPS, RUNBOOK_TAX_BPS, plan.alloc as unknown as readonly [number, number, number, number]], blockNumber: block })),

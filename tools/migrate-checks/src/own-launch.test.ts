@@ -269,8 +269,9 @@ test("the launch must spend what the sale left after the plan's fee (250 bps her
 test("HH1: the launch must spend what the sale left after the plan's fee: all of it when waived, 95% at the 500 bps cap", () => {
   // Waived: the whole 40,000 USDC goes in; a launch that spent 2.5% less (as if a fee had been taken) is short by 1,000 USDC.
   assert.equal(checkDevBuySpend(40_000_000_000n, 40_000_000_000n, undefined, 0n), 0n);
-  assert.equal(checkDevBuySpend(40_000_000_000n, 39_999_000_000n, undefined, 0n), 1_000_000n);
-  assert.throws(() => checkDevBuySpend(40_000_000_000n, 39_000_000_000n, undefined, 0n), /DEV_BUY_SHORT.*fee waived/);
+  // Tools audit round 1, M-1: waived, one raw unit short is refused, and --ack-dev-buy-short can't state it.
+  assert.throws(() => checkDevBuySpend(40_000_000_000n, 39_999_999_999n, undefined, 0n), /FEE_WAIVED_USDC_OUT/);
+  assert.throws(() => checkDevBuySpend(40_000_000_000n, 39_000_000_000n, 1_000_000_000n, 0n), /FEE_WAIVED_USDC_OUT/);
   // 500 bps: 38,000 USDC goes in.
   assert.equal(checkDevBuySpend(40_000_000_000n, 38_000_000_000n, undefined, 500n), 0n);
   assert.throws(() => checkDevBuySpend(40_000_000_000n, 37_998_999_999n, undefined, 500n), /DEV_BUY_SHORT/);

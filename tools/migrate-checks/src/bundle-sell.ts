@@ -26,7 +26,7 @@ import { safeMessage, withRetry } from "./lib.js";
 import { migrationProblem, migrationSummary } from "./migration-checks.js";
 import { modulesLines, ModulesRefused, requireStatedModules } from "./safe-modules.js";
 import { planFromFile } from "./plan-modules.js";
-import { FeeRefused, feeLine, feeOf, feePercent } from "./fee.js";
+import { checkAnnouncedFee, FeeRefused, feeLine, feeOf, feePercent } from "./fee.js";
 import { decodeMultiSendLegs } from "./own-launch.js";
 import { readPoolState } from "./pool-state.js";
 import { callOnlyForVersion, readSafeTxHash, SAFE_ABI, safeExecutionOutcome, safeTxGasFromMeasured, SafeTxGasRefused, txBuilderJson } from "./safe-tx.js";
@@ -57,12 +57,13 @@ async function main(): Promise<number> {
     if (path) rmSync(path, { force: true });
   });
   refuseFloorFlags(process.argv.slice(2));
-  const { values } = parseArgs({ options: { migration: { type: "string" }, safe: { type: "string" }, portal: { type: "string" }, "migration-deploy-tx": { type: "string" }, block: { type: "string" }, "floor-bps": { type: "string" }, "deadline-seconds": { type: "string" }, "multi-send": { type: "string" }, "ack-safe-kairo": { type: "string" }, "ack-batch-sells-less": { type: "string" }, "builder-json": { type: "string" }, "flat-json": { type: "string" }, "verify-tx": { type: "string" }, "safe-tx-gas": { type: "string" }, json: { type: "string" }, plan: { type: "string" } } });
+  const { values } = parseArgs({ options: { migration: { type: "string" }, safe: { type: "string" }, portal: { type: "string" }, "migration-deploy-tx": { type: "string" }, block: { type: "string" }, "floor-bps": { type: "string" }, "deadline-seconds": { type: "string" }, "multi-send": { type: "string" }, "ack-safe-kairo": { type: "string" }, "ack-batch-sells-less": { type: "string" }, "builder-json": { type: "string" }, "flat-json": { type: "string" }, "verify-tx": { type: "string" }, "safe-tx-gas": { type: "string" }, json: { type: "string" }, plan: { type: "string" }, "announced-fee-bps": { type: "string" } } });
   const url = process.env.ARC_RPC_URL;
   if (!url) throw new Error("ARC_RPC_URL is not set, so nothing was checked. Do not sign");
   for (const name of ["migration", "safe", "portal"] as const) if (!values[name] || !isAddress(values[name]!, { strict: true })) throw new Error(`--${name} must be an address, with a valid checksum if it's mixed case`);
   // DD3 and HH1: the plan's allowedModules and its feeBps (the fee step 7 takes, which this batch's dev-buy projection allows for).
   const { allowedModules, fee } = planFromFile(values.plan, [["--safe", getAddress(values.safe!)], ["--migration", getAddress(values.migration!)], ["--portal", getAddress(values.portal!)]]);
+  checkAnnouncedFee(fee.feeBps, values["announced-fee-bps"]); // tools audit round 1, M-2
   if (values["multi-send"] !== undefined && !isAddress(values["multi-send"], { strict: true })) throw new Error("--multi-send must be an address, with a valid checksum if it's mixed case");
   if (!values["migration-deploy-tx"] || !/^0x[0-9a-fA-F]{64}$/.test(values["migration-deploy-tx"])) throw new Error("--migration-deploy-tx must be the migration's deployment transaction hash, recorded at runbook step 3");
   for (const name of ["block", "floor-bps", "deadline-seconds", "ack-safe-kairo", "ack-batch-sells-less", "safe-tx-gas"] as const) if (values[name] !== undefined && !/^\d+$/.test(values[name]!)) throw new Error(`--${name} must be digits only`);

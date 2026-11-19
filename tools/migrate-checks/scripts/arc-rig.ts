@@ -12,6 +12,7 @@
  * real Safe's live modules, read at the fork block, unless the call passes its own --plan or { noPlan: true }; it prints that it did.
  * Prerequisite: `forge build` in contracts-migrate, and arc-anvil at ~/.arc-foundry/v0.8.0-2/bin (or ARC_ANVIL).
  */
+import { withAnnouncedFee } from "./announced-fee.js";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -167,11 +168,13 @@ export async function startRig() {
   };
   /** Runs a tool against this fork as if it were Arc. Fails the proof if the upstream URL reaches its output. Adds the rig's --plan (DD3) where it's due. */
   const SAFE_TX_TOOLS = new Set(["open-check", "bundle-sell", "plan-step10", "sell-floor"]);
-  const tool = (script: string, args: string[], o: { noPlan?: boolean } = {}) => {
+  const tool = (script: string, args: string[], o: { noPlan?: boolean; noAnnounce?: boolean } = {}) => {
     // R9-18: the tools refuse a head over 60 s old. A proof's last block may be older than that, so a fresh empty one is mined first.
     mineNow(rpcUrl);
     const needsPlan = SAFE_TX_TOOLS.has(script) && !args.includes("--plan") && !args.includes("--preflight") && !args.includes("--rehearsal") && !o.noPlan;
-    const full = needsPlan ? [...args, "--plan", planFile] : args;
+    const planned = needsPlan ? [...args, "--plan", planFile] : args;
+    // Tools audit round 1, M-2: the announced fee, as the plan in use states it, unless the case is about leaving it out.
+    const full = o.noAnnounce ? planned : withAnnouncedFee(script, planned);
     const r = spawnSync(process.execPath, [...TSX_NODE, `src/${script}.ts`, ...full], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpcUrl }, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
     assert(!(r.stdout + r.stderr).includes(upstream), "the upstream URL reached the output");
     return r;

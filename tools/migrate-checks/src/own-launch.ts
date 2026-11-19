@@ -23,7 +23,7 @@
  *  - A Safe transaction with a nonzero safeTxGas can fail inside while the outer transaction succeeds, so a receipt's
  *    status alone isn't enough: `ExecutionFailure` is refused separately.
  */
-import { feeOf, feePercent } from "./fee.js";
+import { checkWaivedSpend, feeOf, feePercent } from "./fee.js";
 import { decodeEventLog, decodeFunctionData, encodeAbiParameters, getAddress, keccak256, parseAbi, toEventSelector, toFunctionSelector, type Address, type Hex } from "viem";
 import { PlanRefused } from "./step10-plan.js";
 
@@ -387,6 +387,8 @@ export const DEV_BUY_DUST_RAW = 1_000_000n;
 
 /** Returns how far the launch's spend is below what the sale left after the plan's fee (src/fee.ts). More than dust stops the plan until stated exactly. */
 export function checkDevBuySpend(proceeds: bigint, spent: bigint, ack: bigint | undefined, feeBps: bigint): bigint {
+  // Tools audit round 1, M-1: with the fee waived the launch took all of the sale, or nothing is planned. No dust, no --ack-dev-buy-short.
+  if (feeBps === 0n) checkWaivedSpend(spent, proceeds);
   const expected = proceeds - feeOf(proceeds, feeBps);
   const feeText = feeBps === 0n ? "with the fee waived (feeBps 0)" : `after the ${feePercent(feeBps)} fee (${feeBps} bps)`;
   const short = expected > spent ? expected - spent : 0n;
