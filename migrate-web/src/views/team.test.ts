@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { getAddress } from "viem";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { runbook, SafeOwners, teamFeeText } from "./Team";
+import { ANNOUNCED_PLACEHOLDER, runbook, SafeOwners, teamFeeText } from "./Team";
 import type { MigrationState } from "../lib/reads";
 
 const m = (o: Partial<MigrationState>): MigrationState => ({ block: 1n, now: 1_000n, chainId: 5042, phase: 0, owner: getAddress("0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB"), portal: getAddress("0x4B3E00D773BF865804acDb956aFB5993285d50EB"), oldToken: getAddress("0x3EAd4E80e9e5bC0e01682D7Ee74C4881b040D3EA"), quoteToken: getAddress("0x3600000000000000000000000000000000000000"), sourcePool: getAddress("0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db"), poolManager: getAddress("0x8366a39CC670B4001A1121B8F6A443A643e40951"), newToken: "0x0000000000000000000000000000000000000000", depositDuration: 1n, claimDuration: 1n, cancelGrace: 1n, latePenaltyBps: 2500, merkleRoot: `0x${"0".repeat(64)}`, snapshotBlock: 0n, snapshotUri: "", depositEnd: 0n, claimStart: 0n, burnAt: 0n, rateWad: 0n, totalDeposited: 0n, withdrawnAmount: 0n, newTokenDeposited: 0n, outstanding: 0n, totalClaimed: 0n, totalRefunded: 0n, totalLateDeposited: 0n, totalLatePaid: 0n, totalPenaltyHeld: 0n, old: { symbol: "KAIRO", decimals: 18 }, fresh: null, ...o });
@@ -126,14 +126,21 @@ test("HH1: /team shows the fee, and with the fee waived its Withdrawn commands h
   expect(teamFeeText(0n)).toMatch(/^WAIVED \(0 bps\): no step 7/);
 });
 
-test("tools audit round 1, M-2: /team's signing commands after step 3 carry --announced-fee-bps from VITE_FEE_BPS; the preflight and the salts don't", () => {
+test("tools audit round 1, M-2, and page audit round 2, M-1: /team's signing commands after step 3 carry --announced-fee-bps as a placeholder from the announcement, never this page's figure", () => {
   const paid = runbook(m({ phase: 2 }), config).next.split("\n");
-  for (const l of paid.filter((x) => /^npx tsx src\/(check-launch|plan-step10)\.ts/.test(x))) expect(l).toMatch(/ --announced-fee-bps 250$/);
-  expect(paid.find((x) => x.includes("build-launch.ts --plan plan.json --salts"))).toMatch(/ --announced-fee-bps 250$/);
+  const signing = paid.filter((x) => /^npx tsx src\/(check-launch|plan-step10)\.ts/.test(x));
+  expect(signing.length).toBeGreaterThan(3);
+  for (const l of signing) expect(l.endsWith(` --announced-fee-bps ${ANNOUNCED_PLACEHOLDER}`)).toBe(true);
+  expect(paid.join("\n")).not.toMatch(/--announced-fee-bps \d/);
+  expect(paid.find((x) => x.includes("build-launch.ts --plan plan.json --salts"))!.endsWith(ANNOUNCED_PLACEHOLDER)).toBe(true);
   expect(paid.find((x) => x.includes("--mine-salts"))).not.toMatch(/announced/);
-  const waived = runbook(m({ phase: 2 }), { ...config, feeBps: 0n }).next;
-  expect(waived).toMatch(/check-launch\.ts --tx launch\.json .* --announced-fee-bps 0/);
-  const open = runbook(m({ phase: 1, depositEnd: 500n }), config).next.split("\n");
-  expect(open.find((x) => x.includes("bundle-sell.ts"))).toMatch(/ --announced-fee-bps 250$/);
+  expect(paid.find((x) => x.startsWith(`# ${ANNOUNCED_PLACEHOLDER}`))).toMatch(/Do not copy it from this page or from plan\.json/);
+  expect(runbook(m({ phase: 2 }), { ...config, feeBps: 0n }).next).not.toMatch(/--announced-fee-bps 0/);
+  const open = runbook(m({ phase: 1, depositEnd: 1_000_000n, now: 2_000_000n }), config).next.split("\n");
+  // Page audit round 2, L-3: the co-signer's verify command is its own line, so it carries the flag too.
+  expect(open.filter((x) => x.startsWith("npx tsx src/bundle-sell.ts")).length).toBe(2);
+  for (const l of open.filter((x) => x.startsWith("npx tsx src/bundle-sell.ts"))) expect(l.endsWith(ANNOUNCED_PLACEHOLDER)).toBe(true);
   expect(open.find((x) => x.includes("--preflight"))).not.toMatch(/announced/);
+  // Page audit round 2, L-1: check:fee is printed with the paths that work from tools/migrate-checks.
+  expect(runbook(m({ phase: 0 }), config).next).toContain("(cd ../../migrate-web && npm run check:fee -- --plan ../tools/migrate-checks/plan.json)");
 });

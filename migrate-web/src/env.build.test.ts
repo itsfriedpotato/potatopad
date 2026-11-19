@@ -41,7 +41,7 @@ test("HH1 page audit round 1, M-1: the build stamps VITE_FEE_BPS into index.html
     const { builtFeeBps, checkPageFee } = await import("./lib/fee-check");
     const htmlText = readFileSync(join(outDir, "index.html"), "utf8");
     expect(builtFeeBps(htmlText)).toBe(375n);
-    expect(() => checkPageFee(htmlText, JSON.stringify({ feeBps: 250 }))).toThrow(/PAGE_FEE_NOT_PLAN/);
+    expect(() => checkPageFee(htmlText, JSON.stringify({ feeBps: 250, feeWallet: "0x00000000000000000000000000000000000fee01" }))).toThrow(/PAGE_FEE_NOT_PLAN/);
   } finally {
     if (had === undefined) delete process.env.VITE_FEE_BPS;
     else process.env.VITE_FEE_BPS = had;

@@ -5,7 +5,7 @@
  * Run it after every build, before the page is published: the page is rebuilt during the deposit and claim windows (R9-18).
  * The relative import (not "@tools") lets scripts/check-fee.ts run it under tsx.
  */
-import { feeBpsFromJson, feeBpsFromText, feePercent } from "../../../tools/migrate-checks/src/fee.js";
+import { feeBpsFromText, feePercent, feeTermsOf } from "../../../tools/migrate-checks/src/fee.js";
 
 export class PageFeeMismatch extends Error {}
 
@@ -26,7 +26,8 @@ export function checkPageFee(html: string, planText: string): string {
     throw new PageFeeMismatch("PAGE_FEE_NOT_PLAN: the plan file isn't JSON");
   }
   if (typeof plan !== "object" || plan === null || Array.isArray(plan)) throw new PageFeeMismatch("PAGE_FEE_NOT_PLAN: the plan file isn't a JSON object");
-  const planBps = feeBpsFromJson((plan as Record<string, unknown>).feeBps, "the plan's feeBps");
+  // Page audit round 2, L-4: the tools' whole fee terms, so a plan they would refuse (waived with a wallet, paid without one) isn't passed here.
+  const planBps = feeTermsOf(plan as Record<string, unknown>).feeBps;
   const show = (b: bigint) => (b === 0n ? "WAIVED (0 bps)" : `${feePercent(b)} (${b} bps)`);
   if (page !== planBps) throw new PageFeeMismatch(`PAGE_FEE_NOT_PLAN: the built page tells holders the fee is ${show(page)}, and the plan's feeBps is ${show(planBps)}. Rebuild the page with VITE_FEE_BPS=${planBps}; do not publish this build`);
   return `PAGE FEE OK: the built page and the plan both say ${show(page)}.`;
