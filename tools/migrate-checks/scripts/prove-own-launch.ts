@@ -77,11 +77,12 @@ async function main() {
   const { rpcUrl: rpc, client } = await startArcFork(upstream, PIN);
   assert((await client.getChainId()) === 5042, "not Arc");
   const raw = (method: string, params: unknown[]) => client.request({ method: method as never, params: params as never });
-  const send = async (from: Address, to: Address | null, data: Hex) => {
-    // R9-19: Arc's per-transaction cap, as fork-sim sends, and asserted.
-    const hash = (await raw("eth_sendTransaction", [{ from, ...(to ? { to } : {}), data, gas: FORK_TX_GAS }])) as Hex;
+  const send = async (from: Address, to: Address | null, data: Hex, beyondCap = false) => {
+    // R9-19: Arc's per-transaction cap, as fork-sim sends, and asserted. `beyondCap` is for the one case below that can't fit in
+    // it (two launches in one transaction): it is kept to prove plan-step10's reading, and says so.
+    const hash = (await raw("eth_sendTransaction", [{ from, ...(to ? { to } : {}), data, gas: beyondCap ? "0x1BA8140" : FORK_TX_GAS }])) as Hex;
     const receipt = await client.waitForTransactionReceipt({ hash, timeout: 300_000 });
-    assertWithinGasCap(receipt);
+    if (!beyondCap) assertWithinGasCap(receipt);
     return receipt;
   };
   const tx: SendTx = async (from, to, data, what) => {
@@ -410,7 +411,15 @@ async function main() {
   await tx(SIGNER, griefSafe, encodeFunctionData({ abi: SAFE2, functionName: "approveHash", args: [await client.readContract({ address: griefSafe, abi: SAFE2, functionName: "getTransactionHash", args: [portal, 0n, griefLaunch.data, 0, 0n, 0n, 0n, ZERO, ZERO, griefNonce] })] }), "approveHash");
   const noise = await prepareLaunch(MULTISEND_CALL_ONLY, USDC, "NOISE", { recipient: STRANGER, openingBuy: 0n });
   await tx(USDC_FUNDER, USDC, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [MULTISEND_CALL_ONLY, noise.seed] }), "fund the noise");
-  const griefedTx = await tx(STRANGER, MULTISEND_CALL_ONLY, encodeFunctionData({ abi: relayAbi, functionName: "multiSend", args: [concatHex([encodeLeg(USDC, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [portal, noise.seed] })), encodeLeg(portal, noise.data), encodeLeg(griefSafe, execData(portal, griefLaunch.data))])] }), "the griefed launch");
+  // Two launches in one transaction need more than Arc's 16,777,216 gas (one launch alone measures about 11.4M), so on Arc this
+  // bundle can't happen. It is still sent, with 29M gas on the fork, to prove plan-step10 reads a launch beside a stranger's.
+  const griefedTx = await (async () => {
+    const [from, to, data] = [STRANGER, MULTISEND_CALL_ONLY, encodeFunctionData({ abi: relayAbi, functionName: "multiSend", args: [concatHex([encodeLeg(USDC, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [portal, noise.seed] })), encodeLeg(portal, noise.data), encodeLeg(griefSafe, execData(portal, griefLaunch.data))])] })] as const;
+    const r = await send(from, to, data, true);
+    assert(r.status === "success", "the griefed launch reverted");
+    console.log(`  note: the griefed bundle used ${r.gasUsed} gas, over Arc's ${FORK_TX_GAS} cap: it cannot happen on Arc, and is kept to prove the planner`);
+    return r;
+  })();
 
   const plainSafe = await newSafe(SAFE_150);
   const plainMigration = await newMigration(plainSafe);
