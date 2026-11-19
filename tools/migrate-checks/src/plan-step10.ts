@@ -338,9 +338,9 @@ async function main(): Promise<number> {
   console.log(`rounding dust  = amount - outstanding = ${plan.roundingDust} (at most ${plan.roundingBound}). It burns at day 90.`);
   const pctOfSupply = (raw: bigint) => Number((raw * 10_000n) / supply) / 100;
   console.log(`depositors get ${pctOfSupply(plan.outstanding)}% of the new token's total supply.`);
-  // M1.10 R9-18: Review 9's figures, from rehearse:live's turnout table (scripts/rehearse-live.ts, "New supply to depositors"), d = 10% to 100%.
-  // They move with the pool: M1.8 read 84.41% to 92.50% at block 31,612,399 (M1_8_REPORT.md section 4), the 2026-11-17 hand-off 83.96% to 92.34% at 31,760,497.
-  console.log(`READ THIS BEFORE SIGNING. The Safe holds ${Number(safeSupplyBps) / 100}% of the supply. The rehearsal on the live pool measured 84.08% (10% turnout) to 92.39% (100% turnout) from the one dev buy, and the figure moves with the pool. Much less means tokens are somewhere else and the rate is too low for good. More tokens in the Safe than are meant for depositors would make it too high.`);
+  // M1.10b GG3: this branch's rehearse:live turnout table (scripts/rehearse-live.ts, "New supply to depositors") at Arc block 31,977,957, d = 10% to 100%
+  // (M1_10_REPORT.md section M1.10b). They move with the pool: M1.8 read 84.41% to 92.50% at block 31,612,399, the 2026-11-17 hand-off 83.96% to 92.34% at 31,760,497.
+  console.log(`READ THIS BEFORE SIGNING. The Safe holds ${Number(safeSupplyBps) / 100}% of the supply. The rehearsal on the live pool at Arc block 31,977,957 measured 81.18% (10% turnout) to 91.37% (100% turnout) from the one dev buy, and the figure moves with the pool. Much less means tokens are somewhere else and the rate is too low for good. More tokens in the Safe than are meant for depositors would make it too high.`);
 
   const approveData = encodeFunctionData({ abi: ERC20, functionName: "approve", args: [migration, plan.amount] });
   const depositData = encodeFunctionData({ abi: MIGRATION, functionName: "depositNewToken", args: [newToken, plan.amount, plan.rateWad] });

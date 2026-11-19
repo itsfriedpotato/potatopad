@@ -14,8 +14,9 @@ export const BPS = 10_000n;
 export const MAX_INITIAL_SURPLUS_BPS = 2_000n;
 
 /**
- * The least of the new token's supply the Safe can hold in a real KAIRO plan (ruling X2). The dev buy alone delivers 84.08% to 92.39%
- * for 10% to 100% turnout, as Review 9 measured it with rehearse:live on the live pool (R9-18; PRD v1.4's 90.7% to 94.9% is stale).
+ * The least of the new token's supply the Safe can hold in a real KAIRO plan (ruling X2). The dev buy alone delivers 81.18% to 91.37%
+ * for 10% to 100% turnout, as this branch's rehearse:live measured it on the live pool at Arc block 31,977,957 (M1.10b GG3; R9-18;
+ * PRD v1.4's 90.7% to 94.9% is stale).
  * Anything below 70% means tokens are somewhere else, and the rate would be too low for good.
  */
 export const MIN_SAFE_SUPPLY_BPS = 7_000n;
