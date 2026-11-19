@@ -47,8 +47,9 @@ const CONFUSABLE: Record<string, string> = {
 };
 
 /**
- * The comparison form: NFKC (so full-width and compatibility forms fold), every flagged character dropped, upper-cased. Used
- * ONLY to compare against the old and quote symbols, never to display.
+ * The comparison form: NFKD (so full-width and compatibility forms fold and accents split off), every flagged character and mark
+ * dropped, ASCII and other-script lookalikes folded, upper-cased, ASCII punctuation dropped. Used ONLY to compare against the old and
+ * quote symbols, never to display.
  */
 export function normaliseSymbol(s: string): string {
   // NFKD (compatibility forms fold, accents split off as marks), every flagged character and mark dropped, upper-cased, known
