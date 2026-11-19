@@ -125,3 +125,15 @@ test("HH1: /team shows the fee, and with the fee waived its Withdrawn commands h
   expect(teamFeeText(250n)).toMatch(/^2\.5% \(250 bps\) of the sale's proceeds/);
   expect(teamFeeText(0n)).toMatch(/^WAIVED \(0 bps\): no step 7/);
 });
+
+test("tools audit round 1, M-2: /team's signing commands after step 3 carry --announced-fee-bps from VITE_FEE_BPS; the preflight and the salts don't", () => {
+  const paid = runbook(m({ phase: 2 }), config).next.split("\n");
+  for (const l of paid.filter((x) => /^npx tsx src\/(check-launch|plan-step10)\.ts/.test(x))) expect(l).toMatch(/ --announced-fee-bps 250$/);
+  expect(paid.find((x) => x.includes("build-launch.ts --plan plan.json --salts"))).toMatch(/ --announced-fee-bps 250$/);
+  expect(paid.find((x) => x.includes("--mine-salts"))).not.toMatch(/announced/);
+  const waived = runbook(m({ phase: 2 }), { ...config, feeBps: 0n }).next;
+  expect(waived).toMatch(/check-launch\.ts --tx launch\.json .* --announced-fee-bps 0/);
+  const open = runbook(m({ phase: 1, depositEnd: 500n }), config).next.split("\n");
+  expect(open.find((x) => x.includes("bundle-sell.ts"))).toMatch(/ --announced-fee-bps 250$/);
+  expect(open.find((x) => x.includes("--preflight"))).not.toMatch(/announced/);
+});

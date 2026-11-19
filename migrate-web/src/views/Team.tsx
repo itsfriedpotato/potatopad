@@ -93,6 +93,12 @@ export function runbook(m: MigrationState, config: PageConfig): { steps: Runbook
   else if (m.phase === PHASE.Claiming && m.now < m.burnAt) next = `# claims are open until ${utc(m.burnAt)}. Late-claim quotes:\nnpx tsx src/late-quote.ts --migration ${config.migration} --amount <raw>`;
   else if (m.phase === PHASE.Claiming) next = `# anyone: burnAll() on ${config.migration}`;
   else next = "# nothing: the migration is over";
+  // Tools audit round 1, M-2: every signing tool after step 3 takes the fee holders were told. This page's is VITE_FEE_BPS, which
+  // check:fee holds to the plan.
+  next = next
+    .split("\n")
+    .map((line) => (/^npx tsx src\/(bundle-sell|sell-floor|check-launch|build-launch|plan-step10)\.ts /.test(line) && !/--preflight|--mine-salts/.test(line) ? `${line} --announced-fee-bps ${config.feeBps}` : line))
+    .join("\n");
   return { steps, next };
 }
 
