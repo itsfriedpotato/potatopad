@@ -125,3 +125,58 @@ Lows left open (none can sign or publish something wrong; each fails safe or is 
 3. **plan-step10's supply-share text** says 84.08% to 92.39% as Review 9's figure; no measurement of that range was found in the repo or outputs. M1.8 measured 84.41% to 92.50% (block 31,612,399); the 11-17 hand-off 83.96% to 92.34% (block 31,760,497). Which stands? (rehearse:live's own table is in section 3.)
 4. **R9-03's "reusing tools/mine-hook-salt":** accept the TypeScript search, held to the CREATE2 address and the Portal's own refusal, or require `--cross-check-miner` by default?
 5. **The page's round-3 Medium** is fixed and unreviewed under the 3-round rule. A fourth round before the push?
+
+## M1.10b (2026-11-19): M's rulings GG1 to GG7, page audit round 4
+
+From `d086e0e7`, on `feat/argus-migrate-m18`. Sections 1 to 6 above are M1.10's and are left as written; where they list open questions or Q1, the rulings below supersede them. `contracts-migrate/src` sha256 `d2aa158d6c7da35866b72187517a701406c856e6221bcf7b875c75110947fcbb` at the start and the end (`find contracts-migrate/src -type f | sort | xargs cat | shasum -a 256`). Nothing was deployed, broadcast or pushed, and no key was used. Mainnet was not read in this session.
+
+### The rulings
+
+| Ruling | What M decided | What was done |
+|---|---|---|
+| GG1 (section 6, Q1) | R9-14's affix cases (`KAIRO2`, `WKAIRO`, `ETH2`, `USD1`) stay unflagged. | No change. |
+| GG2 (Q2) | Under R9-05's fallback (`--ack-old-symbol`), the page showing "symbol flagged" to holders is accepted. | No code change; stated in the hand-off. |
+| GG3 (Q3) | `plan-step10`'s supply-share text is the range this branch's `rehearse:live` measured at block 31,977,957. | `b5242528`: `tools/migrate-checks/src/plan-step10.ts:343` now prints "at Arc block 31,977,957 measured 81.18% (10% turnout) to 91.37% (100% turnout)", and the comment at `src/step10-plan.ts:17-19` says the same. Source: the M1.10 run's turnout table, "New supply to depositors" (10% 81.18%, 25% 87.70%, 50% 90.11%, 75% 90.94%, 100% 91.37%), printed by `scripts/rehearse-live.ts:338-340`; section 3 records that run's pass line but not the table, so it is recorded here. No test pinned the text (`git grep` over `tools`: only the two source lines). Tools unit 317 of 317, tsc clean. |
+| GG4 (Q4) | `build-launch`'s TypeScript hook-salt search is accepted; `--cross-check-miner` stays optional. | No change. |
+| GG5 (Q5) | One narrow fourth page audit round. | Below. |
+| GG6 | The owner Safe's two modules are not an open decision and not a gate: M1.8b showed neither can move anything out of the Safe or change its owners, threshold, modules, guard or fallback handler (`M1_8_REPORT.md:470-472`). The plan must list both (DD3). "Q1" is removed from every open-items list from here on. | Applied in this section, the session log entry and the 2026-11-19 hand-off. |
+| GG7 | Ownership per the 2026-11-17 v2 hand-off: Potato owns the Safe and its signing, the subdomain, hosting and branding, the RPC, the fee wallet O3 (not in the contract, so he can change it at any time), Q11, the Safe's 30 USDC, and running the tools and the snapshot. The KAIRO team owns O4. M owns rulings, including R9-05's fallback decision if the KAIRO team misses its date. Potato and Andrew review and merge the PR. | Applied in the 2026-11-19 hand-off, section 3. |
+
+### Page audit round 4 (GG5)
+
+One fresh subagent that had seen no earlier reasoning, read-only, given only PRD v2.0, the diffs of the two `migrate-web` commits after round 3 (`d4d7df7e`, `39a66186`, found with `git log df6bb487..HEAD -- migrate-web`, where `df6bb487` is the round-2 fix that round 3 audited), the full current source of the four files they touch (`migrate-web/src/lib/contract-holder.ts`, `contract-holder.test.ts`, `src/views/Team.tsx`, `team.test.ts`) and the contract ABI (`contracts-migrate/out/ArgusMigration.sol/ArgusMigration.json`).
+
+**Round 3's Medium is closed on the page.** `contractHolderWarning` (`contract-holder.ts:21-26`) gives the "do not move" text for every `snapshotBlock`, 0 included. The auditor asked what the views pass. Checked here: the only callers are `src/views/Holder.tsx:331` and `src/views/ContractHolder.tsx:109`, both passing `m.snapshotBlock`, and no view imports the pre-snapshot constant `CONTRACT_HOLDER_WARNING` (only its test does).
+
+| Finding | Severity | What was done |
+|---|---|---|
+| M-1: PRD §5 step 4's announcement list (line 276) still told a contract holder to "move its KAIRO to a key-held address before the snapshot". Step 4 comes after the snapshot, so an operator copying the list into the announcement would tell contract holders to move tokens away from their snapshot address, leaving them unable to deposit on time. | Medium | `565e8699`: the bullet now says a contract holder "must not move its KAIRO away from the address that held it at the snapshot block" (the pre-snapshot notice stays step 0's), and the stale comment at `contract-holder.ts:11` is corrected. A new test in `contract-holder.test.ts` reads the PRD's step 4 and fails on the old text (run before the fix: 1 failed, 5 passed) and passes after (6 of 6). **Unreviewed:** fixed after the last round, and there is no round 5. Listed for Potato and Andrew. |
+| M-2 (conditional): `/team`'s step 9 co-signer line (`Team.tsx:76-77`) says to verify only the deposit, so a tampered approve could be signed. | Low, as checked | In `--verify-tx` mode, `plan-step10` still prints the approve's spender, amount, data and `safeTxHash` and tells the signer to compare each hash with the wallet (`tools/migrate-checks/src/plan-step10.ts:372-383`), so a different approve shows a different hash. Logged; the `/team` wording could name both hashes. |
+| L-1: in Created the holder text says the snapshot is taken, which the contract does not enforce (`/team` marks steps 1 and 2 manual). Fails safe. | Low | Logged. |
+| L-2: Cancelled from Created, and Burned, keep the "do not move" wording. No value at risk. | Low | Logged. |
+| L-3: the Created text points at the panel, which offers no calls in Created. | Low | Logged. |
+| L-4: PRD step 7's commands omit `--ack-usdc-left`, which `/team` and PRD `:254` have; the flag test checks only that the option exists. | Low | Logged. |
+| L-5: `/team`'s Created hint names `npm run rehearse:live`, which the flag test does not cover. | Low | Logged. |
+| L-6: `/team` reads chain state once, on mount (`Team.tsx:138`); a tab left open shows a stale phase. The tools re-read the head. | Low | Logged. |
+| L-7: `/team` does not show `pendingOwner`. | Low | Logged. |
+
+Round 4: **0 High, 1 Medium (fixed, unreviewed), 7 Low, and the conditional M-2 rated Low.**
+
+### Re-run from clean after `565e8699` (the page changed)
+
+| Suite | Result |
+|---|---|
+| migrate-web unit (vitest, build and demo-guard tests included), after removing `dist/` and `test-results/` | 96 passed, 0 failed, 0 skipped, 19 files |
+| migrate-web tsc | clean |
+| npm run build | passed |
+| Playwright run 1 | 21 passed, 0 skipped (screenshots to scratch through `MIGRATE_WEB_SHOTS_DIR`; `docs/migrate/ui/` untouched) |
+| Playwright run 2 | 21 passed, 0 skipped (screenshots to scratch) |
+| tools/migrate-checks unit, after `b5242528` | 317 passed, 0 failed, 0 skipped; tsc clean |
+
+### Open items from here on
+
+- `565e8699` (round 4's Medium fix) is unreviewed; Potato and Andrew check it in the PR review.
+- Before any deposit: Q11 and O3 (Potato), O14 (M, Potato and Andrew), O4 (the KAIRO team, with a date; R9-05's fallback is M's if the date passes), O12 and R9-19's two Safe web-app tests (Potato).
+- Still not proven: as section 5, except that the page's round-3 fix has now been reviewed.
+
+Hand-off v3.1 for Potato, outside the repo: `outputs/argus/ARGUS_MIGRATE_HANDOFF_2026-11-19.md`. One doc-audit round (a fresh subagent given only the corrected sections, read access to the repo, the rulings and the Playwright logs) reported 7 errors. Each was checked at `ad91e3e1`. Three were real and fixed: the 36 contract holders cited to the R9-07 row, which says 419 holders with code; `plan-step10.ts:343` cited without naming `b5242528`; and a stale push-state line. The other four, wrong line numbers in `M1_8_REPORT.md:512`, `tools/migrate-checks/README.md:24` and `:164` and `migrate-web/README.md:29`, were the auditor's off-by-two: each cited line says what the hand-off claims. Its range note on `M1_8_REPORT.md:470-472` was the same off-by-two.
