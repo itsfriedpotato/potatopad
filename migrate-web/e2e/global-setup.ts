@@ -26,7 +26,7 @@ export default async function globalSetup() {
   const state = JSON.parse(readFileSync(STATE, "utf8"));
   const servers: Record<string, string> = {};
   for (const sc of state.scenarios) {
-    const env = { ...process.env, VITE_ARC_RPC_URL: state.rpcUrl, VITE_MIGRATION_ADDRESS: sc.migration, VITE_MIGRATION_DEPLOY_TX: sc.deployTx, VITE_SNAPSHOT_URL: "/snapshot/proofs.json", VITE_LATE_RANGE_TEXT: "about 0.4% to 3.9% of the on-time rate per KAIRO (E2E FIXTURE TEXT, not a measurement)", VITE_CARRY_OVER_TEXT: "the USDC that carries over (E2E FIXTURE TEXT, not a measurement)", VITE_LATE_RANGE_MEASURED_AT: "2026-11-18T00:00Z", VITE_CARRY_OVER_MEASURED_AT: "2026-11-18T00:00Z", VITE_ALLOWED_MODULES: sc.name === "open" ? "" : STATED_MODULES, VITE_ARGUS_SITE_URL: E2E_ARGUS_SITE };
+    const env = { ...process.env, VITE_FEE_BPS: String(sc.feeBps), VITE_ARC_RPC_URL: state.rpcUrl, VITE_MIGRATION_ADDRESS: sc.migration, VITE_MIGRATION_DEPLOY_TX: sc.deployTx, VITE_SNAPSHOT_URL: "/snapshot/proofs.json", VITE_LATE_RANGE_TEXT: "about 0.4% to 3.9% of the on-time rate per KAIRO (E2E FIXTURE TEXT, not a measurement)", VITE_CARRY_OVER_TEXT: "the USDC that carries over (E2E FIXTURE TEXT, not a measurement)", VITE_LATE_RANGE_MEASURED_AT: "2026-11-18T00:00Z", VITE_CARRY_OVER_MEASURED_AT: "2026-11-18T00:00Z", VITE_ALLOWED_MODULES: sc.name === "open" ? "" : STATED_MODULES, VITE_ARGUS_SITE_URL: E2E_ARGUS_SITE };
     const vite = await startVite(env);
     pids.push(vite.child.pid!);
     servers[sc.name] = vite.url;

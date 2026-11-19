@@ -33,3 +33,21 @@ for (const [name, phase] of PHASES) {
     await shot(page, `2${PHASES.findIndex(([n]) => n === name)}-team-${name}`);
   });
 }
+
+test("HH1: team view built with VITE_FEE_BPS=0: the fee shows WAIVED, step 7 is marked none, and the Withdrawn commands have no step 7", async ({ page }) => {
+  const sc = scenario("withdrawn-waived");
+  await page.goto(`${servers()["withdrawn-waived"]}/team`);
+  await expect(page.getByTestId("team-phase")).toHaveText("Withdrawn");
+  await expect(page.getByTestId("team-fee")).toHaveText(/^WAIVED \(0 bps\): no step 7/);
+  await expect(page.getByTestId("team-runbook")).toContainText("No step 7: the fee is waived (feeBps 0)");
+  await expect(page.getByTestId("team-next")).toContainText("no step 7: the fee is waived");
+  await expect(page.getByTestId("team-next")).not.toContainText("--fee-expected");
+  await expect(page.getByTestId("team-next")).not.toContainText("--step7");
+  await expect(page.getByTestId("team-next")).toContainText(`build-launch.ts --plan plan.json`);
+  await expect(page.getByTestId("team-next")).toContainText(sc.migration);
+  await expect(page.locator("button")).toHaveCount(0);
+  await shot(page, "26-team-withdrawn-fee-waived");
+  await page.goto(`${servers().withdrawn}/team`);
+  await expect(page.getByTestId("team-fee")).toHaveText(/^2\.5% \(250 bps\) of the sale's proceeds/);
+  await expect(page.getByTestId("team-next")).toContainText("--fee-expected");
+});

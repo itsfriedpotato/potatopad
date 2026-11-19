@@ -320,3 +320,21 @@ test("Open: the contract-holder panel's approve and deposit calldata, submitted 
   const after = await client.readContract({ address: sc.migration as Address, abi: M, functionName: "deposited", args: [holder] });
   expect(after - before).toBe(1000n * 10n ** 18n);
 });
+
+test("HH1: built with VITE_FEE_BPS=0 the warnings say there is no fee; the suite's other pages, built with 250, say 2.5%", async ({ page }) => {
+  const sc = scenario("withdrawn-waived");
+  await useTestWallet(page, { account: sc.holders.depositor });
+  await serveSnapshot(page, sc.snapshot);
+  await page.goto(servers()["withdrawn-waived"]);
+  await connect(page);
+  await expect(page.getByTestId("phase")).toHaveText("Withdrawn");
+  await expect(page.getByTestId("fee")).toHaveText("No fee: the fee is waived for this migration, so all of the USDC the sale recovers goes into the launch.");
+  await expect(page.getByTestId("usdc-flow")).toContainText("There is no fee, but depositors' USDC still pays the new token's 1% buy tax");
+  await expect(page.getByTestId("warnings")).not.toContainText("2.5%");
+  await shot(page, "19-holder-withdrawn-fee-waived");
+  const paid = scenario("withdrawn");
+  await serveSnapshot(page, paid.snapshot);
+  await page.goto(servers().withdrawn);
+  await expect(page.getByTestId("fee")).toHaveText("A 2.5% fee on the sale's proceeds goes to Argus (250 bps of the USDC the sale recovers).");
+  await expect(page.getByTestId("usdc-flow")).toContainText("Besides the 2.5% fee, depositors' USDC also pays");
+});

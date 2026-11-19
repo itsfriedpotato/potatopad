@@ -16,6 +16,9 @@ import { SAFE, STRANGER, startKit, type Kit } from "./fork-kit";
 
 export type { Scenario } from "./fork-kit";
 
+/** HH1 (PRD v2.1): the e2e suite's fee is the 2.5% example; one scenario, "withdrawn-waived", is built with the fee waived (0). */
+const FEE_BPS = 250n;
+
 /** A recent block (the prompt asks for one at or after 31,489,000). */
 export const FORK_BLOCK = 31_489_000n;
 
@@ -36,12 +39,12 @@ async function e2eScenarios(k: Kit) {
     await depositAs(d.migration, snap, H1, H1.balance / 20n);
     await depositAs(e.migration, snap, H4, H4.balance / 20n);
     await warp(DAY + 1n);
-    await toClaiming(d.migration);
-    await toClaiming(e.migration);
+    await toClaiming(d.migration, FEE_BPS);
+    await toClaiming(e.migration, FEE_BPS);
     await warp(30n * DAY + 1n);
     await tx(STRANGER, d.migration, mcall("burnAll", []), "burnAll");
-    await add("burned", d, snap, { depositor: H1.address });
-    await add("expired", e, snap, { depositor: H4.address });
+    await add("burned", d, snap, { depositor: H1.address }, FEE_BPS);
+    await add("expired", e, snap, { depositor: H4.address }, FEE_BPS);
   }
   // Claiming: H1 and H2 deposited; H3 is in the snapshot and didn't (the late claimer). A 30-day claim window, then 17 days pass,
   // so 13 days are left and the burn warning shows.
@@ -52,19 +55,25 @@ async function e2eScenarios(k: Kit) {
     await depositAs(d.migration, snap, H1, H1.balance / 10n);
     await depositAs(d.migration, snap, H2, H2.balance / 2n);
     await warp(DAY + 1n);
-    await toClaiming(d.migration);
+    await toClaiming(d.migration, FEE_BPS);
     await warp(17n * DAY);
-    await add("claiming", d, snap, { depositor: H2.address, late: H3.address });
+    await add("claiming", d, snap, { depositor: H2.address, late: H3.address }, FEE_BPS);
   }
-  // Withdrawn: deposits taken by the Safe, nothing launched yet.
+  // Withdrawn: deposits taken by the Safe, nothing launched yet. HH1: "withdrawn-waived" is the same with the fee waived
+  // (VITE_FEE_BPS=0): the page says "no fee", and /team's commands have no step 7. One warp for both, so no other scenario's clock moves.
   {
     const snap = snapshot(holders);
     const d = await deploy({ deposit: DAY, grace: 7n * DAY });
+    const w = await deploy({ deposit: DAY, grace: 7n * DAY });
     await open(d.migration, snap);
+    await open(w.migration, snap);
     await depositAs(d.migration, snap, H4, H4.balance / 4n);
+    await depositAs(w.migration, snap, H4, H4.balance / 4n);
     await warp(DAY + 1n);
     await safeExec(d.migration, mcall("withdrawDeposits", [SAFE]), "withdrawDeposits");
-    await add("withdrawn", d, snap, { depositor: H4.address });
+    await safeExec(w.migration, mcall("withdrawDeposits", [SAFE]), "withdrawDeposits");
+    await add("withdrawn", d, snap, { depositor: H4.address }, FEE_BPS);
+    await add("withdrawn-waived", w, snap, { depositor: H4.address }, 0n);
   }
   // Cancelled: H4 deposited, then the Safe cancelled.
   {
@@ -73,22 +82,22 @@ async function e2eScenarios(k: Kit) {
     await open(d.migration, snap);
     await depositAs(d.migration, snap, H4, H4.balance / 4n);
     await safeExec(d.migration, mcall("cancel", []), "cancel");
-    await add("cancelled", d, snap, { depositor: H4.address });
+    await add("cancelled", d, snap, { depositor: H4.address }, FEE_BPS);
   }
   // Open: the 14-day window, nobody has deposited. H1 deposits through the page.
   {
     const snap = snapshot(holders);
     const d = await deploy();
     await open(d.migration, snap);
-    await add("open", d, snap, { depositor: H1.address });
+    await add("open", d, snap, { depositor: H1.address }, FEE_BPS);
   }
   // Created: deployed, not opened.
-  await add("created", await deploy(), null, {});
+  await add("created", await deploy(), null, {}, FEE_BPS);
   // A genuine ArgusMigration owned by someone other than the pinned Safe: the page must refuse it.
   {
     const snap = snapshot(holders);
     const d = await deploy({ owner: STRANGER });
-    await add("wrong-owner", d, snap, { depositor: H1.address });
+    await add("wrong-owner", d, snap, { depositor: H1.address }, FEE_BPS);
   }
 }
 

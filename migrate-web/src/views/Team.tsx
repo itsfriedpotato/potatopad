@@ -4,6 +4,7 @@
  */
 import { useEffect, useState } from "react";
 import { getAddress, type Address, type PublicClient } from "viem";
+import { feePercent } from "@tools/fee.js";
 import { ARC_OWNER_SAFE, ARC_PORTAL } from "@tools/migration-checks.js";
 import { readPoolState, type PoolState } from "@tools/pool-state.js";
 import { modulesProblem, readModules } from "@tools/safe-modules.js";
@@ -31,9 +32,16 @@ export interface RunbookStep {
   evidence: string;
 }
 
+/** HH1: the fee as /team shows it, from VITE_FEE_BPS (the plan's feeBps). The contract has no fee; the wallet is in the plan, not the page. */
+export function teamFeeText(feeBps: bigint): string {
+  return feeBps === 0n ? "WAIVED (0 bps): no step 7, no fee wallet, and all of the sale's USDC goes into the launch" : `${feePercent(feeBps)} (${feeBps} bps) of the sale's proceeds, to the plan's fee wallet at step 7`;
+}
+
 /** The runbook (PRD v1.9 §5) with each step's status from the chain, and the command for the next one. */
 export function runbook(m: MigrationState, config: PageConfig): { steps: RunbookStep[]; next: string } {
   const opened = m.phase !== PHASE.Created;
+  // HH1 (PRD v2.1): the fee is the plan's feeBps, built in as VITE_FEE_BPS. 0 waives it: there is no step 7.
+  const waived = config.feeBps === 0n;
   const withdrawn = m.phase === PHASE.Withdrawn || m.phase === PHASE.Claiming || m.phase === PHASE.Burned;
   const claiming = m.phase === PHASE.Claiming || m.phase === PHASE.Burned;
   const cancelled = m.phase === PHASE.Cancelled;
@@ -51,7 +59,9 @@ export function runbook(m: MigrationState, config: PageConfig): { steps: Runbook
     { id: "3", title: "Deploy through the script; preflight; open-check; the Safe calls openDeposits", status: s(opened, !opened), evidence: opened ? `phase ${PHASES[m.phase]}, depositEnd ${utc(m.depositEnd)}, URI ${m.snapshotUri}` : "the migration is deployed and pinned; deposits not open" },
     { id: "4", title: "Announce", status: opened ? "done" : "pending", evidence: "off chain" },
     { id: "5-6", title: "Day 14 or later: the bundled withdrawDeposits + sale (bundle-sell), or cancel()", status: cancelled ? "done" : s(withdrawn, m.phase === PHASE.Open), evidence: cancelled ? "cancelled" : withdrawn ? `withdrawn ${fmt(m.withdrawnAmount, m.old.decimals, m.old.symbol)}` : m.phase === PHASE.Open ? `deposit window ${countdown(m.depositEnd, m.now)}; ${deadline}` : "" },
-    { id: "7", title: "2.5% to the fee wallet (check-launch --step7; the plan needs only feeWallet, O3, here)", status: claiming ? "done" : cancelled ? "skipped" : withdrawn ? "next" : "pending", evidence: claiming ? "claims are open, so step 9 ran after it" : "not readable from the migration alone: check-launch reads it from plan.json's feeTx" },
+    waived
+      ? { id: "7", title: "No step 7: the fee is waived (feeBps 0)", status: "skipped", evidence: "no fee wallet and no fee transfer: all of the sale's USDC goes into the launch, and steps 8 and 9 refuse any USDC out of the Safe between the sale and the launch" }
+      : { id: "7", title: `The ${feePercent(config.feeBps)} fee (${config.feeBps} bps) to the fee wallet (check-launch --step7; the plan needs feeBps and feeWallet, O3, here)`, status: claiming ? "done" : cancelled ? "skipped" : withdrawn ? "next" : "pending", evidence: claiming ? "claims are open, so step 9 ran after it" : "not readable from the migration alone: check-launch reads it from plan.json's feeTx" },
     { id: "8", title: "Portal 9 launch from the Safe: build-launch, then the USDC approval (check-launch --approve) and the launch (check-launch --tx)", status: claiming ? "done" : cancelled ? "skipped" : "pending", evidence: claiming ? `new token ${m.newToken}` : "not readable from the migration alone until step 9" },
     { id: "9", title: "Approve and depositNewToken (plan-step10)", status: s(claiming, withdrawn), evidence: claiming ? `rateWad ${m.rateWad}, outstanding ${m.outstanding}` : "" },
     { id: "10", title: "Claims and late claims for 90 days, then anyone calls burnAll()", status: m.phase === PHASE.Burned ? "done" : claiming ? "next" : cancelled ? "skipped" : "pending", evidence: claiming ? `burnAt ${countdown(m.burnAt, m.now)}` : "" },
@@ -63,10 +73,14 @@ export function runbook(m: MigrationState, config: PageConfig): { steps: Runbook
   else if (m.phase === PHASE.Open) next = `# ${deadline}\nnpx tsx src/plan-step10.ts --preflight ${base}\nnpx tsx src/bundle-sell.ts ${base} --plan plan.json --builder-json batch.json --flat-json batch.flat.json --json batch-full.json\n# each other signer, on the flat file (a builder export needs --safe-tx-gas <the printed safeTxGas>): npx tsx src/bundle-sell.ts ${base} --plan plan.json --verify-tx batch.flat.json`;
   else if (m.phase === PHASE.Withdrawn) next = [
     "# --ack-usdc-left: the exact raw USDC the Safe holds beyond the sale. Re-read the Safe's balance before each run; 0 once its own 30 USDC was moved out before step 5.",
-    "# step 7: plan.json needs feeWallet (O3); name, symbol and payoutWallet may still be missing",
-    "npx tsx src/check-launch.ts --fee-expected --plan plan.json --json fee.json --ack-usdc-left <raw>",
-    "npx tsx src/check-launch.ts --step7 fee.json --plan plan.json --ack-usdc-left <raw>",
-    "# step 8: the full plan (name, symbol, payoutWallet, and feeTx from step 7). Under R9-05's fallback (KAIRO's own name and ticker, byte for byte) add --ack-old-symbol to build-launch and to both check-launch runs",
+    ...(waived
+      ? ["# no step 7: the fee is waived (plan.json says feeBps 0, with no feeWallet and no feeTx). Step 8 follows the sale.", "# step 8: the full plan (name, symbol, payoutWallet, feeBps 0). Under R9-05's fallback (KAIRO's own name and ticker, byte for byte) add --ack-old-symbol to build-launch and to both check-launch runs"]
+      : [
+          `# step 7: plan.json needs feeBps ${config.feeBps} and feeWallet (O3); name, symbol and payoutWallet may still be missing`,
+          "npx tsx src/check-launch.ts --fee-expected --plan plan.json --json fee.json --ack-usdc-left <raw>",
+          "npx tsx src/check-launch.ts --step7 fee.json --plan plan.json --ack-usdc-left <raw>",
+          "# step 8: the full plan (name, symbol, payoutWallet, and feeTx from step 7). Under R9-05's fallback (KAIRO's own name and ticker, byte for byte) add --ack-old-symbol to build-launch and to both check-launch runs",
+        ]),
     "npx tsx src/build-launch.ts --mine-salts --plan plan.json --out salts.json",
     "npx tsx src/build-launch.ts --plan plan.json --salts salts.json --out launch.json --approve-json approve.json --builder-json launch.builder.json --ack-usdc-left <raw>",
     "npx tsx src/check-launch.ts --approve approve.json --plan plan.json --ack-usdc-left <raw>",
@@ -168,6 +182,7 @@ export function Team({ config, read }: { config: PageConfig; read: PublicClient 
             <h3>Immutables</h3>
             <dl className="grid">
               <dt>Migration</dt><dd className="mono">{config.migration}</dd>
+              <dt>Fee</dt><dd data-testid="team-fee">{teamFeeText(config.feeBps)}</dd>
               <dt>owner</dt><dd className="mono">{m.owner} {m.owner === ARC_OWNER_SAFE ? "(the pinned Safe)" : "(NOT the pinned Safe)"}</dd>
               <dt>portal</dt><dd className="mono">{m.portal} {m.portal === ARC_PORTAL ? "(the pinned Portal)" : "(NOT the pinned Portal)"}</dd>
               <dt>oldToken</dt><dd className="mono">{m.oldToken} ({m.old.symbol})</dd>

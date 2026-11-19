@@ -10,7 +10,18 @@ const FULL = {
   VITE_LATE_RANGE_MEASURED_AT: "2026-12-01T14:05Z",
   VITE_CARRY_OVER_TEXT: "about $28k carries over",
   VITE_CARRY_OVER_MEASURED_AT: "2026-11-30T09:00:30Z",
+  VITE_FEE_BPS: "250",
 };
+
+test("HH1: VITE_FEE_BPS is required, 0 to 500; 0, 250 and 500 are read, and anything else stops the page by name", () => {
+  for (const v of ["0", "250", "500"]) expect(readConfig({ ...FULL, VITE_FEE_BPS: v }).feeBps).toBe(BigInt(v));
+  const { VITE_FEE_BPS: _f, ...noFee } = FULL;
+  expect(() => readConfig(noFee)).toThrow(/FEE_NOT_STATED: VITE_FEE_BPS is required/);
+  expect(() => readConfig({ ...FULL, VITE_FEE_BPS: "" })).toThrow(/FEE_NOT_STATED/);
+  expect(() => readConfig({ ...FULL, VITE_FEE_BPS: "501" })).toThrow(/FEE_ABOVE_CAP: VITE_FEE_BPS is 501/);
+  for (const v of ["-1", "2.5", "250bps", "0250", "abc"]) expect(() => readConfig({ ...FULL, VITE_FEE_BPS: v }), v).toThrow(/FEE_INVALID: VITE_FEE_BPS/);
+  expect(PAGE_ENV_KEYS).toContain("VITE_FEE_BPS");
+});
 
 test("R9-18: each re-measured figure needs the UTC time it was measured, and is shown with it", () => {
   const c = readConfig(FULL);

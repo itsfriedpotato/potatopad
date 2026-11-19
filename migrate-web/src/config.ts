@@ -3,6 +3,7 @@
  * by a visitor and none can be changed by a URL. A bad value stops the page with a reason rather than guessing.
  */
 import { getAddress, isAddress, type Address, type Hex } from "viem";
+import { feeBpsFromText } from "@tools/fee.js";
 
 export interface PageConfig {
   rpcUrl: string;
@@ -19,6 +20,8 @@ export interface PageConfig {
   /** VITE_LATE_RANGE_MEASURED_AT and VITE_CARRY_OVER_MEASURED_AT, as unix seconds (R9-18). */
   lateRangeMeasuredAt: number;
   carryOverMeasuredAt: number;
+  /** HH1 (PRD v2.1): VITE_FEE_BPS, required, 0 to 500, the plan's feeBps. 0: the fee is waived for this migration. */
+  feeBps: bigint;
 }
 
 /**
@@ -26,7 +29,7 @@ export interface PageConfig {
  * `import.meta.env` whole would put every VITE_* variable in the build's environment into the shipped JavaScript.
  * src/env.build.test.ts builds with a VITE_UNUSED_SECRET set and proves it never reaches dist/.
  */
-export const PAGE_ENV_KEYS = ["VITE_ARC_RPC_URL", "VITE_MIGRATION_ADDRESS", "VITE_MIGRATION_DEPLOY_TX", "VITE_SNAPSHOT_URL", "VITE_ALLOWED_MODULES", "VITE_LATE_RANGE_TEXT", "VITE_LATE_RANGE_MEASURED_AT", "VITE_CARRY_OVER_TEXT", "VITE_CARRY_OVER_MEASURED_AT", "VITE_ARGUS_SITE_URL"] as const;
+export const PAGE_ENV_KEYS = ["VITE_ARC_RPC_URL", "VITE_MIGRATION_ADDRESS", "VITE_MIGRATION_DEPLOY_TX", "VITE_SNAPSHOT_URL", "VITE_ALLOWED_MODULES", "VITE_LATE_RANGE_TEXT", "VITE_LATE_RANGE_MEASURED_AT", "VITE_CARRY_OVER_TEXT", "VITE_CARRY_OVER_MEASURED_AT", "VITE_ARGUS_SITE_URL", "VITE_FEE_BPS"] as const;
 export type PageEnv = Partial<Record<(typeof PAGE_ENV_KEYS)[number], string>>;
 
 export function buildEnv(): PageEnv {
@@ -42,6 +45,7 @@ export function buildEnv(): PageEnv {
     VITE_CARRY_OVER_TEXT: s(import.meta.env.VITE_CARRY_OVER_TEXT),
     VITE_CARRY_OVER_MEASURED_AT: s(import.meta.env.VITE_CARRY_OVER_MEASURED_AT),
     VITE_ARGUS_SITE_URL: s(import.meta.env.VITE_ARGUS_SITE_URL),
+    VITE_FEE_BPS: s(import.meta.env.VITE_FEE_BPS),
   };
 }
 
@@ -95,6 +99,8 @@ export function readConfig(env: Record<string, string | undefined>): PageConfig 
   const carryOver = need("VITE_CARRY_OVER_TEXT");
   const lateRangeMeasuredAt = measuredAt("VITE_LATE_RANGE_MEASURED_AT", env.VITE_LATE_RANGE_MEASURED_AT);
   const carryOverMeasuredAt = measuredAt("VITE_CARRY_OVER_MEASURED_AT", env.VITE_CARRY_OVER_MEASURED_AT);
+  // HH1: the tools' own parser (src/fee.ts): digits only, 0 to 500, no default. A bad value stops the page like any other.
+  const feeBps = feeBpsFromText(env.VITE_FEE_BPS, "VITE_FEE_BPS");
   return {
     rpcUrl: need("VITE_ARC_RPC_URL"),
     migration: getAddress(migration),
@@ -105,5 +111,6 @@ export function readConfig(env: Record<string, string | undefined>): PageConfig 
     carryOverText: `${carryOver} (measured ${measuredText(carryOverMeasuredAt)})`,
     lateRangeMeasuredAt,
     carryOverMeasuredAt,
+    feeBps,
   };
 }

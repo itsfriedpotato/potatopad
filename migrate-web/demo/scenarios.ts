@@ -8,6 +8,9 @@ import { SAFE } from "../e2e/fork-kit";
 
 const DAY = 86_400n;
 
+/** HH1 (PRD v2.1): the demo's fee is the 2.5% example, and its pages are built with VITE_FEE_BPS=250. */
+export const DEMO_FEE_BPS = 250n;
+
 export async function demoScenarios(k: Kit) {
   const { deploy, open, depositAs, warp, toClaiming, mcall, safeExec, add, snapshot, holders, H: { H1, H2, H3, H4 } } = k;
   const uri = "ipfs://demo-proofs-local-only";
@@ -20,9 +23,9 @@ export async function demoScenarios(k: Kit) {
     await open(d.migration, snap, uri);
     await depositAs(d.migration, snap, H4, H4.balance / 20n);
     await warp(14n * DAY + 1n);
-    await toClaiming(d.migration);
+    await toClaiming(d.migration, DEMO_FEE_BPS);
     await warp(90n * DAY + 1n);
-    await add("past-burn", d, snap, { depositor: H4.address });
+    await add("past-burn", d, snap, { depositor: H4.address }, DEMO_FEE_BPS);
   }
   // Claiming: H1 and H2 deposited on time and can claim; H3 is in the snapshot and didn't, so it can late-claim. 90 days to claim (the Arc pin).
   {
@@ -32,8 +35,8 @@ export async function demoScenarios(k: Kit) {
     await depositAs(d.migration, snap, H1, H1.balance / 10n);
     await depositAs(d.migration, snap, H2, H2.balance / 2n);
     await warp(14n * DAY + 1n);
-    await toClaiming(d.migration);
-    await add("claiming", d, snap, { depositor: H2.address, late: H3.address });
+    await toClaiming(d.migration, DEMO_FEE_BPS);
+    await add("claiming", d, snap, { depositor: H2.address, late: H3.address }, DEMO_FEE_BPS);
   }
   // Withdrawn: the Safe has taken the deposits; nothing launched yet. Holders can only wait.
   {
@@ -43,7 +46,7 @@ export async function demoScenarios(k: Kit) {
     await depositAs(d.migration, snap, H4, H4.balance / 4n);
     await warp(14n * DAY + 1n);
     await safeExec(d.migration, mcall("withdrawDeposits", [SAFE]), "withdrawDeposits");
-    await add("withdrawn", d, snap, { depositor: H4.address });
+    await add("withdrawn", d, snap, { depositor: H4.address }, DEMO_FEE_BPS);
   }
   // Open, with a deposit: the full 14-day window, H2 has deposited a quarter; H1, H3 and H4 haven't yet.
   {
@@ -51,6 +54,6 @@ export async function demoScenarios(k: Kit) {
     const d = await deploy();
     await open(d.migration, snap, uri);
     await depositAs(d.migration, snap, H2, H2.balance / 4n);
-    await add("open", d, snap, { depositor: H1.address, deposited: H2.address });
+    await add("open", d, snap, { depositor: H1.address, deposited: H2.address }, DEMO_FEE_BPS);
   }
 }

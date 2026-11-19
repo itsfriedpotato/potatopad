@@ -5,7 +5,7 @@ import { DEFAULT_SLIPPAGE_BPS, LateQuoteRefused, quoteLateClaim, type LateClaimQ
 import { MAX_SLIPPAGE_BPS, byHandShare, floorPercent, floorSentence, parseSlippage, staleDataSentence } from "../lib/late";
 import { TICK_MS, isRateLimited, nextTickMs, verifyRound } from "../lib/poll";
 import { multicallProblem, takeRateLimited } from "../lib/arc";
-import { LP_CREDIT_WARNING, USDC_FLOW_WARNING, byHandWarning, deadlineDay, withdrawDeadlineText, withdrawDeadlineWarning } from "../lib/wording";
+import { LP_CREDIT_WARNING, byHandWarning, feeWarning, usdcFlowWarning, deadlineDay, withdrawDeadlineText, withdrawDeadlineWarning } from "../lib/wording";
 import { newSymbolCheck, newTokenLabel, revealSymbol } from "../lib/token-label";
 import { contractHolderWarning, isContractHolder } from "../lib/contract-holder";
 import { ContractHolder } from "./ContractHolder";
@@ -325,8 +325,8 @@ function Warnings({ m, config }: { m: MigrationState; config: PageConfig }) {
         <li>{config.carryOverText}.</li>
         <li data-testid="w9">You can deposit up to your snapshot balance.</li>
         <li>If you don't deposit, you keep far less: a late claim pays your {m.old.symbol}'s market value, swapped into the new token, minus {penalty}.</li>
-        <li>A 2.5% fee is taken from the USDC the sale recovers.</li>
-        <li data-testid="usdc-flow">{USDC_FLOW_WARNING}</li>
+        <li data-testid="fee">{feeWarning(config.feeBps)}</li>
+        <li data-testid="usdc-flow">{usdcFlowWarning(config.feeBps)}</li>
         <li data-testid="lp-credit">{LP_CREDIT_WARNING}</li>
         <li data-testid="contract-holders">{contractHolderWarning(m.snapshotBlock, m.old.symbol)}</li>
         <li>Unclaimed new tokens burn {(Number(m.claimDuration) / 86_400).toString()} days after claims open ({m.burnAt === 0n ? "the date is set when the new token is deposited" : utc(m.burnAt)}).</li>

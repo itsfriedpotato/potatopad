@@ -10,7 +10,7 @@ test("names and symbols render as plain text: controls and bidi overrides remove
   expect(plainText(undefined)).toBe("");
 });
 
-const FULL = { VITE_ARC_RPC_URL: "rpc", VITE_MIGRATION_ADDRESS: "0x3EAd4E80e9e5bC0e01682D7Ee74C4881b040D3EA", VITE_SNAPSHOT_URL: "/p.json", VITE_MIGRATION_DEPLOY_TX: `0x${"ab".repeat(32)}`, VITE_LATE_RANGE_TEXT: "about 1% to 2%, re-measured", VITE_CARRY_OVER_TEXT: "about $28k", VITE_LATE_RANGE_MEASURED_AT: "2026-12-01T14:05Z", VITE_CARRY_OVER_MEASURED_AT: "2026-11-30T09:00Z" };
+const FULL = { VITE_ARC_RPC_URL: "rpc", VITE_MIGRATION_ADDRESS: "0x3EAd4E80e9e5bC0e01682D7Ee74C4881b040D3EA", VITE_SNAPSHOT_URL: "/p.json", VITE_MIGRATION_DEPLOY_TX: `0x${"ab".repeat(32)}`, VITE_LATE_RANGE_TEXT: "about 1% to 2%, re-measured", VITE_CARRY_OVER_TEXT: "about $28k", VITE_LATE_RANGE_MEASURED_AT: "2026-12-01T14:05Z", VITE_CARRY_OVER_MEASURED_AT: "2026-11-30T09:00Z", VITE_FEE_BPS: "250" };
 
 test("config: a bad migration address, deploy hash or module list stops the page", () => {
   const base = FULL;

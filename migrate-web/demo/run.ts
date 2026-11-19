@@ -66,11 +66,11 @@ async function main() {
       { label: "The owner Safe (the pinned admin Safe)", address: SAFE },
       { label: "A stranger, not in the snapshot", address: state.stranger },
     ];
-    const planned: Array<{ sc: { name: string; migration: string; deployTx: string; snapshot: string | null }; env: NodeJS.ProcessEnv }> = [];
+    const planned: Array<{ sc: { name: string; migration: string; deployTx: string; snapshot: string | null; feeBps: number }; env: NodeJS.ProcessEnv }> = [];
     for (const sc of state.scenarios) {
       const snapFile = join(STATE_DIR, `${sc.name}-proofs.json`);
       if (sc.snapshot) writeFileSync(snapFile, sc.snapshot);
-      planned.push({ sc, env: { ...process.env, DEMO_SNAPSHOT_FILE: sc.snapshot ? snapFile : "", VITE_ARC_RPC_URL: state.rpcUrl, VITE_MIGRATION_ADDRESS: sc.migration, VITE_MIGRATION_DEPLOY_TX: sc.deployTx, VITE_SNAPSHOT_URL: "/snapshot/proofs.json", VITE_LATE_RANGE_TEXT: "DEMO TEXT: on launch day this shows the late-claim range rehearse:live re-measures", VITE_CARRY_OVER_TEXT: "DEMO TEXT: on launch day this shows the USDC that carries over, re-measured at the snapshot block", VITE_LATE_RANGE_MEASURED_AT: "2026-11-18T00:00Z", VITE_CARRY_OVER_MEASURED_AT: "2026-11-18T00:00Z", VITE_ALLOWED_MODULES: STATED_MODULES, VITE_DEMO_ACCOUNTS: JSON.stringify(accounts), VITE_DEMO_SCENARIO: sc.name } });
+      planned.push({ sc, env: { ...process.env, VITE_FEE_BPS: String(sc.feeBps), DEMO_SNAPSHOT_FILE: sc.snapshot ? snapFile : "", VITE_ARC_RPC_URL: state.rpcUrl, VITE_MIGRATION_ADDRESS: sc.migration, VITE_MIGRATION_DEPLOY_TX: sc.deployTx, VITE_SNAPSHOT_URL: "/snapshot/proofs.json", VITE_LATE_RANGE_TEXT: "DEMO TEXT: on launch day this shows the late-claim range rehearse:live re-measures", VITE_CARRY_OVER_TEXT: "DEMO TEXT: on launch day this shows the USDC that carries over, re-measured at the snapshot block", VITE_LATE_RANGE_MEASURED_AT: "2026-11-18T00:00Z", VITE_CARRY_OVER_MEASURED_AT: "2026-11-18T00:00Z", VITE_ALLOWED_MODULES: STATED_MODULES, VITE_DEMO_ACCOUNTS: JSON.stringify(accounts), VITE_DEMO_SCENARIO: sc.name } });
     }
     // Vite reads its environment at start, so every port is chosen first and each page gets the full scenario list with every URL.
     const urls: Record<string, string> = {};

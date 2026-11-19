@@ -16,6 +16,7 @@ import { startArcFork } from "../../tools/migrate-checks/scripts/arc-fork-node.j
 import { deployThroughScript, scriptEnv } from "../../tools/migrate-checks/scripts/deploy-script.js";
 import { execThroughSafe } from "../../tools/migrate-checks/src/fork-sim.js";
 import { plainCall } from "../../tools/migrate-checks/src/safe-tx.js";
+import { feeOf } from "../../tools/migrate-checks/src/fee.js";
 import { snapshotFile, type Entry } from "./merkle";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -63,6 +64,8 @@ export interface Scenario {
   snapshot: string | null;
   phase: string;
   holders: Record<string, Address>;
+  /** HH1 (PRD v2.1): the scenario's fee in bps, and the page's VITE_FEE_BPS. 0 waives it: no step 7 at all. */
+  feeBps: number;
 }
 
 export interface Holder {
@@ -166,16 +169,16 @@ export async function startKit(a: { upstream: string; block: bigint; deployWith:
   };
 
   let launchCount = 0;
-  /** Steps 5-9 as the Safe runs them: withdraw, sell, 2.5% fee, launch on the live Portal with all the rest as the dev buy, deposit. */
-  const toClaiming = async (migration: Address) => {
+  /** Steps 5-9 as the Safe runs them: withdraw, sell, the fee (HH1: feeBps, none when 0), launch on the live Portal with all the rest as the dev buy, deposit. */
+  const toClaiming = async (migration: Address, feeBps: bigint) => {
     await safeExec(migration, mcall("withdrawDeposits", [SAFE]), "withdrawDeposits");
     const amount = (await client.readContract({ address: migration, abi: M, functionName: "withdrawnAmount" })) as bigint;
     const usdcBefore = await bal(USDC, SAFE);
     await safeExec(KAIRO, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [ROUTER, amount] }), "approve router");
     await safeExec(ROUTER, encodeFunctionData({ abi: ROUTER_ABI, functionName: "exactInputSingle", args: [{ tokenIn: KAIRO, tokenOut: USDC, fee: 10000, recipient: SAFE, amountIn: amount, amountOutMinimum: 1n, sqrtPriceLimitX96: 0n }] }), "sale");
     const proceeds = (await bal(USDC, SAFE)) - usdcBefore;
-    const fee = (proceeds * 250n) / 10_000n;
-    await safeExec(USDC, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [FEE_WALLET, fee] }), "fee");
+    const fee = feeOf(proceeds, feeBps);
+    if (fee > 0n) await safeExec(USDC, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [FEE_WALLET, fee] }), "fee");
     const net = proceeds - fee;
     const alloc = [10_000, 0, 0, 0] as const;
     const [terms, seed, , launchFee] = await client.readContract({ address: PORTAL, abi: PORTAL_ABI, functionName: "previewTerms", args: [USDC, 100, 100, alloc] });
@@ -206,8 +209,8 @@ export async function startKit(a: { upstream: string; block: bigint; deployWith:
 
   const scenarios: Scenario[] = [];
   const phaseOf = async (m: Address) => ["Created", "Open", "Withdrawn", "Claiming", "Burned", "Cancelled"][Number(await client.readContract({ address: m, abi: M, functionName: "phase" }))];
-  const add = async (name: string, d: { migration: Address; deployTx: Hex }, snap: string | null, hs: Record<string, Address>) => {
-    scenarios.push({ name, ...d, snapshot: snap, phase: await phaseOf(d.migration), holders: hs });
+  const add = async (name: string, d: { migration: Address; deployTx: Hex }, snap: string | null, hs: Record<string, Address>, feeBps: bigint) => {
+    scenarios.push({ name, ...d, snapshot: snap, phase: await phaseOf(d.migration), holders: hs, feeBps: Number(feeBps) });
     console.log(`scenario ${name}: ${d.migration} ${scenarios.at(-1)!.phase}`);
   };
 
