@@ -156,3 +156,18 @@ On `feat/argus-migrate-m18`, from `b9313275`. Report: `docs/migrate/M1_8_REPORT.
   - Round 2: 1 High (step 8's approval while the Safe holds its own 30 USDC), 3 Medium, 8 Low.
   - All fixed; the round 2 fixes are not re-audited.
 - Nothing deployed or broadcast to a real chain. No key used.
+## 2026-11-18: Argus Migrate M1.10 (Review 9, under M's 2026-11-18 ruling)
+
+On `feat/argus-migrate-m18`, from `b107da57`. Report: `docs/migrate/M1_10_REPORT.md`. PRD v2.0.
+
+- **NOT READY TO PUSH.** The blocker: the page scope's audit round 3 found a Medium (pre-snapshot advice in Created), fixed in `d4d7df7e` with a fail-before test, and unreviewed after the 3-round limit. Everything else holds.
+- Contract sha256 `d2aa158d…fcbb` at the start and the end. Nothing deployed, broadcast or pushed. No key used. Mainnet read only through `ARC_RPC_URL`, never written down.
+- **Review 9:** every item fixed or documented; R9-02, R9-04 and R9-05 recorded as owner decisions. New: `build-launch` (R9-03), `classify-holders` (R9-07), `token-text` symbol flags (R9-14), measured `safeTxGas` (R9-09), Multicall3 and checked JSON-RPC batches in the snapshot (R9-25), the EIP-7702 split (R9-22), the contract-holder panel (R9-16), the demo guard (R9-31).
+- **Tests from clean:** forge 222 passed, 0 failed, 0 skipped (fork lane). Unit 317, 53 and 95; tsc clean in all three. Every proof passed, prove:late-quote included (14). Playwright 21 of 21 twice, 0 skipped. `npm run demo` reached DEMO READY and stopped with 0 processes. rehearse:live PASSED at block 31,977,957 with build-launch and classify-holders: launch 11,372,260 gas, 67.78% of Arc's cap.
+- **Mutation (R9-32, R9-33):** migration-checks 3 to 64 of 66 killed; v3 38 to 71 of 78; v4 63 to 85 of 91; late-quote-lib 20 to 114 of 119; safety 35 to 54 of 56.
+- **Audits:** tools 1 M, 1 M, then 0 H/0 M; snapshot 1 M, then 0 H/0 M; page 1 M, 1 M, 1 M (the last unreviewed). Each Medium fixed with a fail-before test.
+- **Hand-off v3** for Potato, outside the repo, at `outputs/argus/ARGUS_MIGRATE_HANDOFF_2026-11-18.md`.
+  - Doc audit round 1: 12 errors, 13 missing, 19 unclear.
+  - Round 2: 14 errors, 11 missing, 18 unclear, 1 low.
+  - All fixed; the round 2 fixes are not re-audited.
+- Still before any deposit: Q1 (the leaked-key modules), Q11/O14, O3, O4, O12 and R9-19's two Safe web-app tests.
