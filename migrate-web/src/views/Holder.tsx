@@ -5,6 +5,7 @@ import { DEFAULT_SLIPPAGE_BPS, LateQuoteRefused, quoteLateClaim, type LateClaimQ
 import { MAX_SLIPPAGE_BPS, byHandShare, floorPercent, floorSentence, parseSlippage, staleDataSentence } from "../lib/late";
 import { TICK_MS, isRateLimited, nextTickMs, verifyRound } from "../lib/poll";
 import { multicallProblem, takeRateLimited } from "../lib/arc";
+import { checkpointUrl, KEEP_KAIRO_WARNING, lateLimit, limitSentence, NO_CHECKPOINT_YET, type LateLimit } from "../lib/eligibility";
 import { LP_CREDIT_WARNING, byHandWarning, feeWarning, usdcFlowWarning, deadlineDay, withdrawDeadlineText, withdrawDeadlineWarning } from "../lib/wording";
 import { newSymbolCheck, newTokenLabel, revealSymbol } from "../lib/token-label";
 import { contractHolderWarning, isContractHolder } from "../lib/contract-holder";
@@ -40,6 +41,9 @@ export function Holder({ config, read, chain }: Props) {
   const [m, setM] = useState<MigrationState | null>(null);
   const [w, setW] = useState<WalletState | null>(null);
   const [snapshotText, setSnapshotText] = useState<string | null>(null);
+  // HH3: one checkpoint file per on-chain eligibility root, published beside the snapshot. Keyed by the roots, so a new upload reloads.
+  const [checkpoints, setCheckpoints] = useState<{ key: string; texts: string[] } | null>(null);
+  const [checkpointError, setCheckpointError] = useState<string | null>(null);
   const [snapshotError, setSnapshotError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
@@ -139,6 +143,30 @@ export function Holder({ config, read, chain }: Props) {
       })
       .catch((e) => setSnapshotError(`The snapshot file couldn't be loaded: ${e instanceof Error ? e.message : String(e)}`));
   }, [m, config.snapshotUrl, snapshotText]);
+
+  // HH3: the checkpoint files, once claims are open and the Safe has uploaded at least one root. Checked, never trusted (lib/eligibility).
+  const rootsKey = m ? m.eligibilityRoots.map((r) => `${r.root}:${r.checkpointBlock}`).join(",") : "";
+  useEffect(() => {
+    if (!m || m.phase !== PHASE.Claiming || m.eligibilityRoots.length === 0 || checkpoints?.key === rootsKey) return;
+    let live = true;
+    Promise.all(
+      m.eligibilityRoots.map((_, i) =>
+        fetch(checkpointUrl(config.snapshotUrl, i), { cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer", redirect: "error" }).then(async (r) => {
+          if (!r.ok) throw new Error(`checkpoint-${i}.json answered ${r.status}`);
+          return r.text();
+        }),
+      ),
+    )
+      .then((texts) => {
+        if (!live) return;
+        setCheckpoints({ key: rootsKey, texts });
+        setCheckpointError(null);
+      })
+      .catch((e) => live && setCheckpointError(`The balance check couldn't be loaded: ${e instanceof Error ? e.message : String(e)}`));
+    return () => {
+      live = false;
+    };
+  }, [m, rootsKey, config.snapshotUrl, checkpoints?.key, tick]);
 
   // Page audit round 3, L-1: a refused or failed snapshot is fetched again on the next tick, so a bad response doesn't stick.
   const [snapshotRetry, setSnapshotRetry] = useState(0);
@@ -244,7 +272,7 @@ export function Holder({ config, read, chain }: Props) {
                 </p>
               )}
               {/* R9-18: keyed by account, so nothing one account was told (an approval that "still stands") survives a wallet switch. */}
-              <WalletPanel key={`w-${address}`} m={m} w={w && w.address === address ? w : null} eligibility={eligibility} snapshotError={snapshotError} ownerProblem={verdict && !verdict.ok ? verdict.reason : null} config={config} read={read} chain={chain} wallet={wallet ?? null} account={address} onDone={refresh} />
+              <WalletPanel key={`w-${address}`} m={m} w={w && w.address === address ? w : null} eligibility={eligibility} snapshotError={snapshotError} checkpoints={checkpoints?.key === rootsKey ? checkpoints.texts : null} checkpointError={checkpointError} ownerProblem={verdict && !verdict.ok ? verdict.reason : null} config={config} read={read} chain={chain} wallet={wallet ?? null} account={address} onDone={refresh} />
               {/* M1.9: burnAll() needs no snapshot entry, so any connected wallet sees it, whatever the snapshot file says. */}
               <BurnAll key={`b-${address}`} m={m} w={w && w.address === address ? w : null} eligibility={eligibility} snapshotError={snapshotError} ownerProblem={verdict && !verdict.ok ? verdict.reason : null} config={config} read={read} chain={chain} wallet={wallet ?? null} account={address} onDone={refresh} />
             </>
@@ -324,6 +352,7 @@ function Warnings({ m, config }: { m: MigrationState; config: PageConfig }) {
         <li>There is no minimum deposit.</li>
         <li>{config.carryOverText}.</li>
         <li data-testid="w9">You can deposit up to your snapshot balance.</li>
+        <li data-testid="keep-kairo-warning">{KEEP_KAIRO_WARNING}</li>
         <li>If you don't deposit, you keep far less: a late claim pays your {m.old.symbol}'s market value, swapped into the new token, minus {penalty}.</li>
         <li data-testid="fee">{feeWarning(config.feeBps)}</li>
         <li data-testid="usdc-flow">{usdcFlowWarning(config.feeBps)}</li>
@@ -354,6 +383,9 @@ interface WalletProps {
   onDone: () => void;
   /** Page audit round 3, M-1: the owner check failed (and only it). Only claim, refund and cancelStale are offered. */
   ownerProblem?: string | null;
+  /** HH3: the loaded checkpoint files, one per on-chain root in index order; null until loaded. */
+  checkpoints?: string[] | null;
+  checkpointError?: string | null;
 }
 
 function WalletPanel(p: WalletProps) {
@@ -613,6 +645,7 @@ function Deposit(p: WalletProps & { snapshotBalance: bigint; proof: `0x${string}
       <p>
         You can deposit up to {fmt(room, m.old.decimals, m.old.symbol)} more. Your wallet will be asked twice: first to approve exactly this amount (never more), then to deposit it.
       </p>
+      <p className="warn" data-testid="keep-kairo">{KEEP_KAIRO_WARNING}</p>
       <label>
         Amount ({m.old.symbol})
         <input data-testid="deposit-amount" value={text} onChange={(e) => setText(e.target.value)} placeholder={rawMax(max, m.old.decimals)} />
@@ -652,7 +685,9 @@ const rawMax = (max: bigint, decimals: number) => {
 
 function LateClaim(p: WalletProps & { snapshotBalance: bigint; proof: `0x${string}`[] }) {
   const { m, w } = p;
-  const room = w ? p.snapshotBalance - w.deposited - w.lateDeposited : 0n;
+  // HH3: the contract's limit, min(snapshot, every checkpoint), from the published files held to the on-chain roots.
+  const limit: LateLimit | null = !w ? null : m.eligibilityRoots.length === 0 ? { kind: "no-checkpoint" } : p.checkpoints ? lateLimit(p.checkpoints, { chainId: m.chainId, migration: p.config.migration, oldToken: m.oldToken, merkleRoot: m.merkleRoot, snapshotBlock: m.snapshotBlock, roots: m.eligibilityRoots }, p.account, p.snapshotBalance, w.deposited + w.lateDeposited) : null;
+  const room = limit?.kind === "ok" ? limit.available : 0n;
   const max = w ? (room < w.oldBalance ? room : w.oldBalance) : 0n;
   const [text, setText] = useState("");
   const [slippageText, setSlippageText] = useState(String(DEFAULT_SLIPPAGE_BPS));
@@ -664,7 +699,24 @@ function LateClaim(p: WalletProps & { snapshotBalance: bigint; proof: `0x${strin
   const slip = parseSlippage(slippageText);
   const slippage = slip.ok ? slip.bps : NaN;
   const slippageOk = slip.ok;
-  if (room <= 0n || max === 0n) return null;
+  if (!w) return null;
+  if (limit?.kind === "no-checkpoint") return <p className="note" data-testid="late-no-checkpoint">{NO_CHECKPOINT_YET}</p>;
+  if (p.checkpointError) return <p className="refused" data-testid="late-checkpoint-error">{p.checkpointError}. Late claims need it; claims don't.</p>;
+  if (limit === null) return <p data-testid="late-checkpoint-loading">Loading the pre-sale balance check…</p>;
+  if (limit.kind === "refused") return <p className="refused" data-testid="late-checkpoint-refused">The balance check was refused: {limit.reason}. Nothing is offered.</p>;
+  const okLimit = limit;
+  const limitLine = (
+    <p data-testid="late-limit" data-raw={limit.limit.toString()}>
+      You can late-claim up to {fmt(limit.limit, m.old.decimals, m.old.symbol)}. {limitSentence(limit.capped, m.old.symbol)}
+    </p>
+  );
+  if (room <= 0n || max === 0n)
+    return (
+      <div className="action" data-testid="late-claim-none">
+        {limitLine}
+        <p data-testid="late-none">{room <= 0n ? "Nothing is left for you to late-claim." : `This wallet holds no ${m.old.symbol} to late-claim.`}</p>
+      </div>
+    );
 
   const getQuote = async (): Promise<LateClaimQuote | null> => {
     if (parsed === null || parsed === 0n || parsed > max || !slippageOk) return null;
@@ -689,6 +741,7 @@ function LateClaim(p: WalletProps & { snapshotBalance: bigint; proof: `0x${strin
   return (
     <div className="action" data-testid="late-claim">
       <h3>Late deposit and claim</h3>
+      {limitLine}
       <p className="warn">
         You missed the deposit window. A late claim sells your {m.old.symbol} on the old pool for USDC and buys the new token with all of it, in one transaction. You receive{" "}
         {bps(10_000 - m.latePenaltyBps)} of what that buys: <strong data-testid="late-penalty">the {bps(m.latePenaltyBps)} penalty</strong> stays in the contract and burns. Because the migration drains the old pool, late claims pay {p.config.lateRangeText}.
@@ -750,10 +803,24 @@ function LateClaim(p: WalletProps & { snapshotBalance: bigint; proof: `0x${strin
           data-testid="late-send"
           disabled={s.busy}
           onClick={s.guarded(async () => {
+            // R10-05: the head first, before anything is asked of the wallet: a stale endpoint stops here, with no approval sent.
+            const first = await p.read.getBlock();
+            const staleFirst = staleDataSentence(m.chainId, first.timestamp);
+            if (staleFirst) {
+              setQuote(null);
+              setQuoteError(staleFirst);
+              return;
+            }
+            const before = (await p.read.readContract({ address: m.oldToken, abi: ERC20_ABI, functionName: "allowance", args: [p.account, p.config.migration] })) as bigint;
             const approved = await approveExact(s, p, m.oldToken, quote.amount);
+            // R10-05: from here on an exact approval may have been mined; every refusal below says it stands.
+            const stands = approved && before !== quote.amount ? `The exact approval of this amount from ${p.account} to the migration, mined just now, still stands; only this migration can use it, and only when that account sends.` : "";
             // Re-quote right before sending: the minimums are only right at the block they were read.
             const now = approved ? await getQuote() : null;
-            if (!now) return;
+            if (!now) {
+              if (stands) s.setMessage((prev) => `${prev ? `${prev} ` : ""}${stands}`);
+              return;
+            }
             if (now.payout < quote.payout || now.minNewOut < quote.minNewOut) {
               setQuote(now);
               s.setMessage(`The price moved since your quote. Read the new quote above, then send again. The exact approval for this amount from ${p.account} stands; only this migration can use it, and only when that account sends.`);
@@ -765,9 +832,12 @@ function LateClaim(p: WalletProps & { snapshotBalance: bigint; proof: `0x${strin
             if (stale) {
               setQuote(null);
               setQuoteError(stale);
+              if (stands) s.setMessage(stands);
               return;
             }
-            const ok = await s.send(p.config.migration, MIGRATION_ABI, "lateDepositAndClaim", [now.amount, p.snapshotBalance, p.proof, now.minUsdcOut, now.minNewOut, head.timestamp + LATE_DEADLINE_SECONDS]);
+            // R10-32: the deadline never runs past burnAt, when the contract refuses every late claim anyway.
+            const deadline = head.timestamp + LATE_DEADLINE_SECONDS < m.burnAt ? head.timestamp + LATE_DEADLINE_SECONDS : m.burnAt - 1n;
+            const ok = await s.send(p.config.migration, MIGRATION_ABI, "lateDepositAndClaim", [now.amount, p.snapshotBalance, p.proof, okLimit.eligibility.map((e) => ({ amount: e.amount, proof: e.proof })), now.minUsdcOut, now.minNewOut, deadline]);
             if (!ok && !s.switched()) s.setMessage((prev) => `${prev ?? "The late claim didn't go through."} The exact approval of this amount from ${p.account} to the migration still stands; only this migration can use it, and only when that account sends.`);
             if (ok) {
               s.setMessage("Late claim done.");

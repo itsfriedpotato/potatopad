@@ -107,6 +107,20 @@ function demoServe(): Plugin {
         res.setHeader("content-type", "application/json");
         res.end(readFileSync(file));
       });
+      // HH3: the scenario's checkpoint files, beside proofs.json (DEMO_CHECKPOINT_FILES is a JSON list of paths, by root index).
+      server.middlewares.use((req, res, next) => {
+        const m = /^\/snapshot\/checkpoint-(\d+)\.json$/.exec(req.url ?? "");
+        if (!m) return next();
+        const files = JSON.parse(process.env.DEMO_CHECKPOINT_FILES || "[]") as string[];
+        const file = files[Number(m[1])];
+        if (!file) {
+          res.statusCode = 404;
+          res.end();
+          return;
+        }
+        res.setHeader("content-type", "application/json");
+        res.end(readFileSync(file));
+      });
     },
   };
 }

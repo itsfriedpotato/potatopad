@@ -10,7 +10,7 @@ const migrationErrors = MIGRATION_ABI.filter((x): x is AbiError => x.type === "e
 describe("every error has a plain sentence", () => {
   test(`all ${migrationErrors.length} of ArgusMigration's ABI errors, and no stale ones`, () => {
     console.log(`ArgusMigration ABI errors: ${migrationErrors.length}; external errors: ${EXTERNAL_ERROR_ABI.length}`);
-    expect(migrationErrors.length).toBe(44);
+    expect(migrationErrors.length).toBe(51); // HH3 added 7
     for (const e of migrationErrors) expect(MIGRATION_ERROR_SENTENCES[e.name], e.name).toBeTruthy();
     expect(Object.keys(MIGRATION_ERROR_SENTENCES).sort()).toEqual(migrationErrors.map((e) => e.name).sort());
   });

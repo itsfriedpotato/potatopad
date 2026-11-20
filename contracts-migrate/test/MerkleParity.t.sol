@@ -56,12 +56,21 @@ contract MerkleParityTest is MigrationTestBase {
         _open();
         _warpToDepositEnd();
         _withdraw();
+        // HH3: a neutral checkpoint over the fixture's holders, so the late claim's limit is the snapshot balance.
+        autoNeutralRoot = false;
+        address[] memory hs = new address[](count);
+        uint256[] memory bs = new uint256[](count);
+        for (uint256 i; i < count; i++) {
+            (hs[i], bs[i],) = _holder(i);
+        }
+        _addRoot(mig, hs, bs);
         _depositNew(1, 1e18);
         for (uint256 i; i < count; i++) {
             (address holder, uint256 balance, bytes32[] memory proof) = _holder(i);
             _fund(holder, balance);
+            ArgusMigration.EligibilityProof[] memory e = _elig(holder);
             vm.prank(holder);
-            mig.lateDepositAndClaim(balance, balance, proof, 0, 0, block.timestamp);
+            mig.lateDepositAndClaim(balance, balance, proof, e, 0, 0, block.timestamp);
             assertEq(mig.lateDeposited(holder), balance);
         }
     }

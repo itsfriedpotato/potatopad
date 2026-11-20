@@ -16,6 +16,9 @@ abstract contract MigrationTestBase is Test {
     uint64 internal constant SNAPSHOT_BLOCK = 123;
     string internal constant URI = "ipfs://snapshot";
     address internal constant DEAD = 0x000000000000000000000000000000000000dEaD;
+    /// HH3: the contract's ELIGIBILITY_TAG, restated so that building a proof makes no external call (a call would use up a
+    /// vm.prank). test_HH3_tagIsTheContracts pins the two together.
+    bytes32 internal constant ELIGIBILITY_TAG = keccak256("ArgusMigration.eligibility.v1");
 
     address internal owner = makeAddr("safe");
     address internal alice = makeAddr("alice");
@@ -43,6 +46,13 @@ abstract contract MigrationTestBase is Test {
     uint256[] internal snaps;
     bytes32[] internal leaves;
     bytes32 internal root;
+
+    /// HH3: the eligibility trees the tests have uploaded, by root index, for whichever migration is under test.
+    address[][] internal eHolders;
+    uint256[][] internal eAmounts;
+    /// HH3: _depositNew uploads a neutral checkpoint (every snapshot balance unchanged) first, so the pre-HH3 late-claim tests
+    /// keep their meaning. The C1 tests turn this off and upload their own.
+    bool internal autoNeutralRoot = true;
 
     function _deployBase(uint8 oldDecimals, uint256 oldFeeBps, uint8 newDecimals, uint16 penalty) internal {
         oldT = new MockERC20(oldDecimals, oldFeeBps);
@@ -77,8 +87,52 @@ abstract contract MigrationTestBase is Test {
     function _late(address holder, uint256 amount) internal {
         uint256 snap = _snapOf(holder);
         bytes32[] memory p = _proofOf(holder);
+        ArgusMigration.EligibilityProof[] memory e = _elig(holder);
         vm.prank(holder);
-        mig.lateDepositAndClaim(amount, snap, p, 0, 0, block.timestamp);
+        mig.lateDepositAndClaim(amount, snap, p, e, 0, 0, block.timestamp);
+    }
+
+    /// HH3: uploads a checkpoint to `m` as the owner, at the newest mined block, and records its tree for _elig.
+    function _addRoot(ArgusMigration m, address[] memory hs, uint256[] memory amounts) internal returns (uint256 index) {
+        index = m.eligibilityRootCount();
+        if (index == 0) {
+            delete eHolders;
+            delete eAmounts;
+        }
+        require(eHolders.length == index, "eligibility trees out of step");
+        eHolders.push(hs);
+        eAmounts.push(amounts);
+        if (block.number < SNAPSHOT_BLOCK + 2) vm.roll(SNAPSHOT_BLOCK + 2);
+        bytes32 r = MerkleHelper.root(_eLeaves(index));
+        vm.prank(owner);
+        m.addEligibilityRoot(r, uint64(block.number - 1));
+    }
+
+    /// HH3: a checkpoint that changes nothing: every snapshot holder at its snapshot balance.
+    function _addNeutralRoot(ArgusMigration m) internal returns (uint256) {
+        return _addRoot(m, holders, snaps);
+    }
+
+    function _eLeaves(uint256 index) internal view returns (bytes32[] memory ls) {
+        ls = new bytes32[](eHolders[index].length);
+        bytes32 tag = ELIGIBILITY_TAG;
+        for (uint256 i; i < ls.length; i++) {
+            ls[i] = MerkleHelper.eligibilityLeaf(tag, index, eHolders[index][i], eAmounts[index][i]);
+        }
+    }
+
+    /// HH3: `holder`'s leaf and proof in every uploaded tree, in root order. A holder missing from a tree gets amount 0 and an
+    /// empty proof, which the contract refuses.
+    function _elig(address holder) internal view returns (ArgusMigration.EligibilityProof[] memory e) {
+        e = new ArgusMigration.EligibilityProof[](eHolders.length);
+        for (uint256 k; k < eHolders.length; k++) {
+            for (uint256 i; i < eHolders[k].length; i++) {
+                if (eHolders[k][i] == holder) {
+                    e[k] = ArgusMigration.EligibilityProof({amount: eAmounts[k][i], proof: MerkleHelper.proof(_eLeaves(k), i)});
+                    break;
+                }
+            }
+        }
     }
 
     function _setTree(address[] memory hs, uint256[] memory bs) internal {
@@ -143,6 +197,7 @@ abstract contract MigrationTestBase is Test {
     }
 
     function _depositNew(uint256 amount, uint256 rate) internal {
+        if (autoNeutralRoot) _addNeutralRoot(mig);
         newT.mint(owner, amount);
         vm.startPrank(owner);
         newT.approve(address(mig), amount);

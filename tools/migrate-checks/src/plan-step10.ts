@@ -38,8 +38,13 @@
  * (src/migration-checks.ts), in any phase. Run it at runbook step 3 and again before step 5, because those checks can't be
  * overridden, and by step 9 the KAIRO is sold.
  *
- * HH1 (PRD v2.1): --plan must state feeBps (src/fee.ts). The launch's spend is held to the sale less feeOf(proceeds, feeBps), all of it
- * when the fee is waived; then any USDC Transfer out of the Safe from the sale's transaction until the launch is FEE_WAIVED_USDC_OUT.
+ * HH2 (PRD v2.1): --plan's feeBps (src/fee.ts; absent is 0) must equal --fee-bps, typed by the signer (FEE_BPS_MISMATCH), and the first
+ * line printed is the MIGRATION FEE line. The launch's spend is held to launchSpendOf(proceeds, feeBps), all of it at 0; at 0, any USDC
+ * Transfer out of the Safe from the sale's transaction until the launch is FEE_WAIVED_USDC_OUT.
+ *
+ * HH3 (PRD v2.1, runbook step 6a): the migration must already have its first eligibility root, at the sale's block, or step 9 is refused
+ * (NO_ELIGIBILITY_ROOT, CHECKPOINT_NOT_SALE_BLOCK). The Safe's nonce sequence after the sale: [n: step 7's fee transfer, only when the fee
+ * is above 0], addEligibilityRoot, step 8's USDC approval and launch, then this plan's approve and depositNewToken.
  *
  * Exit codes: 0 plan is good; 1 bad input or RPC failure; 2 refused before simulating; 3 the simulation disagreed, or a stray balance needs stating.
  * With no ARC_RPC_URL this exits 1, unlike the measurement scripts: a missing check must not look like a skip.
@@ -51,13 +56,16 @@ import { safeMessage, withRetry } from "./lib.js";
 import { migrationProblem, migrationSummary } from "./migration-checks.js";
 import { modulesLines, ModulesRefused, requireStatedModules } from "./safe-modules.js";
 import { planFromFile } from "./plan-modules.js";
-import { checkAnnouncedFee, checkNoUsdcOut, FeeRefused, feeLine, feePercent, parseUsdcOutAck, type StatedOut } from "./fee.js";
+import { checkFeeBpsFlag, checkNoUsdcOut, FeeRefused, feeHeadline, feeLine, feePercent, parseUsdcOutAck, type StatedOut } from "./fee.js";
 import { readUsdcOut } from "./launch-reads.js";
+import { ELIGIBILITY_ABI } from "./eligibility.js";
 import { assertPlannedTokenIsLaunched, checkUnsoldHeld, checkDevBuySpend, checkHoldingsMatchDevBuy, checkOwnLaunch, checkSale, launchPoolId, OwnLaunchRefused, SAFE_EXECUTION_FAILURE_TOPIC, SAFE_EXECUTION_SUCCESS_TOPIC, type LaunchRecord, type LaunchTx, type OwnLaunchEvidence } from "./own-launch.js";
 import { execThroughSafe, ForkFailed, startFork, stopFork } from "./fork-sim.js";
 import { parseSafeTxFile, plainCall, readSafeTxHash, SAFE_ABI, TxFileRefused, type SafeCall, type SafeTx } from "./safe-tx.js";
 import { checkHoldingsComplete, computePlan, depositTxProblem, MAX_INITIAL_SURPLUS_BPS, parseBaseUnits, PlanRefused, type Plan } from "./step10-plan.js";
 
+/** M1.11, R10-02: rehearse:live's measured range at 0 bps (M1_11_REPORT.md); re-measured on launch day, when the pool has moved. */
+const SUPPLY_SHARE_AT_ZERO_FEE = "80.75% (10% turnout) to 91.29% (100% turnout)";
 const MIGRATION = parseAbi([
   "function phase() view returns (uint8)",
   "function owner() view returns (address)",
@@ -236,14 +244,14 @@ async function main(): Promise<number> {
       json: { type: "string" },
       plan: { type: "string" },
       "verify-tx": { type: "string" },
-      "announced-fee-bps": { type: "string" },
+      "fee-bps": { type: "string" },
       "ack-usdc-out": { type: "string", multiple: true },
     },
   });
   const url = process.env.ARC_RPC_URL;
   if (!url) throw new Error("ARC_RPC_URL is not set, so nothing was checked. Do not sign");
   const preflight = values.preflight === true;
-  if (preflight && ["new-token", "new-tokens-held", "launch-tx", "sale-tx", "json", "ack-safe-supply-bps", "ack-held-below-dev-buy", "ack-held-above-dev-buy", "ack-dev-buy-short", "ack-sale-below-withdrawn", "ack-launch-terms", "ack-launch-shape", "accept-existing-balance", "block", "plan", "verify-tx", "announced-fee-bps", "ack-usdc-out"].some((name) => values[name as keyof typeof values] !== undefined)) throw new Error("--preflight takes only --migration, --safe, --portal and --migration-deploy-tx");
+  if (preflight && ["new-token", "new-tokens-held", "launch-tx", "sale-tx", "json", "ack-safe-supply-bps", "ack-held-below-dev-buy", "ack-held-above-dev-buy", "ack-dev-buy-short", "ack-sale-below-withdrawn", "ack-launch-terms", "ack-launch-shape", "accept-existing-balance", "block", "plan", "verify-tx", "fee-bps", "ack-usdc-out"].some((name) => values[name as keyof typeof values] !== undefined)) throw new Error("--preflight takes only --migration, --safe, --portal and --migration-deploy-tx");
   for (const name of preflight ? (["migration", "portal", "safe"] as const) : (["migration", "new-token", "portal", "safe"] as const)) {
     if (!values[name] || !isAddress(values[name]!, { strict: true })) throw new Error(`--${name} must be an address, with a valid checksum if it's mixed case`);
   }
@@ -253,7 +261,10 @@ async function main(): Promise<number> {
   const planRead = preflight ? null : planFromFile(values.plan, [["--safe", statedSafe], ["--portal", statedPortal], ["--migration", getAddress(values.migration!)]]);
   const allowedModules = planRead?.allowedModules ?? [];
   // Tools audit round 1, M-2 and M-1.
-  if (planRead) checkAnnouncedFee(planRead.fee.feeBps, values["announced-fee-bps"]);
+  if (planRead) {
+    checkFeeBpsFlag(planRead.fee.feeBps, values["fee-bps"]);
+    console.log(feeHeadline(planRead.fee.feeBps)); // HH2: the first line
+  }
   const statedOut = (values["ack-usdc-out"] ?? []).map(parseUsdcOutAck);
   if (statedOut.length > 0 && planRead?.fee.feeBps !== 0n) throw new FeeRefused("FEE_WAIVED_USDC_OUT", "--ack-usdc-out states USDC that left the Safe under a waived fee (feeBps 0), at step 8 or 9 only. A paid fee is read from feeTx");
   const hash32 = (name: "migration-deploy-tx" | "sale-tx") => {
@@ -312,6 +323,13 @@ async function main(): Promise<number> {
   const { evidence: launch, launchIndex } = await readOwnLaunch(client, { hash: launchTx!.toLowerCase() as Hex, head: blockNumber, migration, owner, newToken, ackTerms, ackShape: ackShape as Hex | undefined });
   if (((await withRetry(() => client.getCode({ address: newToken, blockNumber }))) ?? "0x") === "0x") throw new PlanRefused(`no contract at new token ${newToken}`);
   const sale = await readSale(client, { hash: saleTx, head: blockNumber, migration, owner, launch, launchIndex, ackShort, ackSold, feeBps: fee.feeBps, statedOut });
+  // HH3 (runbook step 6a): the balance checkpoint is uploaded before depositNewToken opens claims, and the first one is at the sale's
+  // block. Without it every late claim refuses (NoEligibilityRoot) until one is uploaded; at another block it isn't the runbook's cap.
+  // Read at the head, not --block: what matters is that the root exists when depositNewToken executes, and roots are append-only.
+  const [rootCount, saleReceipt] = await Promise.all([withRetry(() => client.readContract({ address: migration, abi: ELIGIBILITY_ABI, functionName: "eligibilityRootCount" })), withRetry(() => client.getTransactionReceipt({ hash: saleTx }))]);
+  if (rootCount === 0n) throw new PlanRefused(`NO_ELIGIBILITY_ROOT: the migration has no eligibility root. Runbook step 6a comes first: build the checkpoint at the sale's block ${saleReceipt.blockNumber} (tools/migrate-snapshot npm run checkpoint) and have the Safe call addEligibilityRoot (src/eligibility-root.ts), then plan step 9`);
+  const [, firstCheckpointBlock] = await withRetry(() => client.readContract({ address: migration, abi: ELIGIBILITY_ABI, functionName: "eligibilityRoots", args: [0n] }));
+  if (firstCheckpointBlock !== saleReceipt.blockNumber) throw new PlanRefused(`CHECKPOINT_NOT_SALE_BLOCK: the first eligibility root is at block ${firstCheckpointBlock}, and the Safe's sale ${saleTx} is in block ${saleReceipt.blockNumber}. The runbook's checkpoint is the end of the sale's block (HH3)`);
   const [ownerBalance, existing, decimals, symbol, supply] = await Promise.all([t<bigint>("balanceOf", [owner]), t<bigint>("balanceOf", [migration]), t<number>("decimals"), t<string>("symbol"), t<bigint>("totalSupply")]);
 
   // The input that F-1 abuses. If holdings were worked out backwards from a rate, this is where it stops.
@@ -356,9 +374,10 @@ async function main(): Promise<number> {
   console.log(`rounding dust  = amount - outstanding = ${plan.roundingDust} (at most ${plan.roundingBound}). It burns at day 90.`);
   const pctOfSupply = (raw: bigint) => Number((raw * 10_000n) / supply) / 100;
   console.log(`depositors get ${pctOfSupply(plan.outstanding)}% of the new token's total supply.`);
-  // M1.10b GG3: this branch's rehearse:live turnout table (scripts/rehearse-live.ts, "New supply to depositors") at Arc block 31,977,957, d = 10% to 100%
-  // (M1_10_REPORT.md section M1.10b). They move with the pool: M1.8 read 84.41% to 92.50% at block 31,612,399, the 2026-11-17 hand-off 83.96% to 92.34% at 31,760,497.
-  console.log(`READ THIS BEFORE SIGNING. The Safe holds ${Number(safeSupplyBps) / 100}% of the supply. The rehearsal on the live pool at Arc block 31,977,957 measured 81.18% (10% turnout) to 91.37% (100% turnout) from the one dev buy with a 2.5% fee (a waived fee buys a little more), and the figure moves with the pool. Much less means tokens are somewhere else and the rate is too low for good. More tokens in the Safe than are meant for depositors would make it too high.`);
+  // M1.11 (R10-02): this branch's rehearse:live turnout table (scripts/rehearse-live.ts, "New supply to depositors") at Arc blocks 32,112,712
+  // and 32,119,482 with --fee-bps 0, d = 10% to 100% (M1_11_REPORT.md). The figures move with the pool; M1.10b read 81.18% to 91.37% at
+  // 31,977,957 with the example paid fee (EXAMPLE_PAID_FEE_BPS).
+  console.log(`READ THIS BEFORE SIGNING. The Safe holds ${Number(safeSupplyBps) / 100}% of the supply. The rehearsal on the live pool at Arc blocks 32,112,712 and 32,119,482 measured ${SUPPLY_SHARE_AT_ZERO_FEE} from the one dev buy with no migration fee (a fee above 0 buys a little less), and the figure moves with the pool. Much less means tokens are somewhere else and the rate is too low for good. More tokens in the Safe than are meant for depositors would make it too high.`);
 
   const approveData = encodeFunctionData({ abi: ERC20, functionName: "approve", args: [migration, plan.amount] });
   const depositData = encodeFunctionData({ abi: MIGRATION, functionName: "depositNewToken", args: [newToken, plan.amount, plan.rateWad] });

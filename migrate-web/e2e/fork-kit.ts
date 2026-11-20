@@ -16,8 +16,8 @@ import { startArcFork } from "../../tools/migrate-checks/scripts/arc-fork-node.j
 import { deployThroughScript, scriptEnv } from "../../tools/migrate-checks/scripts/deploy-script.js";
 import { execThroughSafe } from "../../tools/migrate-checks/src/fork-sim.js";
 import { plainCall } from "../../tools/migrate-checks/src/safe-tx.js";
-import { feeOf } from "../../tools/migrate-checks/src/fee.js";
-import { snapshotFile, type Entry } from "./merkle";
+import { launchSpendOf } from "../../tools/migrate-checks/src/fee.js";
+import { checkpointFile, snapshotFile, type Entry } from "./merkle";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const MIG = JSON.parse(readFileSync(resolve(here, "../../contracts-migrate/out/ArgusMigration.sol/ArgusMigration.json"), "utf8"));
@@ -64,8 +64,10 @@ export interface Scenario {
   snapshot: string | null;
   phase: string;
   holders: Record<string, Address>;
-  /** HH1 (PRD v2.1): the scenario's fee in bps, and the page's VITE_FEE_BPS. 0 waives it: no step 7 at all. */
+  /** HH2 (PRD v2.1): the scenario's fee in bps, and the page's VITE_FEE_BPS. 0 (the baseline) has no step 7 at all. */
   feeBps: number;
+  /** HH3: the published checkpoint files, one per uploaded eligibility root, served beside the snapshot. */
+  checkpoints: string[];
 }
 
 export interface Holder {
@@ -169,17 +171,37 @@ export async function startKit(a: { upstream: string; block: bigint; deployWith:
   };
 
   let launchCount = 0;
-  /** Steps 5-9 as the Safe runs them: withdraw, sell, the fee (HH1: feeBps, none when 0), launch on the live Portal with all the rest as the dev buy, deposit. */
-  const toClaiming = async (migration: Address, feeBps: bigint) => {
+  /**
+   * Steps 5-9 as the Safe runs them: withdraw, sell, the eligibility checkpoint at the sale's block (HH3, step 6a; `checkpoint: false`
+   * leaves it out, for the page's "before any root" state), the fee (HH2: feeBps, none at 0), launch on the live Portal with all the
+   * rest as the dev buy, deposit. `beforeSale` runs before the Safe's sale (a holder dumping); `afterSale` after it (buying back).
+   */
+  const toClaiming = async (migration: Address, feeBps: bigint, o: { snap?: string; checkpoint?: boolean; beforeSale?: () => Promise<void>; afterSale?: () => Promise<void> } = {}) => {
+    if (o.beforeSale) await o.beforeSale();
     await safeExec(migration, mcall("withdrawDeposits", [SAFE]), "withdrawDeposits");
     const amount = (await client.readContract({ address: migration, abi: M, functionName: "withdrawnAmount" })) as bigint;
     const usdcBefore = await bal(USDC, SAFE);
     await safeExec(KAIRO, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [ROUTER, amount] }), "approve router");
     await safeExec(ROUTER, encodeFunctionData({ abi: ROUTER_ABI, functionName: "exactInputSingle", args: [{ tokenIn: KAIRO, tokenOut: USDC, fee: 10000, recipient: SAFE, amountIn: amount, amountOutMinimum: 1n, sqrtPriceLimitX96: 0n }] }), "sale");
     const proceeds = (await bal(USDC, SAFE)) - usdcBefore;
-    const fee = feeOf(proceeds, feeBps);
+    // HH3: the checkpoint, state at the end of the sale's block: every snapshot address's KAIRO plus what it had deposited.
+    let checkpoint: string | null = null;
+    if (o.checkpoint !== false && o.snap) {
+      const saleBlock = await client.getBlock();
+      const entries = await Promise.all(
+        (JSON.parse(o.snap).holders as Array<{ address: Address }>).map(async (h) => {
+          const [held, dep, late] = await Promise.all([client.readContract({ address: KAIRO, abi: ERC20, functionName: "balanceOf", args: [h.address], blockNumber: saleBlock.number }), client.readContract({ address: migration, abi: M, functionName: "deposited", args: [h.address], blockNumber: saleBlock.number }), client.readContract({ address: migration, abi: M, functionName: "lateDeposited", args: [h.address], blockNumber: saleBlock.number })]);
+          return { address: h.address, amount: (held as bigint) + (dep as bigint) + (late as bigint) };
+        }),
+      );
+      const c = checkpointFile({ chainId: 5042, token: KAIRO, migration, rootIndex: 0, checkpointBlock: saleBlock.number, checkpointBlockHash: saleBlock.hash!, snapshotRoot: rootOf(o.snap), snapshotBlock: FORK_BLOCK, entries });
+      await safeExec(migration, mcall("addEligibilityRoot", [c.root, saleBlock.number]), "addEligibilityRoot");
+      checkpoint = c.text;
+    }
+    if (o.afterSale) await o.afterSale();
+    const net = launchSpendOf(proceeds, feeBps);
+    const fee = proceeds - net;
     if (fee > 0n) await safeExec(USDC, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [FEE_WALLET, fee] }), "fee");
-    const net = proceeds - fee;
     const alloc = [10_000, 0, 0, 0] as const;
     const [terms, seed, , launchFee] = await client.readContract({ address: PORTAL, abi: PORTAL_ABI, functionName: "previewTerms", args: [USDC, 100, 100, alloc] });
     const name = `${a.namePrefix ?? "Kairo Reborn E2E"} ${++launchCount}`;
@@ -203,14 +225,16 @@ export async function startKit(a: { upstream: string; block: bigint; deployWith:
     const rate = (held * 10n ** 18n) / totalDeposited;
     await safeExec(token, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [migration, held] }), "approve migration");
     await safeExec(migration, mcall("depositNewToken", [token, held, rate]), "depositNewToken");
-    console.log(`  ${migration}: sold ${amount} KAIRO for ${proceeds} raw USDC, fee ${fee}, launched ${symbol} ${token}, deposited ${held} at rateWad ${rate}`);
+    console.log(`  ${migration}: sold ${amount} KAIRO for ${proceeds} raw USDC, fee ${fee}, ${checkpoint ? "checkpoint uploaded" : "NO checkpoint"}, launched ${symbol} ${token}, deposited ${held} at rateWad ${rate}`);
+    checkpoints.set(migration, checkpoint === null ? [] : [checkpoint]);
     return token;
   };
 
   const scenarios: Scenario[] = [];
+  const checkpoints = new Map<Address, string[]>();
   const phaseOf = async (m: Address) => ["Created", "Open", "Withdrawn", "Claiming", "Burned", "Cancelled"][Number(await client.readContract({ address: m, abi: M, functionName: "phase" }))];
   const add = async (name: string, d: { migration: Address; deployTx: Hex }, snap: string | null, hs: Record<string, Address>, feeBps: bigint) => {
-    scenarios.push({ name, ...d, snapshot: snap, phase: await phaseOf(d.migration), holders: hs, feeBps: Number(feeBps) });
+    scenarios.push({ name, ...d, snapshot: snap, phase: await phaseOf(d.migration), holders: hs, feeBps: Number(feeBps), checkpoints: checkpoints.get(d.migration) ?? [] });
     console.log(`scenario ${name}: ${d.migration} ${scenarios.at(-1)!.phase}`);
   };
 

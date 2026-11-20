@@ -4,6 +4,7 @@
  */
 import { getAddress, type Address, type Hex } from "viem";
 import { hashPair, standardLeaf } from "../../tools/migrate-checks/src/open-check-lib.js";
+import { ELIGIBILITY_TAG, eligibilityLeaf } from "../../tools/migrate-checks/src/eligibility.js";
 
 export interface Entry {
   address: Address;
@@ -49,4 +50,40 @@ export function snapshotFile(a: { chainId: number; token: Address; snapshotBlock
     null,
     2,
   );
+}
+
+/**
+ * HH3: a checkpoint proofs.json in `tools/migrate-snapshot checkpoint`'s shape, built from the tools' own eligibility leaf, so the page
+ * checks exactly what the Safe's signers check (tools/migrate-checks/src/eligibility.ts parseCheckpoint).
+ */
+export function checkpointFile(a: { chainId: number; token: Address; migration: Address; rootIndex: number; checkpointBlock: bigint; checkpointBlockHash: Hex; snapshotRoot: Hex; snapshotBlock: bigint; entries: ReadonlyArray<{ address: Address; amount: bigint }> }): { text: string; root: Hex } {
+  const idx = BigInt(a.rootIndex);
+  const leaves = a.entries.map((e) => ({ address: getAddress(e.address), amount: e.amount, leaf: eligibilityLeaf(idx, getAddress(e.address), e.amount) })).sort((x, y) => (BigInt(x.leaf) < BigInt(y.leaf) ? -1 : BigInt(x.leaf) > BigInt(y.leaf) ? 1 : 0));
+  const tree: Hex[] = new Array(2 * leaves.length - 1);
+  leaves.forEach((l, i) => (tree[tree.length - 1 - i] = l.leaf));
+  for (let i = tree.length - 1 - leaves.length; i >= 0; i--) tree[i] = hashPair(tree[2 * i + 1], tree[2 * i + 2]);
+  const proofOf = (address: Address): Hex[] => {
+    const i = leaves.findIndex((l) => l.address === getAddress(address));
+    const proof: Hex[] = [];
+    for (let n = tree.length - 1 - i; n > 0; n = Math.floor((n - 1) / 2)) proof.push(tree[n % 2 === 1 ? n + 1 : n - 1]);
+    return proof;
+  };
+  const text = JSON.stringify(
+    {
+      chainId: a.chainId,
+      token: getAddress(a.token),
+      migration: getAddress(a.migration),
+      rootIndex: a.rootIndex,
+      checkpointBlock: a.checkpointBlock.toString(),
+      checkpointBlockHash: a.checkpointBlockHash,
+      snapshotRoot: a.snapshotRoot,
+      snapshotBlock: a.snapshotBlock.toString(),
+      eligibilityTag: ELIGIBILITY_TAG,
+      root: tree[0],
+      accounts: a.entries.map((e) => ({ address: getAddress(e.address), amount: e.amount.toString(), proof: proofOf(e.address) })),
+    },
+    null,
+    2,
+  );
+  return { text, root: tree[0] };
 }

@@ -25,6 +25,7 @@ import { TSX_NODE } from "./children.js";
 import { FORK_TX_GAS } from "../src/fork-sim.js";
 import { readModules } from "../src/safe-modules.js";
 import { feeBpsFromText, feeOf } from "../src/fee.js";
+import { eligibilityLeaf } from "../src/eligibility.js";
 import { LIVE_SAFE, livePortal9Line, PORTAL, TEAM, USDC, type SendTx } from "./portal9-line.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -146,6 +147,8 @@ async function main() {
     // Step 9.
     const rateWad = (amount * 10n ** 18n) / deposit;
     await tx(safe, token, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [mig, amount] }), "approve new");
+    // HH3: the holder held through the sale, so the one-leaf checkpoint is its snapshot balance and changes nothing it measures.
+    await tx(safe, mig, mcall("addEligibilityRoot", [eligibilityLeaf(0n, HOLDER, snapshotBalance), (await client.getBlockNumber({ cacheTime: 0 })) - 1n]), "addEligibilityRoot");
     await tx(safe, mig, mcall("depositNewToken", [token, amount, rateWad]), "depositNewToken");
     await raw("evm_increaseTime", [60]);
     await raw("evm_mine", []);
@@ -168,7 +171,7 @@ async function main() {
       const s = (await raw("evm_snapshot", [])) as Hex;
       const before = await balance(token, HOLDER);
       const deadline = (await client.getBlock()).timestamp + 600n;
-      await tx(HOLDER, mig, mcall("lateDepositAndClaim", [late, snapshotBalance, [], BigInt(q.minUsdcOut), BigInt(q.minNewOut), deadline]), "the real late claim");
+      await tx(HOLDER, mig, mcall("lateDepositAndClaim", [late, snapshotBalance, [], [{ amount: snapshotBalance, proof: [] }], BigInt(q.minUsdcOut), BigInt(q.minNewOut), deadline]), "the real late claim");
       const paid = (await balance(token, HOLDER)) - before;
       assert(paid === payout, `late-quote said ${payout}, the real claim paid ${paid}`);
       await raw("evm_revert", [s]);

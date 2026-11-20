@@ -14,7 +14,7 @@ test("Open: the snapshot holder sees their balance and deposits with an exact ap
   const sc = scenario("open");
   const who = sc.holders.depositor;
   await useTestWallet(page, { account: who });
-  await serveSnapshot(page, sc.snapshot);
+  await serveSnapshot(page, sc.snapshot, sc.checkpoints);
   await page.goto(servers().open);
   await connect(page);
   await expect(page.getByTestId("phase")).toHaveText("Open");
@@ -32,7 +32,7 @@ test("Open: the snapshot holder sees their balance and deposits with an exact ap
 test("Open: a wallet that isn't in the snapshot is shown as not eligible", async ({ page }) => {
   const sc = scenario("open");
   await useTestWallet(page, { account: state().stranger });
-  await serveSnapshot(page, sc.snapshot);
+  await serveSnapshot(page, sc.snapshot, sc.checkpoints);
   await page.goto(servers().open);
   await connect(page);
   await expect(page.getByTestId("not-eligible")).toBeVisible();
@@ -58,7 +58,7 @@ test("Open: a tampered proofs.json is refused, and no deposit is offered", async
 test("Open: a wallet on the wrong chain is refused", async ({ page }) => {
   const sc = scenario("open");
   await useTestWallet(page, { account: sc.holders.depositor, chainId: 1 });
-  await serveSnapshot(page, sc.snapshot);
+  await serveSnapshot(page, sc.snapshot, sc.checkpoints);
   await page.goto(servers().open);
   await expect(page.getByTestId("phase")).toHaveText("Open");
   // wagmi may refuse the connection outright (chain 1 isn't configured) or connect on chain 1: either way the page must refuse.
@@ -71,7 +71,7 @@ test("Open: a wallet on the wrong chain is refused", async ({ page }) => {
 test("A migration that isn't owned by the pinned Safe is refused before anything is offered", async ({ page }) => {
   const sc = scenario("wrong-owner");
   await useTestWallet(page, { account: sc.holders.depositor });
-  await serveSnapshot(page, sc.snapshot);
+  await serveSnapshot(page, sc.snapshot, sc.checkpoints);
   await page.goto(servers()["wrong-owner"]);
   // Its initial owner was never the pinned Safe: refused outright (page audit round 4, L-2), not an owner-change warning.
   await expect(page.getByTestId("migration-refused")).toContainText("SAFE_NOT_PINNED");
@@ -84,7 +84,7 @@ test("A migration that isn't owned by the pinned Safe is refused before anything
 test("Cancelled: the depositor takes a refund", async ({ page }) => {
   const sc = scenario("cancelled");
   await useTestWallet(page, { account: sc.holders.depositor });
-  await serveSnapshot(page, sc.snapshot);
+  await serveSnapshot(page, sc.snapshot, sc.checkpoints);
   await page.goto(servers().cancelled);
   await connect(page);
   await expect(page.getByTestId("phase")).toHaveText("Cancelled");
@@ -118,7 +118,7 @@ test("Claiming: a pending owner set through the Safe shows a warning, keeps the 
   expect((await transfer(state().stranger as Address)).receipt.status).toBe("success");
   try {
     await useTestWallet(page, { account: sc.holders.depositor });
-    await serveSnapshot(page, sc.snapshot);
+    await serveSnapshot(page, sc.snapshot, sc.checkpoints);
     await page.goto(servers().claiming);
     await connect(page);
     await expect(page.getByTestId("owner-warning")).toContainText("PENDING_OWNER");
@@ -134,7 +134,7 @@ test("Claiming: a pending owner set through the Safe shows a warning, keeps the 
 test("Claiming: the depositor claims, and the burn warning shows", async ({ page }) => {
   const sc = scenario("claiming");
   await useTestWallet(page, { account: sc.holders.depositor });
-  await serveSnapshot(page, sc.snapshot);
+  await serveSnapshot(page, sc.snapshot, sc.checkpoints);
   await page.goto(servers().claiming);
   await connect(page);
   await expect(page.getByTestId("phase")).toHaveText("Claiming");
@@ -151,7 +151,7 @@ test("Claiming: late quote parity with late-quote at 3 sizes, then a late claim 
   const sc = scenario("claiming");
   const who = sc.holders.late;
   await useTestWallet(page, { account: who });
-  await serveSnapshot(page, sc.snapshot);
+  await serveSnapshot(page, sc.snapshot, sc.checkpoints);
   await page.goto(servers().claiming);
   await connect(page);
   await expect(page.getByTestId("late-claim")).toBeVisible();
@@ -190,7 +190,7 @@ test("Claiming: late quote parity with late-quote at 3 sizes, then a late claim 
 test("Burned: the holder view says the migration is over", async ({ page }) => {
   const sc = scenario("burned");
   await useTestWallet(page, { account: sc.holders.depositor });
-  await serveSnapshot(page, sc.snapshot);
+  await serveSnapshot(page, sc.snapshot, sc.checkpoints);
   await page.goto(servers().burned);
   await connect(page);
   await expect(page.getByTestId("phase")).toHaveText("Burned");
@@ -200,7 +200,7 @@ test("Burned: the holder view says the migration is over", async ({ page }) => {
 test("Claiming, before burnAt: Burn what's left is refused with a sentence, and no burn is offered (M1.9)", async ({ page }) => {
   const sc = scenario("claiming");
   await useTestWallet(page, { account: state().stranger });
-  await serveSnapshot(page, sc.snapshot);
+  await serveSnapshot(page, sc.snapshot, sc.checkpoints);
   await page.goto(servers().claiming);
   await connect(page);
   await expect(page.getByTestId("phase")).toHaveText("Claiming");
@@ -221,7 +221,7 @@ test("Past burnAt: a wallet that isn't in the snapshot burns what's left with bu
   const deadBefore = await client.readContract({ address: newT, abi: E, functionName: "balanceOf", args: [DEAD] });
   expect(held).toBeGreaterThan(0n);
   await useTestWallet(page, { account: state().stranger });
-  await serveSnapshot(page, sc.snapshot);
+  await serveSnapshot(page, sc.snapshot, sc.checkpoints);
   await page.goto(servers().expired);
   await connect(page);
   await expect(page.getByTestId("phase")).toHaveText("Claiming");
@@ -264,7 +264,7 @@ test("RPC load: JSON-RPC calls per 15 s tick on an idle page, counted on the wir
     },
   );
   await useTestWallet(page, { account: sc.holders.depositor });
-  await serveSnapshot(page, sc.snapshot);
+  await serveSnapshot(page, sc.snapshot, sc.checkpoints);
   await page.goto(servers().claiming);
   await connect(page);
   await expect(page.getByTestId("new-balance")).toBeVisible();
@@ -296,7 +296,7 @@ test("Open: the contract-holder panel's approve and deposit calldata, submitted 
   const raw = (method: string, params: unknown[]) => client.request({ method: method as never, params: params as never }) as Promise<unknown>;
   const M = parseAbi(["function deposited(address) view returns (uint256)"]);
   const before = await client.readContract({ address: sc.migration as Address, abi: M, functionName: "deposited", args: [holder] });
-  await serveSnapshot(page, sc.snapshot);
+  await serveSnapshot(page, sc.snapshot, sc.checkpoints);
   await page.goto(servers().open);
   await expect(page.getByTestId("phase")).toHaveText("Open");
   await expect(page.getByTestId("contract-holders")).toContainText("Do not move");
@@ -321,20 +321,106 @@ test("Open: the contract-holder panel's approve and deposit calldata, submitted 
   expect(after - before).toBe(1000n * 10n ** 18n);
 });
 
-test("HH1: built with VITE_FEE_BPS=0 the warnings say there is no fee; the suite's other pages, built with 250, say 2.5%", async ({ page }) => {
-  const sc = scenario("withdrawn-waived");
-  await useTestWallet(page, { account: sc.holders.depositor });
-  await serveSnapshot(page, sc.snapshot);
-  await page.goto(servers()["withdrawn-waived"]);
+test("HH2: built with the default fee (0) the warnings say exactly that no migration fee is taken; the paid page, built with 250, says 2.5%", async ({ page }) => {
+  const zero = scenario("withdrawn");
+  expect(zero.feeBps).toBe(0);
+  await useTestWallet(page, { account: zero.holders.depositor });
+  await serveSnapshot(page, zero.snapshot, zero.checkpoints);
+  await page.goto(servers().withdrawn);
   await connect(page);
   await expect(page.getByTestId("phase")).toHaveText("Withdrawn");
-  await expect(page.getByTestId("fee")).toHaveText("No fee: the fee is waived for this migration, so all of the USDC the sale recovers goes into the launch.");
-  await expect(page.getByTestId("usdc-flow")).toContainText("There is no fee, but depositors' USDC still pays the new token's 1% buy tax");
+  await expect(page.getByTestId("fee")).toHaveText("No migration fee is taken from the USDC the sale recovers.");
+  await expect(page.getByTestId("usdc-flow")).toContainText("Depositors' USDC still pays the new token's 1% buy tax");
   await expect(page.getByTestId("warnings")).not.toContainText("2.5%");
-  await shot(page, "19-holder-withdrawn-fee-waived");
-  const paid = scenario("withdrawn");
-  await serveSnapshot(page, paid.snapshot);
-  await page.goto(servers().withdrawn);
-  await expect(page.getByTestId("fee")).toHaveText("A 2.5% fee on the sale's proceeds goes to Argus (250 bps of the USDC the sale recovers).");
-  await expect(page.getByTestId("usdc-flow")).toContainText("Besides the 2.5% fee, depositors' USDC also pays");
+  await expect(page.getByTestId("warnings")).not.toContainText("Argus takes no fee");
+  await expect(page.getByTestId("keep-kairo-warning")).toHaveText("Keep your KAIRO in your snapshot wallet until the migration sale. Moving or selling it before then lowers what you can late-claim.");
+  const paid = scenario("withdrawn-paid");
+  expect(paid.feeBps).toBe(250);
+  await serveSnapshot(page, paid.snapshot, paid.checkpoints);
+  await page.goto(servers()["withdrawn-paid"]);
+  await expect(page.getByTestId("fee")).toHaveText("A 2.5% migration fee (250 bps) is taken from the USDC the sale recovers, before the launch.");
+  await expect(page.getByTestId("usdc-flow")).toContainText("Besides the 2.5% migration fee, depositors' USDC also pays");
+  await shot(page, "19-holder-withdrawn-fee-250");
+});
+
+test("HH3: before any balance check is uploaded, the late claim says it opens after the team publishes it, and offers nothing", async ({ page }) => {
+  const sc = scenario("claiming-noroot");
+  await useTestWallet(page, { account: sc.holders.late });
+  await serveSnapshot(page, sc.snapshot, sc.checkpoints);
+  await page.goto(servers()["claiming-noroot"]);
+  await connect(page);
+  await expect(page.getByTestId("phase")).toHaveText("Claiming");
+  await expect(page.getByTestId("late-no-checkpoint")).toHaveText("Late claims open after the team publishes the pre-sale balance check.");
+  await expect(page.getByTestId("late-amount")).toHaveCount(0);
+  await expect(page.getByTestId("late-send")).toHaveCount(0);
+  await shot(page, "27-holder-late-before-checkpoint");
+});
+
+test("HH3: a holder who moved KAIRO away before the sale and got it back is capped at what it still held; the honest holder isn't", async ({ page, browser }) => {
+  const sc = scenario("claiming");
+  const capped = sc.holders.capped;
+  const cp = JSON.parse(sc.checkpoints[0]) as { accounts: Array<{ address: string; amount: string }> };
+  const kept = BigInt(cp.accounts.find((x) => x.address === capped)!.amount);
+  const snapBalance = BigInt(JSON.parse(sc.snapshot!).holders.find((h: { address: string }) => h.address === capped).balance);
+  // H4 moved three quarters of its snapshot balance away; it had also deposited a twentieth in the "expired" scenario's migration,
+  // so it kept a fifth. Either way the checkpoint is below the snapshot and above 0.
+  expect(kept > 0n && kept <= snapBalance / 4n).toBe(true);
+  await useTestWallet(page, { account: capped });
+  await serveSnapshot(page, sc.snapshot, sc.checkpoints);
+  await page.goto(servers().claiming);
+  await connect(page);
+  await expect(page.getByTestId("late-limit")).toHaveAttribute("data-raw", kept.toString());
+  await expect(page.getByTestId("late-limit")).toContainText("can't use KAIRO bought back after the sale");
+  // It holds its whole snapshot balance again, but the field's maximum is the limit: one whole KAIRO past it can't be quoted.
+  const over = (kept / 10n ** 18n + 1n).toString();
+  await page.getByTestId("late-amount").fill(over);
+  await expect(page.getByTestId("late-quote")).toBeDisabled();
+  await shot(page, "28-holder-late-capped");
+  // The honest late claimer held through the sale: its limit is its snapshot balance.
+  const honest = sc.holders.late;
+  const honestSnap = BigInt(JSON.parse(sc.snapshot!).holders.find((h: { address: string }) => h.address === honest).balance);
+  const page2 = await browser.newPage(); // a fresh context: the first page's connection must not carry over
+  await useTestWallet(page2, { account: honest });
+  await serveSnapshot(page2, sc.snapshot, sc.checkpoints);
+  await page2.goto(servers().claiming);
+  await connect(page2);
+  await expect(page2.getByTestId("late-limit")).toHaveAttribute("data-raw", honestSnap.toString());
+  await expect(page2.getByTestId("late-limit")).toContainText("your snapshot balance");
+  await page2.close();
+});
+
+test("HH3: a tampered checkpoint file is refused, and nothing is offered", async ({ page }) => {
+  const sc = scenario("claiming");
+  const t = JSON.parse(sc.checkpoints[0]);
+  const capped = t.accounts.find((x: { address: string }) => x.address === sc.holders.capped);
+  capped.amount = JSON.parse(sc.snapshot!).holders.find((h: { address: string }) => h.address === sc.holders.capped).balance;
+  await useTestWallet(page, { account: sc.holders.capped });
+  await serveSnapshot(page, sc.snapshot, [JSON.stringify(t)]);
+  await page.goto(servers().claiming);
+  await connect(page);
+  await expect(page.getByTestId("late-checkpoint-refused")).toBeVisible();
+  await expect(page.getByTestId("late-amount")).toHaveCount(0);
+});
+
+test("R10-04: a head more than 60 s off this device's clock, either way, shows no quote and names both causes", async ({ page, browser }) => {
+  const sc = scenario("claiming");
+  // This device's clock, 10 minutes ahead of the fork's head.
+  await useTestWallet(page, { account: sc.holders.late, clockSkewSeconds: 600 });
+  await serveSnapshot(page, sc.snapshot, sc.checkpoints);
+  await page.goto(servers().claiming);
+  await connect(page);
+  await page.getByTestId("late-amount").fill("1");
+  await page.getByTestId("late-quote").click();
+  await expect(page.getByTestId("late-quote-error")).toContainText("Either the chain's RPC is behind or this device's clock is wrong");
+  await expect(page.getByTestId("late-quote-result")).toHaveCount(0);
+  // And 10 minutes behind it: the head "from the future" is refused the same way.
+  const page2 = await browser.newPage(); // a fresh context: the first page's connection must not carry over
+  await useTestWallet(page2, { account: sc.holders.late, clockSkewSeconds: -600 });
+  await serveSnapshot(page2, sc.snapshot, sc.checkpoints);
+  await page2.goto(servers().claiming);
+  await connect(page2);
+  await page2.getByTestId("late-amount").fill("1");
+  await page2.getByTestId("late-quote").click();
+  await expect(page2.getByTestId("late-quote-error")).toContainText("ahead of this device's clock");
+  await page2.close();
 });

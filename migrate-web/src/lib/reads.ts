@@ -49,6 +49,8 @@ export interface MigrationState {
   totalLateDeposited: bigint;
   totalLatePaid: bigint;
   totalPenaltyHeld: bigint;
+  /** HH3: the balance checkpoints the Safe has uploaded, in index order. Empty until the first: late claims refuse until then. */
+  eligibilityRoots: ReadonlyArray<{ root: Hex; checkpointBlock: bigint }>;
   old: TokenMeta;
   fresh: TokenMeta | null;
 }
@@ -70,7 +72,7 @@ const ZERO = "0x0000000000000000000000000000000000000000";
 /** ArgusMigration's immutables (contracts-migrate/src/ArgusMigration.sol: `immutable`). Read once. */
 const IMMUTABLES = ["portal", "oldToken", "quoteToken", "sourcePool", "poolManager", "depositDuration", "claimDuration", "cancelGrace", "latePenaltyBps"] as const;
 /** Everything else the page shows: read every tick, in one batch. */
-const STATE = ["phase", "owner", "newToken", "merkleRoot", "snapshotBlock", "snapshotUri", "depositEnd", "claimStart", "burnAt", "rateWad", "totalDeposited", "withdrawnAmount", "newTokenDeposited", "outstanding", "totalClaimed", "totalRefunded", "totalLateDeposited", "totalLatePaid", "totalPenaltyHeld"] as const;
+const STATE = ["phase", "owner", "newToken", "merkleRoot", "snapshotBlock", "snapshotUri", "depositEnd", "claimStart", "burnAt", "rateWad", "totalDeposited", "withdrawnAmount", "newTokenDeposited", "outstanding", "totalClaimed", "totalRefunded", "totalLateDeposited", "totalLatePaid", "totalPenaltyHeld", "eligibilityRootCount"] as const;
 
 interface Fixed {
   chainId: number;
@@ -126,6 +128,9 @@ export async function readMigration(client: PublicClient, migration: Address): P
   const v = Object.fromEntries(STATE.map((n, i) => [n, values[i]])) as Record<(typeof STATE)[number], unknown>;
   const f = fixed.values;
   const newToken = getAddress(v.newToken as Address);
+  // HH3: every uploaded root, at the same block. At most 8 (MAX_ELIGIBILITY_ROOTS).
+  const rootCount = Number(v.eligibilityRootCount as bigint);
+  const roots = rootCount === 0 ? [] : ((await batch(client, Array.from({ length: rootCount }, (_, i) => ({ address: migration, abi: MIGRATION_ABI, functionName: "eligibilityRoots", args: [BigInt(i)] })), blockNumber)) as Array<readonly [Hex, bigint]>);
   return {
     block: blockNumber,
     now: block.timestamp,
@@ -158,6 +163,7 @@ export async function readMigration(client: PublicClient, migration: Address): P
     totalLateDeposited: v.totalLateDeposited as bigint,
     totalLatePaid: v.totalLatePaid as bigint,
     totalPenaltyHeld: v.totalPenaltyHeld as bigint,
+    eligibilityRoots: roots.map(([root, checkpointBlock]) => ({ root, checkpointBlock: BigInt(checkpointBlock) })),
     old: fixed.old,
     fresh: newToken === ZERO ? null : await tokenMeta(client, newToken),
   };

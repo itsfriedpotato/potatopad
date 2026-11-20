@@ -6,6 +6,8 @@
   "description": "Builds the Argus Migrate holder snapshot and Merkle tree by replaying Transfer logs.",
   "scripts": {
     "snapshot": "tsx src/snapshot.ts",
+    "checkpoint": "tsx src/checkpoint.ts",
+    "fixture:eligibility": "tsx scripts/eligibility-fixture.ts",
     "test": "tsx --test src/*.test.ts",
     "typecheck": "tsc --noEmit",
     "prove:local": "tsx scripts/prove-local.ts"

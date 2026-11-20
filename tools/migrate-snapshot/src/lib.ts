@@ -152,8 +152,63 @@ export interface PoolAccount {
   poolBalance: bigint;
   positionsTotal: bigint;
   protocolFees: bigint;
-  /** poolBalance less every position and the protocol fees. Rounding dust, or KAIRO no position explains. */
+  /** Owner ruling 2026-11-20: the token in dEaD's live direct positions, counted as excluded. 0 when there are none. */
+  deadDirect: bigint;
+  /** poolBalance less every position, dEaD's direct positions and the protocol fees. Rounding dust, or KAIRO no position explains. */
   unexplained: bigint;
+}
+
+/** Owner ruling 2026-11-20: a live position minted on the pool itself with 0x...dEaD as owner, valued at the run's block. */
+export interface DeadDirectPosition {
+  owner: Address;
+  tickLower: number;
+  tickUpper: number;
+  amount: bigint;
+}
+
+/**
+ * Owner ruling 2026-11-20: the live positions minted on the pool itself (not through the manager), read by the pool's positions(key).
+ * One owned by 0x...dEaD is returned, to be valued and counted as excluded; any other owner's live one stops the run, DIRECT_POSITION.
+ * A position with no liquidity and nothing owed isn't live.
+ */
+export function deadDirectPositions<M extends { owner: Address; tickLower: number; tickUpper: number }, P extends readonly [bigint, bigint, bigint, bigint, bigint]>(direct: readonly M[], reads: readonly P[], pool: Address, npm: Address): Array<{ tickLower: number; tickUpper: number; p: P }> {
+  const dead: Array<{ tickLower: number; tickUpper: number; p: P }> = [];
+  direct.forEach((m, i) => {
+    const [liquidity, , , owed0, owed1] = reads[i];
+    if (liquidity === 0n && owed0 === 0n && owed1 === 0n) return;
+    if (getAddress(m.owner) === DEAD) dead.push({ tickLower: m.tickLower, tickUpper: m.tickUpper, p: reads[i] });
+    else throw new ReplayError(`DIRECT_POSITION: ${m.owner} holds a live position in ${pool} at ticks ${m.tickLower}..${m.tickUpper}, minted on the pool itself, not through ${npm}. This tool can only value the manager's positions, so it can't say how much of the pool is theirs`);
+  });
+  return dead;
+}
+
+const U256 = 1n << 256n;
+const U128 = 1n << 128n;
+
+/**
+ * Owner ruling 2026-11-20: what a direct position pays in one token on a full exit, the pool's own arithmetic. principal is what the
+ * pool's burn of all the liquidity returns (read by eth_call). The burn first credits the position the fees grown inside its range
+ * since it was last touched, exactly as Uniswap V3's Tick.getFeeGrowthInside and Position.update compute them, in uint256 arithmetic
+ * that wraps, the fee cast to uint128; collect then pays tokensOwed. The result is tokensOwed + fees + principal.
+ */
+export function directPositionValue(a: { liquidity: bigint; tickCurrent: number; tickLower: number; tickUpper: number; feeGrowthGlobal: bigint; feeGrowthOutsideLower: bigint; feeGrowthOutsideUpper: bigint; feeGrowthInsideLast: bigint; tokensOwed: bigint; principal: bigint }): bigint {
+  const wrap = (v: bigint) => ((v % U256) + U256) % U256;
+  const below = a.tickCurrent >= a.tickLower ? a.feeGrowthOutsideLower : wrap(a.feeGrowthGlobal - a.feeGrowthOutsideLower);
+  const above = a.tickCurrent < a.tickUpper ? a.feeGrowthOutsideUpper : wrap(a.feeGrowthGlobal - a.feeGrowthOutsideUpper);
+  const inside = wrap(a.feeGrowthGlobal - below - above);
+  const fees = ((wrap(inside - a.feeGrowthInsideLast) * a.liquidity) / U128) % U128;
+  return a.tokensOwed + fees + a.principal;
+}
+
+/**
+ * R10-24: --ack-pool-unexplained-raw as one canonical decimal, the only form written to proofs.json and the only form open-check
+ * reads: surrounding whitespace dropped, leading zeros dropped ("0" stays "0"). Anything but digits (a sign, an exponent, hex, a
+ * separator, a space inside) is refused: null.
+ */
+export function normaliseRaw(text: string): string | null {
+  const t = text.trim();
+  if (!/^[0-9]+$/.test(t)) return null;
+  return BigInt(t).toString();
 }
 
 /** Below this, unexplained KAIRO in the pool is the pool's rounding: each position and swap rounds down by a few raw units. */
@@ -164,15 +219,20 @@ export const POOL_DUST_RAW = 10n ** 12n;
  * the scan missed would show here as unexplained, and so would a plain transfer into the pool, which no tool can tell apart. Past
  * the dust the exact amount must be stated, after someone has found out which it is.
  */
-export function accountPool(a: { poolBalance: bigint; positions: readonly LpPosition[]; protocolFees: bigint; ackUnexplained?: bigint }): PoolAccount {
+export function accountPool(a: { poolBalance: bigint; positions: readonly LpPosition[]; protocolFees: bigint; ackUnexplained?: bigint; unvaluable?: readonly Unvaluable[]; deadDirect?: bigint }): PoolAccount {
   const positionsTotal = a.positions.reduce((s, p) => s + p.amount, 0n);
-  const unexplained = a.poolBalance - positionsTotal - a.protocolFees;
-  if (unexplained < 0n) throw new SelfCheckError(`POOL_OVERCOUNTED: the positions (${positionsTotal}) and protocol fees (${a.protocolFees}) come to more than the pool holds (${a.poolBalance}). A position was counted twice`);
+  const deadDirect = a.deadDirect ?? 0n;
+  const unexplained = a.poolBalance - positionsTotal - a.protocolFees - deadDirect;
+  if (unexplained < 0n) throw new SelfCheckError(`POOL_OVERCOUNTED: the positions (${positionsTotal})${deadDirect > 0n ? `, dEaD's direct positions (${deadDirect})` : ""} and protocol fees (${a.protocolFees}) come to more than the pool holds (${a.poolBalance}). A position was counted twice`);
   if (a.ackUnexplained !== undefined && a.ackUnexplained !== unexplained) throw new SelfCheckError(`POOL_UNEXPLAINED: --ack-pool-unexplained-raw ${a.ackUnexplained} isn't what the pool holds beyond its positions and fees: ${unexplained}`);
   if (unexplained > POOL_DUST_RAW && a.ackUnexplained === undefined) {
-    throw new SelfCheckError(`POOL_UNEXPLAINED: the pool holds ${unexplained} raw more than every position found and its protocol fees, past ${POOL_DUST_RAW} of rounding. Either the scan missed a position, and its owner would be left out, or someone sent the token straight to the pool. Find out which before anything else: re-run first (M1.8: a missed position gave a different figure on each run), then tools/migrate-checks/scripts/explain-pool-inflow.ts --block <this block> totals what was sent straight to the pool. Only if that total is this figure, state it with --ack-pool-unexplained-raw ${unexplained}`);
+    // R10-07: the figure is direct transfers PLUS every unvaluable position's KAIRO, and those positions are named: their LP is
+    // credited 0, so the figure can't be acknowledged as direct transfers until the owner has ruled on them.
+    const ids = [...(a.unvaluable ?? [])].map((u) => u.tokenId).sort((x, y) => (x < y ? -1 : x > y ? 1 : 0));
+    const uv = ids.length === 0 ? "No position was unvaluable." : `It includes the KAIRO of the unvaluable positions ${ids.join(", ")} (proofs.json "unvaluable"), credited 0: explain-pool-inflow can't see them, so its total won't be this figure, and an owner ruling on those positions comes before any acknowledgement. Until then their LP is credited 0.`;
+    throw new SelfCheckError(`POOL_UNEXPLAINED: the pool holds ${unexplained} raw more than every position found and its protocol fees, past ${POOL_DUST_RAW} of rounding. The figure is the token sent straight to the pool plus the token in positions that couldn't be valued; a position the scan missed would also show here, and its owner would be left out. ${uv} Find out which before anything else: re-run first (M1.8: a missed position gave a different figure on each run), then tools/migrate-checks/scripts/explain-pool-inflow.ts --block <this block> totals what was sent straight to the pool. Only if that total is this figure (with no unvaluable position), or after the owner's ruling, state it with --ack-pool-unexplained-raw ${unexplained}`);
   }
-  return { poolBalance: a.poolBalance, positionsTotal, protocolFees: a.protocolFees, unexplained };
+  return { poolBalance: a.poolBalance, positionsTotal, protocolFees: a.protocolFees, deadDirect, unexplained };
 }
 
 /** Sums the credit per owner for the positions whose owner isn't excluded. Owner order, so the output is reproducible. */
@@ -202,6 +262,10 @@ export function applyLpCredits(balances: Map<Address, bigint>, pool: Address, cr
  * The tokenId each of the manager's Mint logs on the pool belongs to: the manager's IncreaseLiquidity that follows it in the same
  * transaction. NonfungiblePositionManager calls pool.mint, then logs IncreaseLiquidity for that token, so a Mint is matched to the
  * first one after it. A Mint with none after it is refused: the scan must know every position.
+ *
+ * R10-23: such an orphan Mint is what a stranger produces by calling pool.mint with the manager as recipient. PRD v2.0 §6 AR-14
+ * (R9-02, owner decision 2026-11-18) accepts that risk: the tool stops before anything is signed; if it happens, the tool is changed
+ * to also require the Mint's sender to be the manager, and re-run AT THE SAME BLOCK, never an earlier one.
  */
 export function tokenIdsForMints(mints: ReadonlyArray<{ transactionHash: Hex; logIndex: number }>, receipts: ReadonlyMap<string, ReadonlyArray<{ address: Address; logIndex: number; tokenId: bigint | null }>>): bigint[] {
   const ids = new Set<bigint>();
@@ -209,7 +273,7 @@ export function tokenIdsForMints(mints: ReadonlyArray<{ transactionHash: Hex; lo
     const logs = receipts.get(mint.transactionHash.toLowerCase());
     if (!logs) throw new ReplayError(`no receipt was read for ${mint.transactionHash}`);
     const next = [...logs].filter((l) => l.logIndex > mint.logIndex && l.tokenId !== null).sort((a, b) => a.logIndex - b.logIndex)[0];
-    if (!next || next.tokenId === null) throw new ReplayError(`the pool's Mint at ${mint.transactionHash} log ${mint.logIndex} has no IncreaseLiquidity after it from the position manager, so its position can't be named`);
+    if (!next || next.tokenId === null) throw new ReplayError(`ORPHAN_MINT: the pool's Mint at ${mint.transactionHash} log ${mint.logIndex} has no IncreaseLiquidity after it from the position manager, so its position can't be named. A stranger's direct mint with the manager as recipient looks like this: PRD v2.0 §6 AR-14 (R9-02) applies. Change the tool to also require the Mint's sender to be the manager, and re-run at the same block; never fall back to an earlier block`);
     ids.add(next.tokenId);
   }
   return [...ids].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));

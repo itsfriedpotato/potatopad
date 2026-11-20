@@ -102,6 +102,12 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
     ///      out of liquidity, and each callback refuses a partial fill, so the limit is no slippage control. Min-outs are.
     uint160 private constant MIN_SQRT_PRICE_PLUS_1 = 4295128740;
     uint160 private constant MAX_SQRT_PRICE_MINUS_1 = 1461446703485210103287273052203988822378723970341;
+    /// @notice HH3 (PRD v2.1): the most eligibility roots the owner can ever add.
+    uint256 public constant MAX_ELIGIBILITY_ROOTS = 8;
+    /// @notice HH3: the domain of an eligibility leaf, keccak256(bytes.concat(keccak256(abi.encode(ELIGIBILITY_TAG, rootIndex,
+    ///         account, amount)))). A snapshot leaf encodes two words and an eligibility leaf four, and each root's own index
+    ///         is inside its leaves, so no proof for one tree verifies against another.
+    bytes32 public constant ELIGIBILITY_TAG = keccak256("ArgusMigration.eligibility.v1");
 
     IERC20 public immutable oldToken;
     /// @notice USDC on Arc. The currency between the source pool and the new token's Portal 9 pool (Y6).
@@ -155,6 +161,22 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
     mapping(address holder => bool done) public refunded;
     mapping(address holder => bool done) public claimed;
 
+    /// @notice HH3 (C1): a balance checkpoint. Each leaf is an account and the old token it held at the end of checkpointBlock
+    ///         (the snapshot's credit rules) plus what it had deposited here by then.
+    struct EligibilityRoot {
+        bytes32 root;
+        uint64 checkpointBlock;
+    }
+
+    /// @notice One account's leaf and proof in one eligibility root, given in root order to lateDepositAndClaim.
+    struct EligibilityProof {
+        uint256 amount;
+        bytes32[] proof;
+    }
+
+    /// @notice Append-only. Nothing removes or replaces an entry.
+    EligibilityRoot[] public eligibilityRoots;
+
     event DepositsOpened(bytes32 root, uint64 snapshotBlock, string uri, uint256 depositEnd);
     event Deposited(address indexed holder, uint256 credited, uint256 cumulative);
     event DepositsWithdrawn(address indexed to, uint256 amount);
@@ -165,6 +187,7 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
     event LateClaimed(address indexed holder, uint256 oldIn, uint256 usdcMid, uint256 newGross, uint256 payout, uint256 penalty);
     event Burned(uint256 oldAmount, uint256 newAmount);
     event Rescued(address indexed token, address indexed to, uint256 amount);
+    event EligibilityRootAdded(uint256 indexed index, bytes32 root, uint64 checkpointBlock);
 
     error ZeroAddress();
     error ZeroDuration();
@@ -205,6 +228,13 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
     error TokensLeftBehind(address token, uint256 balance, uint256 before);
     error ProtectedToken();
     error RenounceDisabled();
+    error TooManyEligibilityRoots();
+    error CheckpointBeforeSnapshot(uint64 checkpointBlock, uint64 snapshotBlock);
+    error CheckpointNotPast(uint64 checkpointBlock, uint256 currentBlock);
+    error NoEligibilityRoot();
+    error EligibilityProofCount(uint256 given, uint256 required);
+    error InvalidEligibilityProof(uint256 index);
+    error ExceedsEligibleBalance(uint256 limit, uint256 alreadyDeposited, uint256 requested);
 
     modifier inPhase(Phase required) {
         if (phase != required) revert WrongPhase(phase);
@@ -254,6 +284,11 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
         inPhase(Phase.Created)
     {
         if (root == bytes32(0)) revert ZeroRoot();
+        // HH3: a checkpoint added before the snapshot was posted must not predate it.
+        for (uint256 i; i < eligibilityRoots.length; i++) {
+            uint64 b = eligibilityRoots[i].checkpointBlock;
+            if (b < snapshotBlock_) revert CheckpointBeforeSnapshot(b, snapshotBlock_);
+        }
         merkleRoot = root;
         snapshotBlock = snapshotBlock_;
         snapshotUri = uri;
@@ -382,30 +417,33 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
     ///         public-class exact-input swap, which pays the launch's buy tax), and the caller gets 10,000 - latePenaltyBps
     ///         of what came out. The rest stays here, counted in totalPenaltyHeld, for burnAll. Nothing is paid from anyone
     ///         else's tokens, so a late claim can never short an on-time depositor.
+    ///         HH3 (C1): the caller can late-claim at most its limit, the minimum of its snapshot balance and its amount in every
+    ///         eligibility root, less everything it has already deposited (on time and late). An added root can only lower it.
     /// @dev   A fee-on-transfer old token can't take this path: a V3 pool refuses a callback that delivers less than it owes.
+    /// @param eligibility One leaf and proof per eligibility root, in root order. Every root must be proven.
     /// @param minUsdcOut The least quoteToken the sell may return.
     /// @param minNewOut The least new token the caller may be paid, after the penalty.
     function lateDepositAndClaim(
         uint256 amount,
         uint256 snapshotBalance,
         bytes32[] calldata proof,
+        EligibilityProof[] calldata eligibility,
         uint256 minUsdcOut,
         uint256 minNewOut,
         uint256 deadline
     ) external nonReentrant inPhase(Phase.Claiming) {
         if (block.timestamp >= burnAt) revert ClaimWindowClosed(burnAt);
         if (block.timestamp > deadline) revert DeadlineExpired(deadline);
-        _verify(msg.sender, snapshotBalance, proof);
+        uint256 limit = _lateLimit(msg.sender, snapshotBalance, proof, eligibility);
 
         uint256 oldBefore = oldToken.balanceOf(address(this));
         uint256 quoteBefore = quoteToken.balanceOf(address(this));
 
         // Steps 1-2: credit the delta and write the cap's state before any swap.
         uint256 credited = _pull(oldToken, amount);
-        uint256 lateCumulative = lateDeposited[msg.sender] + credited;
-        uint256 cumulative = deposited[msg.sender] + lateCumulative;
-        if (cumulative > snapshotBalance) revert ExceedsSnapshotBalance(cumulative, snapshotBalance);
-        lateDeposited[msg.sender] = lateCumulative;
+        uint256 already = deposited[msg.sender] + lateDeposited[msg.sender];
+        if (already > limit || credited > limit - already) revert ExceedsEligibleBalance(limit, already, credited);
+        lateDeposited[msg.sender] += credited;
         totalLateDeposited += credited;
 
         // Step 3.
@@ -514,6 +552,23 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
         emit Rescued(token, to, amount);
     }
 
+    /// @notice HH3 (C1). Adds a balance checkpoint. Append-only, at most MAX_ELIGIBILITY_ROOTS, from deployment until the claim
+    ///         window closes. checkpointBlock is at or after the snapshot block and already mined. The contract can't check a
+    ///         root's contents, but because a late claim is held to the minimum over every root, a root can only lower limits.
+    function addEligibilityRoot(bytes32 root, uint64 checkpointBlock) external onlyOwner {
+        Phase p = phase;
+        if (p == Phase.Burned || p == Phase.Cancelled) revert WrongPhase(p);
+        if (p == Phase.Claiming && block.timestamp >= burnAt) revert ClaimWindowClosed(burnAt);
+        if (root == bytes32(0)) revert ZeroRoot();
+        uint256 index = eligibilityRoots.length;
+        if (index >= MAX_ELIGIBILITY_ROOTS) revert TooManyEligibilityRoots();
+        // snapshotBlock is 0 until openDeposits, which then refuses a snapshot after any checkpoint already added.
+        if (checkpointBlock < snapshotBlock) revert CheckpointBeforeSnapshot(checkpointBlock, snapshotBlock);
+        if (checkpointBlock >= block.number) revert CheckpointNotPast(checkpointBlock, block.number);
+        eligibilityRoots.push(EligibilityRoot({root: root, checkpointBlock: checkpointBlock}));
+        emit EligibilityRootAdded(index, root, checkpointBlock);
+    }
+
     /// @notice R-11. Ownership moves only through Ownable2Step.
     function renounceOwnership() public view override onlyOwner {
         revert RenounceDisabled();
@@ -531,9 +586,49 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
         return Math.mulDiv(deposited[holder], rateWad, WAD, Math.Rounding.Floor);
     }
 
+    /// @notice HH3: how many eligibility roots exist.
+    function eligibilityRootCount() external view returns (uint256) {
+        return eligibilityRoots.length;
+    }
+
+    /// @notice HH3: what lateDepositAndClaim would hold `holder` to, from the same proofs. Reverts exactly as it would on a bad
+    ///         or missing proof or before any root exists. `available` is limit less everything already deposited, floored at 0.
+    function lateClaimLimit(
+        address holder,
+        uint256 snapshotBalance,
+        bytes32[] calldata proof,
+        EligibilityProof[] calldata eligibility
+    ) external view returns (uint256 limit, uint256 alreadyDeposited, uint256 available) {
+        limit = _lateLimit(holder, snapshotBalance, proof, eligibility);
+        alreadyDeposited = deposited[holder] + lateDeposited[holder];
+        available = alreadyDeposited >= limit ? 0 : limit - alreadyDeposited;
+    }
+
     // ---------------------------------------------------------------------------------------------
     // Internals
     // ---------------------------------------------------------------------------------------------
+
+    /// @dev HH3: min(snapshot balance, every eligibility root's amount), each proven.
+    function _lateLimit(
+        address holder,
+        uint256 snapshotBalance,
+        bytes32[] calldata proof,
+        EligibilityProof[] calldata eligibility
+    ) private view returns (uint256 limit) {
+        uint256 n = eligibilityRoots.length;
+        if (n == 0) revert NoEligibilityRoot();
+        _verify(holder, snapshotBalance, proof);
+        if (eligibility.length != n) revert EligibilityProofCount(eligibility.length, n);
+        limit = snapshotBalance;
+        for (uint256 i; i < n; i++) {
+            uint256 a = eligibility[i].amount;
+            bytes32 leaf = keccak256(bytes.concat(keccak256(abi.encode(ELIGIBILITY_TAG, i, holder, a))));
+            if (!MerkleProof.verifyCalldata(eligibility[i].proof, eligibilityRoots[i].root, leaf)) {
+                revert InvalidEligibilityProof(i);
+            }
+            if (a < limit) limit = a;
+        }
+    }
 
     /// @dev R-5. The Portal is the pinned source of truth for what a launch is: a token with no record, a record still being
     ///      written (its pool id is set last) or another quote is refused. The key is rebuilt the way the Portal builds it

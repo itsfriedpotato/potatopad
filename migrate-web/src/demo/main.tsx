@@ -15,6 +15,20 @@ import { installDemoWallet } from "./wallet";
 const env = import.meta.env as unknown as Record<string, string | undefined>;
 const status = installDemoWallet(env);
 
+// R10-04: the demo's fork runs days ahead of real time (its scenarios warp the clock), and the late claim refuses a head more than 60 s
+// off this device's clock either way. The demo only, never the production entry: Date.now follows the fork's head, read once at start.
+if (env.VITE_ARC_RPC_URL) {
+  void fetch(env.VITE_ARC_RPC_URL, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getBlockByNumber", params: ["latest", false] }) })
+    .then((r) => r.json())
+    .then((j: { result?: { timestamp?: string } }) => {
+      if (!j.result?.timestamp) return;
+      const off = Number(BigInt(j.result.timestamp)) * 1000 - Date.now();
+      const real = Date.now.bind(Date);
+      Date.now = () => real() + off;
+    })
+    .catch(() => undefined);
+}
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <DemoBanner status={status} env={env} />

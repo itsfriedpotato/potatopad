@@ -37,8 +37,9 @@ contract ArgusMigrationLateTest is MigrationTestBase {
     function _lateWith(address holder, uint256 amount, uint256 minUsdc, uint256 minNew, uint256 deadline) internal {
         uint256 snap = _snapOf(holder);
         bytes32[] memory p = _proofOf(holder);
+        ArgusMigration.EligibilityProof[] memory e = _elig(holder);
         vm.prank(holder);
-        mig.lateDepositAndClaim(amount, snap, p, minUsdc, minNew, deadline);
+        mig.lateDepositAndClaim(amount, snap, p, e, minUsdc, minNew, deadline);
     }
 
     // ---- the happy path, measured --------------------------------------------------------------
@@ -119,7 +120,7 @@ contract ArgusMigrationLateTest is MigrationTestBase {
         bytes32[] memory p = _proofOf(carol);
         vm.prank(carol);
         vm.expectRevert(abi.encodeWithSelector(ArgusMigration.UsdcOutTooLow.selector, 100e6, 100e6 + 1));
-        mig.lateDepositAndClaim(100e18, CAROL_SNAP, p, 100e6 + 1, 0, block.timestamp);
+        mig.lateDepositAndClaim(100e18, CAROL_SNAP, p, _elig(carol), 100e6 + 1, 0, block.timestamp);
         _lateWith(carol, 100e18, 100e6, 0, block.timestamp);
         assertEq(mig.lateDeposited(carol), 100e18);
     }
@@ -129,7 +130,7 @@ contract ArgusMigrationLateTest is MigrationTestBase {
         bytes32[] memory p = _proofOf(carol);
         vm.prank(carol);
         vm.expectRevert(abi.encodeWithSelector(ArgusMigration.NewOutTooLow.selector, 148.5e18, 148.5e18 + 1));
-        mig.lateDepositAndClaim(100e18, CAROL_SNAP, p, 0, 148.5e18 + 1, block.timestamp);
+        mig.lateDepositAndClaim(100e18, CAROL_SNAP, p, _elig(carol), 0, 148.5e18 + 1, block.timestamp);
         _lateWith(carol, 100e18, 0, 148.5e18, block.timestamp);
         assertEq(newT.balanceOf(carol), 148.5e18);
     }
@@ -142,7 +143,7 @@ contract ArgusMigrationLateTest is MigrationTestBase {
         bytes32[] memory p = _proofOf(carol);
         vm.prank(carol);
         vm.expectRevert(abi.encodeWithSelector(ArgusMigration.UsdcOutTooLow.selector, 50e6, 100e6));
-        mig.lateDepositAndClaim(100e18, CAROL_SNAP, p, 100e6, 0, block.timestamp);
+        mig.lateDepositAndClaim(100e18, CAROL_SNAP, p, _elig(carol), 100e6, 0, block.timestamp);
         assertEq(oldT.balanceOf(carol), held);
         assertEq(mig.lateDeposited(carol), 0);
         assertEq(mig.totalLateDeposited(), 0);
@@ -154,7 +155,7 @@ contract ArgusMigrationLateTest is MigrationTestBase {
         bytes32[] memory p = _proofOf(carol);
         vm.prank(carol);
         vm.expectRevert(abi.encodeWithSelector(ArgusMigration.DeadlineExpired.selector, block.timestamp - 1));
-        mig.lateDepositAndClaim(1e18, CAROL_SNAP, p, 0, 0, block.timestamp - 1);
+        mig.lateDepositAndClaim(1e18, CAROL_SNAP, p, _elig(carol), 0, 0, block.timestamp - 1);
         _lateWith(carol, 1e18, 0, 0, block.timestamp);
         assertEq(mig.lateDeposited(carol), 1e18);
     }
@@ -170,18 +171,18 @@ contract ArgusMigrationLateTest is MigrationTestBase {
         bytes32[] memory p = _proofOf(carol);
         vm.prank(carol);
         vm.expectRevert(abi.encodeWithSelector(ArgusMigration.ClaimWindowClosed.selector, mig.burnAt()));
-        mig.lateDepositAndClaim(1e18, CAROL_SNAP, p, 0, 0, type(uint256).max);
+        mig.lateDepositAndClaim(1e18, CAROL_SNAP, p, _elig(carol), 0, 0, type(uint256).max);
     }
 
     function test_R7_revert_wrongPhases() public {
         bytes32[] memory p = _proofOf(carol);
         vm.prank(carol);
         vm.expectRevert(abi.encodeWithSelector(ArgusMigration.WrongPhase.selector, ArgusMigration.Phase.Created));
-        mig.lateDepositAndClaim(1e18, CAROL_SNAP, p, 0, 0, block.timestamp);
+        mig.lateDepositAndClaim(1e18, CAROL_SNAP, p, _elig(carol), 0, 0, block.timestamp);
         _open();
         vm.prank(carol);
         vm.expectRevert(abi.encodeWithSelector(ArgusMigration.WrongPhase.selector, ArgusMigration.Phase.Open));
-        mig.lateDepositAndClaim(1e18, CAROL_SNAP, p, 0, 0, block.timestamp);
+        mig.lateDepositAndClaim(1e18, CAROL_SNAP, p, _elig(carol), 0, 0, block.timestamp);
     }
 
     function test_R7_revert_invalidProof() public {
@@ -189,7 +190,7 @@ contract ArgusMigrationLateTest is MigrationTestBase {
         bytes32[] memory p = _proofOf(carol);
         vm.prank(mallory);
         vm.expectRevert(ArgusMigration.InvalidProof.selector);
-        mig.lateDepositAndClaim(1e18, CAROL_SNAP, p, 0, 0, block.timestamp);
+        mig.lateDepositAndClaim(1e18, CAROL_SNAP, p, _elig(carol), 0, 0, block.timestamp);
     }
 
     function test_R7_revert_zeroAmount() public {
@@ -197,7 +198,7 @@ contract ArgusMigrationLateTest is MigrationTestBase {
         bytes32[] memory p = _proofOf(carol);
         vm.prank(carol);
         vm.expectRevert(ArgusMigration.ZeroAmount.selector);
-        mig.lateDepositAndClaim(0, CAROL_SNAP, p, 0, 0, block.timestamp);
+        mig.lateDepositAndClaim(0, CAROL_SNAP, p, _elig(carol), 0, 0, block.timestamp);
     }
 
     /// An amount that sells for nothing is refused, not swallowed: the holder keeps it.
@@ -207,7 +208,7 @@ contract ArgusMigrationLateTest is MigrationTestBase {
         bytes32[] memory p = _proofOf(carol);
         vm.prank(carol);
         vm.expectRevert(ArgusMigration.ZeroPayout.selector);
-        mig.lateDepositAndClaim(1, CAROL_SNAP, p, 0, 0, block.timestamp);
+        mig.lateDepositAndClaim(1, CAROL_SNAP, p, _elig(carol), 0, 0, block.timestamp);
         assertEq(mig.lateDeposited(carol), 0);
     }
 
@@ -218,7 +219,7 @@ contract ArgusMigrationLateTest is MigrationTestBase {
         bytes32[] memory p = _proofOf(carol);
         vm.prank(carol);
         vm.expectRevert(ArgusMigration.ZeroPayout.selector);
-        mig.lateDepositAndClaim(2, CAROL_SNAP, p, 0, 0, block.timestamp);
+        mig.lateDepositAndClaim(2, CAROL_SNAP, p, _elig(carol), 0, 0, block.timestamp);
     }
 
     /// A buy that produced nothing at all stops inside the callback.
@@ -229,7 +230,7 @@ contract ArgusMigrationLateTest is MigrationTestBase {
         bytes32[] memory p = _proofOf(carol);
         vm.prank(carol);
         vm.expectRevert(abi.encodeWithSelector(ArgusMigration.PartialBuy.selector, int256(-2), int256(0)));
-        mig.lateDepositAndClaim(2, CAROL_SNAP, p, 0, 0, block.timestamp);
+        mig.lateDepositAndClaim(2, CAROL_SNAP, p, _elig(carol), 0, 0, block.timestamp);
     }
 
     // ---- the snapshot cap across on-time plus late ---------------------------------------------
@@ -248,16 +249,16 @@ contract ArgusMigrationLateTest is MigrationTestBase {
         assertEq(mig.deposited(alice) + mig.lateDeposited(alice), ALICE_SNAP);
         bytes32[] memory p = _proofOf(alice);
         vm.prank(alice);
-        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.ExceedsSnapshotBalance.selector, ALICE_SNAP + 1, ALICE_SNAP));
-        mig.lateDepositAndClaim(1, ALICE_SNAP, p, 0, 0, block.timestamp);
+        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.ExceedsEligibleBalance.selector, ALICE_SNAP, ALICE_SNAP, 1));
+        mig.lateDepositAndClaim(1, ALICE_SNAP, p, _elig(alice), 0, 0, block.timestamp);
     }
 
     function test_R7_cap_firstLateDepositAlreadyPastIt() public {
         _toClaiming();
         bytes32[] memory p = _proofOf(bob);
         vm.prank(bob);
-        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.ExceedsSnapshotBalance.selector, BOB_SNAP + 1, BOB_SNAP));
-        mig.lateDepositAndClaim(BOB_SNAP - 100e18 + 1, BOB_SNAP, p, 0, 0, block.timestamp);
+        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.ExceedsEligibleBalance.selector, BOB_SNAP, 100e18, BOB_SNAP - 100e18 + 1));
+        mig.lateDepositAndClaim(BOB_SNAP - 100e18 + 1, BOB_SNAP, p, _elig(bob), 0, 0, block.timestamp);
     }
 
     // ---- malicious callers of the callbacks ----------------------------------------------------
@@ -333,14 +334,15 @@ contract ArgusMigrationLateTest is MigrationTestBase {
         newT.approve(address(m), 1e18);
         m.depositNewToken(address(newT), 1e18, RATE);
         vm.stopPrank();
+        _addNeutralRoot(m);
 
         evil.mint(carol, CAROL_SNAP);
         vm.prank(carol);
         evil.approve(address(m), type(uint256).max);
         bytes32[] memory p = _proofOf(carol);
-        evil.arm(address(m), abi.encodeCall(m.lateDepositAndClaim, (1e18, CAROL_SNAP, p, 0, 0, block.timestamp)));
+        evil.arm(address(m), abi.encodeCall(m.lateDepositAndClaim, (1e18, CAROL_SNAP, p, _elig(carol), 0, 0, block.timestamp)));
         vm.prank(carol);
-        m.lateDepositAndClaim(10e18, CAROL_SNAP, p, 0, 0, block.timestamp);
+        m.lateDepositAndClaim(10e18, CAROL_SNAP, p, _elig(carol), 0, 0, block.timestamp);
         assertTrue(evil.attempted());
         _assertReentryFailedOnTheGuard(evil.callbackSucceeded(), evil.callbackResult());
         assertEq(m.lateDeposited(carol), 10e18, "only the outer call counted");
@@ -361,6 +363,7 @@ contract ArgusMigrationLateTest is MigrationTestBase {
         newT.approve(address(m), 1e18);
         m.depositNewToken(address(newT), 1e18, RATE);
         vm.stopPrank();
+        _addNeutralRoot(m);
         evil.mint(carol, CAROL_SNAP);
         vm.prank(carol);
         evil.approve(address(m), type(uint256).max);
@@ -368,7 +371,7 @@ contract ArgusMigrationLateTest is MigrationTestBase {
         evilPool.armReenter(address(evil), abi.encodeCall(evil.arm, (address(m), abi.encodeCall(m.burnAll, ()))));
         bytes32[] memory p = _proofOf(carol);
         vm.prank(carol);
-        m.lateDepositAndClaim(10e18, CAROL_SNAP, p, 0, 0, block.timestamp);
+        m.lateDepositAndClaim(10e18, CAROL_SNAP, p, _elig(carol), 0, 0, block.timestamp);
         assertTrue(evil.attempted());
         _assertReentryFailedOnTheGuard(evil.callbackSucceeded(), evil.callbackResult());
     }
@@ -380,7 +383,7 @@ contract ArgusMigrationLateTest is MigrationTestBase {
         bytes[4] memory calls = [
             abi.encodeCall(mig.claim, ()),
             abi.encodeCall(mig.burnAll, ()),
-            abi.encodeCall(mig.lateDepositAndClaim, (1e18, CAROL_SNAP, p, 0, 0, block.timestamp)),
+            abi.encodeCall(mig.lateDepositAndClaim, (1e18, CAROL_SNAP, p, _elig(carol), 0, 0, block.timestamp)),
             abi.encodeCall(mig.rescue, (address(newT), owner))
         ];
         for (uint256 i; i < calls.length; i++) {
@@ -408,7 +411,7 @@ contract ArgusMigrationLateTest is MigrationTestBase {
         bytes32[] memory p = _proofOf(carol);
         vm.prank(carol);
         vm.expectRevert();
-        mig.lateDepositAndClaim(10e18, CAROL_SNAP, p, 0, 0, block.timestamp);
+        mig.lateDepositAndClaim(10e18, CAROL_SNAP, p, _elig(carol), 0, 0, block.timestamp);
         assertEq(mig.lateDeposited(carol), 0);
     }
 
@@ -421,7 +424,7 @@ contract ArgusMigrationLateTest is MigrationTestBase {
         bytes32[] memory p = _proofOf(carol);
         vm.prank(carol);
         vm.expectRevert(abi.encodeWithSelector(ArgusMigration.PartialSell.selector, int256(60e18), 100e18));
-        mig.lateDepositAndClaim(100e18, CAROL_SNAP, p, 0, 0, block.timestamp);
+        mig.lateDepositAndClaim(100e18, CAROL_SNAP, p, _elig(carol), 0, 0, block.timestamp);
         assertEq(mig.lateDeposited(carol), 0);
     }
 
@@ -431,7 +434,7 @@ contract ArgusMigrationLateTest is MigrationTestBase {
         bytes32[] memory p = _proofOf(carol);
         vm.prank(carol);
         vm.expectRevert(abi.encodeWithSelector(ArgusMigration.PartialSell.selector, int256(0), 100e18));
-        mig.lateDepositAndClaim(100e18, CAROL_SNAP, p, 0, 0, block.timestamp);
+        mig.lateDepositAndClaim(100e18, CAROL_SNAP, p, _elig(carol), 0, 0, block.timestamp);
     }
 
     /// A callback naming a different amount than was credited, from the pool, in flight: it takes neither more nor less.
@@ -441,7 +444,7 @@ contract ArgusMigrationLateTest is MigrationTestBase {
         bytes32[] memory p = _proofOf(carol);
         vm.prank(carol);
         vm.expectPartialRevert(ArgusMigration.PartialSell.selector);
-        mig.lateDepositAndClaim(100e18, CAROL_SNAP, p, 0, 0, block.timestamp);
+        mig.lateDepositAndClaim(100e18, CAROL_SNAP, p, _elig(carol), 0, 0, block.timestamp);
     }
 
     function test_R7_partialBuy_isRefused() public {
@@ -450,7 +453,7 @@ contract ArgusMigrationLateTest is MigrationTestBase {
         bytes32[] memory p = _proofOf(carol);
         vm.prank(carol);
         vm.expectPartialRevert(ArgusMigration.PartialBuy.selector);
-        mig.lateDepositAndClaim(100e18, CAROL_SNAP, p, 0, 0, block.timestamp);
+        mig.lateDepositAndClaim(100e18, CAROL_SNAP, p, _elig(carol), 0, 0, block.timestamp);
     }
 
     function test_R7_oldTokensComingBack_isRefused() public {
@@ -459,7 +462,7 @@ contract ArgusMigrationLateTest is MigrationTestBase {
         bytes32[] memory p = _proofOf(carol);
         vm.prank(carol);
         vm.expectRevert(abi.encodeWithSelector(ArgusMigration.TokensLeftBehind.selector, address(oldT), 1, 0));
-        mig.lateDepositAndClaim(100e18, CAROL_SNAP, p, 0, 0, block.timestamp);
+        mig.lateDepositAndClaim(100e18, CAROL_SNAP, p, _elig(carol), 0, 0, block.timestamp);
     }
 
     function test_R7_usdcComingBack_isRefused() public {
@@ -469,7 +472,7 @@ contract ArgusMigrationLateTest is MigrationTestBase {
         bytes32[] memory p = _proofOf(carol);
         vm.prank(carol);
         vm.expectRevert(abi.encodeWithSelector(ArgusMigration.TokensLeftBehind.selector, address(usdc), 1, 0));
-        mig.lateDepositAndClaim(100e18, CAROL_SNAP, p, 0, 0, block.timestamp);
+        mig.lateDepositAndClaim(100e18, CAROL_SNAP, p, _elig(carol), 0, 0, block.timestamp);
     }
 
     /// Other balances never mix in: stray old, USDC and new tokens are neither swept into the swaps nor paid to the claimer.
@@ -497,7 +500,7 @@ contract ArgusMigrationLateTest is MigrationTestBase {
         bytes32[] memory p = _proofOf(carol);
         vm.prank(carol);
         vm.expectRevert(bytes("IIA"));
-        mig.lateDepositAndClaim(100e18, CAROL_SNAP, p, 0, 0, block.timestamp);
+        mig.lateDepositAndClaim(100e18, CAROL_SNAP, p, _elig(carol), 0, 0, block.timestamp);
     }
 
     // ---- fuzz ----------------------------------------------------------------------------------
@@ -546,8 +549,8 @@ contract ArgusMigrationLateTest is MigrationTestBase {
         uint256 rest = room - first;
         bytes32[] memory p = _proofOf(alice);
         vm.prank(alice);
-        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.ExceedsSnapshotBalance.selector, ALICE_SNAP + 1, ALICE_SNAP));
-        mig.lateDepositAndClaim(rest + 1, ALICE_SNAP, p, 0, 0, block.timestamp);
+        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.ExceedsEligibleBalance.selector, ALICE_SNAP, onTime + first, rest + 1));
+        mig.lateDepositAndClaim(rest + 1, ALICE_SNAP, p, _elig(alice), 0, 0, block.timestamp);
         if (rest > 1e15) {
             _late(alice, rest);
             assertEq(mig.deposited(alice) + mig.lateDeposited(alice), ALICE_SNAP);
@@ -574,6 +577,7 @@ contract ArgusMigrationLateTest is MigrationTestBase {
         orientedNew.approve(address(m), 1e18);
         m.depositNewToken(newAddress, 1e18, RATE);
         vm.stopPrank();
+        _addNeutralRoot(m);
         (address c0,,,,) = m.newTokenPoolKey();
         assertEq(c0, newBelowQuote ? newAddress : address(usdc));
 
@@ -582,7 +586,7 @@ contract ArgusMigrationLateTest is MigrationTestBase {
         oldT.approve(address(m), amount);
         bytes32[] memory p = _proofOf(carol);
         vm.prank(carol);
-        m.lateDepositAndClaim(amount, CAROL_SNAP, p, 0, 0, block.timestamp);
+        m.lateDepositAndClaim(amount, CAROL_SNAP, p, _elig(carol), 0, 0, block.timestamp);
         (, uint256 newGross, uint256 payout, uint256 penalty) = _expectLate(amount, PENALTY);
         assertEq(orientedNew.balanceOf(carol), payout);
         assertEq(m.totalPenaltyHeld(), penalty);
@@ -603,7 +607,7 @@ contract ArgusMigrationLateTest is MigrationTestBase {
         vm.prank(carol);
         if (minUsdc > usdcMid) vm.expectRevert(abi.encodeWithSelector(ArgusMigration.UsdcOutTooLow.selector, usdcMid, minUsdc));
         else if (minNew > payout) vm.expectRevert(abi.encodeWithSelector(ArgusMigration.NewOutTooLow.selector, payout, minNew));
-        mig.lateDepositAndClaim(amount, CAROL_SNAP, p, minUsdc, minNew, block.timestamp);
+        mig.lateDepositAndClaim(amount, CAROL_SNAP, p, _elig(carol), minUsdc, minNew, block.timestamp);
         assertEq(newT.balanceOf(carol), minUsdc > usdcMid || minNew > payout ? 0 : payout);
     }
 }

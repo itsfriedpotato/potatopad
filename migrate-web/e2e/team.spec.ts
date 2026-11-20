@@ -34,20 +34,24 @@ for (const [name, phase] of PHASES) {
   });
 }
 
-test("HH1: team view built with VITE_FEE_BPS=0: the fee shows WAIVED, step 7 is marked none, and the Withdrawn commands have no step 7", async ({ page }) => {
-  const sc = scenario("withdrawn-waived");
-  await page.goto(`${servers()["withdrawn-waived"]}/team`);
+test("HH2: team view at the default fee (0): the fee reads 0 bps, there is no step-7 row, and the Withdrawn commands have no step 7; at 250 they do", async ({ page }) => {
+  const sc = scenario("withdrawn");
+  await page.goto(`${servers().withdrawn}/team`);
   await expect(page.getByTestId("team-phase")).toHaveText("Withdrawn");
-  await expect(page.getByTestId("team-fee")).toHaveText(/^WAIVED \(0 bps\): no step 7/);
-  await expect(page.getByTestId("team-runbook")).toContainText("No step 7: the fee is waived (feeBps 0)");
-  await expect(page.getByTestId("team-next")).toContainText("no step 7: the fee is waived");
+  await expect(page.getByTestId("team-fee")).toHaveText(/^0 bps \(0%\): no migration fee, so there is no step 7/);
+  await expect(page.getByTestId("team-runbook")).not.toContainText("fee wallet");
+  await expect(page.getByTestId("team-next")).toContainText("no step 7: the migration fee is 0");
   await expect(page.getByTestId("team-next")).not.toContainText("--fee-expected");
   await expect(page.getByTestId("team-next")).not.toContainText("--step7");
   await expect(page.getByTestId("team-next")).toContainText(`build-launch.ts --plan plan.json`);
+  // HH3: step 6a, the checkpoint at the sale's block, before step 9.
+  await expect(page.getByTestId("team-runbook")).toContainText("Eligibility checkpoint at the sale's block");
+  await expect(page.getByTestId("team-next")).toContainText("npm run checkpoint -- --snapshot");
+  await expect(page.getByTestId("team-next")).toContainText("eligibility-root.ts");
   await expect(page.getByTestId("team-next")).toContainText(sc.migration);
   await expect(page.locator("button")).toHaveCount(0);
-  await shot(page, "26-team-withdrawn-fee-waived");
-  await page.goto(`${servers().withdrawn}/team`);
+  await page.goto(`${servers()["withdrawn-paid"]}/team`);
   await expect(page.getByTestId("team-fee")).toHaveText(/^2\.5% \(250 bps\) of the sale's proceeds/);
   await expect(page.getByTestId("team-next")).toContainText("--fee-expected");
+  await shot(page, "26-team-withdrawn-fee-250");
 });

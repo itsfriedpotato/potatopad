@@ -14,6 +14,10 @@ export interface ScenarioState {
   snapshot: string | null;
   phase: string;
   holders: Record<string, string>;
+  /** HH3: the published checkpoint files, by root index. */
+  checkpoints: string[];
+  /** HH2: the page's VITE_FEE_BPS. */
+  feeBps: number;
 }
 export interface State {
   rpcUrl: string;
@@ -32,8 +36,17 @@ export const scenario = (name: string) => state().scenarios.find((s) => s.name =
  * chain id are the test's; everything else, eth_sendTransaction included, goes to the local fork, which runs with
  * --auto-impersonate, so a send from a real holder's address needs no key. No key exists anywhere.
  */
-export async function useTestWallet(page: Page, a: { account: string; chainId?: number }) {
+export async function useTestWallet(page: Page, a: { account: string; chainId?: number; clockSkewSeconds?: number }) {
   const s = state();
+  // R10-04: the page's clock follows the fork's, which the scenarios warp days ahead. Date.now is offset to the fork's head (plus any
+  // skew a test asks for), so the 60 s freshness check judges the fork, not the gap to real time.
+  const headRes = await fetch(s.rpcUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getBlockByNumber", params: ["latest", false] }) });
+  const headTs = Number(BigInt((await headRes.json()).result.timestamp));
+  const offsetMs = headTs * 1000 - Date.now() + (a.clockSkewSeconds ?? 0) * 1000;
+  await page.addInitScript((off: number) => {
+    const real = Date.now.bind(Date);
+    Date.now = () => real() + off;
+  }, offsetMs);
   await page.addInitScript(
     ({ account, chainId, rpc }) => {
       let id = 0;
@@ -64,8 +77,14 @@ export async function useTestWallet(page: Page, a: { account: string; chainId?: 
 }
 
 /** Serves the snapshot file at the page's configured URL. `edit` lets a test tamper with it. */
-export async function serveSnapshot(page: Page, text: string | null) {
+export async function serveSnapshot(page: Page, text: string | null, checkpoints: readonly string[] = []) {
   await page.route("**/snapshot/proofs.json", (route) => (text === null ? route.fulfill({ status: 404, body: "" }) : route.fulfill({ status: 200, contentType: "application/json", body: text })));
+  // HH3: the scenario's checkpoint files, beside proofs.json, by root index.
+  await page.route(/\/snapshot\/checkpoint-(\d+)\.json$/, (route) => {
+    const i = Number(/checkpoint-(\d+)\.json$/.exec(route.request().url())![1]);
+    const body = checkpoints[i];
+    return body === undefined ? route.fulfill({ status: 404, body: "" }) : route.fulfill({ status: 200, contentType: "application/json", body });
+  });
 }
 
 export async function connect(page: Page) {

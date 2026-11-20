@@ -9,6 +9,11 @@ library MerkleHelper {
         return keccak256(bytes.concat(keccak256(abi.encode(holder, balance))));
     }
 
+    /// HH3: an eligibility leaf, the contract's own encoding (ELIGIBILITY_TAG, rootIndex, account, amount), double-hashed.
+    function eligibilityLeaf(bytes32 tag, uint256 rootIndex, address holder, uint256 amount) internal pure returns (bytes32) {
+        return keccak256(bytes.concat(keccak256(abi.encode(tag, rootIndex, holder, amount))));
+    }
+
     function root(bytes32[] memory leaves) internal pure returns (bytes32) {
         bytes32[] memory level = leaves;
         while (level.length > 1) level = _next(level);

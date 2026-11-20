@@ -95,7 +95,7 @@ contract ArgusMigrationFuzzTest is MigrationTestBase {
         } else if (usdcMid == 0 || payout == 0) {
             vm.expectRevert(ArgusMigration.ZeroPayout.selector);
         }
-        mig.lateDepositAndClaim(lateIn, cap, p, 0, 0, block.timestamp);
+        mig.lateDepositAndClaim(lateIn, cap, p, _elig(carol), 0, 0, block.timestamp);
         if (c.oldFeeBps == 0 && usdcMid != 0 && payout != 0) {
             assertEq(newT.balanceOf(carol), payout);
             assertEq(mig.totalPenaltyHeld(), penaltyPart);

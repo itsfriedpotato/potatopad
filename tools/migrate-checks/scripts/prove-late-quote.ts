@@ -16,6 +16,7 @@ import { concatHex, encodeAbiParameters, encodeDeployData, encodeFunctionData, g
 import { exitAfterStopping, startArcFork } from "./arc-fork-node.js";
 import { TSX_NODE } from "./children.js";
 import { FORK_TX_GAS } from "../src/fork-sim.js";
+import { eligibilityLeaf, eligibilityRootOf } from "../src/eligibility.js";
 import { LIVE_BLOCK, livePortal9Line, PORTAL, TEAM } from "./portal9-line.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -136,12 +137,16 @@ async function main() {
     await tx(LAUNCHER, mig, mcall("withdrawDeposits", [LAUNCHER]), "withdraw");
     const rate = (opened * 10n ** 18n) / onTimeDeposit;
     await tx(LAUNCHER, token, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [mig, opened] }), "approve new");
+    // HH3: a checkpoint in which both holders held through the sale (the on-time one's amount counts its deposit), so the quote is unchanged.
+    const eRoot = eligibilityRootOf([{ address: LATE_HOLDER, amount: lateHeld }, { address: ON_TIME_HOLDER, amount: onTimeHeld }], 0n);
+    await tx(LAUNCHER, mig, mcall("addEligibilityRoot", [eRoot, (await client.getBlockNumber({ cacheTime: 0 })) - 1n]), "addEligibilityRoot");
     await tx(LAUNCHER, mig, mcall("depositNewToken", [token, opened, rate]), "depositNewToken");
     // The surcharge window closes after 3 seconds, and the hook's block checkpoint needs a new block.
     await raw("evm_increaseTime", [60]);
     await raw("evm_mine", []);
 
     const proofLate = [leaves[1]];
+    const eLate = [{ amount: lateHeld, proof: [eligibilityLeaf(0n, ON_TIME_HOLDER, onTimeHeld)] }];
     await tx(LATE_HOLDER, KAIRO, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [mig, lateHeld] }), "approve late");
     const sizes = [lateHeld / 1000n, lateHeld / 50n, lateHeld / 5n];
     for (const size of sizes) {
@@ -160,7 +165,7 @@ async function main() {
       const held = await balance(token, LATE_HOLDER);
       const migHeld = await balance(token, mig);
       const deadline = (await client.getBlock()).timestamp + 600n;
-      const receipt = await tx(LATE_HOLDER, mig, mcall("lateDepositAndClaim", [size, lateHeld, proofLate, BigInt(q.minUsdcOut), BigInt(q.minNewOut), deadline]), "the real late claim, with the printed minimums");
+      const receipt = await tx(LATE_HOLDER, mig, mcall("lateDepositAndClaim", [size, lateHeld, proofLate, eLate, BigInt(q.minUsdcOut), BigInt(q.minNewOut), deadline]), "the real late claim, with the printed minimums");
       const usdcMid = poolUsdc - (await balance(USDC, KAIRO_POOL));
       const payout = (await balance(token, LATE_HOLDER)) - held;
       const penalty = (await balance(token, mig)) - migHeld;
@@ -180,10 +185,10 @@ async function main() {
     const q0 = JSON.parse(readFileSync(out, "utf8"));
     const deadline = (await client.getBlock()).timestamp + 600n;
     const snap = (await raw("evm_snapshot", [])) as Hex;
-    const failed = await send(LATE_HOLDER, mig, mcall("lateDepositAndClaim", [lateHeld / 50n, lateHeld, proofLate, BigInt(q0.minUsdcOut), BigInt(q0.minNewOut) + 1n, deadline]));
+    const failed = await send(LATE_HOLDER, mig, mcall("lateDepositAndClaim", [lateHeld / 50n, lateHeld, proofLate, eLate, BigInt(q0.minUsdcOut), BigInt(q0.minNewOut) + 1n, deadline]));
     assert(failed.status === "reverted", "one unit above the truth should revert");
     await raw("evm_revert", [snap]);
-    const held = await send(LATE_HOLDER, mig, mcall("lateDepositAndClaim", [lateHeld / 50n, lateHeld, proofLate, BigInt(q0.minUsdcOut), BigInt(q0.minNewOut), deadline]));
+    const held = await send(LATE_HOLDER, mig, mcall("lateDepositAndClaim", [lateHeld / 50n, lateHeld, proofLate, eLate, BigInt(q0.minUsdcOut), BigInt(q0.minNewOut), deadline]));
     assert(held.status === "success", "exactly the truth should pass");
     pass(`${label}: at a zero margin, minNewOut + 1 reverts and minNewOut passes`);
 

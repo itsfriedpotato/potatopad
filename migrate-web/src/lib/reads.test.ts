@@ -14,6 +14,7 @@ const VALUES: Record<string, unknown> = {
   sourcePool: "0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db", poolManager: "0x8366a39CC670B4001A1121B8F6A443A643e40951", newToken: NEW, depositDuration: 1_209_600n, claimDuration: 7_776_000n, cancelGrace: 2_592_000n,
   latePenaltyBps: 2_500, merkleRoot: `0x${"12".repeat(32)}`, snapshotBlock: 29_194_401n, snapshotUri: "ipfs://x", depositEnd: 10n, claimStart: 20n, burnAt: 30n, rateWad: 5n, totalDeposited: 1n, withdrawnAmount: 1n,
   newTokenDeposited: 1n, outstanding: 1n, totalClaimed: 0n, totalRefunded: 0n, totalLateDeposited: 0n, totalLatePaid: 0n, totalPenaltyHeld: 0n, allowance: 0n, deposited: 7n, lateDeposited: 0n, entitlementOf: 9n, claimed: false, refunded: false,
+  eligibilityRootCount: 0n, eligibilityRoots: [`0x${"34".repeat(32)}`, 200n],
 };
 
 /** A client that answers through multicall only: any unbatched readContract fails the test. It counts every request. */
@@ -59,6 +60,22 @@ test("R9-18: immutables are read once; each tick is one block read and one Multi
   expect(w).toMatchObject({ address: ME, oldBalance: 4n, deposited: 7n, entitlement: 9n, newBalance: 3n, claimed: false });
   // Every state field is still there.
   expect(second).toMatchObject({ chainId: 5042, phase: 3, latePenaltyBps: 2_500, depositDuration: 1_209_600n, newToken: NEW, burnAt: 30n, rateWad: 5n });
+});
+
+test("HH3: the eligibility roots are read at the same block, in one more batch, only once any exist", async () => {
+  const { client, count } = fakeClient();
+  VALUES.eligibilityRootCount = 2n;
+  try {
+    await reads.readMigration(client, MIGRATION);
+    const before = { ...count };
+    const m = await reads.readMigration(client, MIGRATION);
+    expect(count.multicall - before.multicall).toBe(2);
+    expect(count.readContract).toBe(0);
+    expect(m.eligibilityRoots).toEqual([{ root: `0x${"34".repeat(32)}`, checkpointBlock: 200n }, { root: `0x${"34".repeat(32)}`, checkpointBlock: 200n }]);
+  } finally {
+    VALUES.eligibilityRootCount = 0n;
+  }
+  expect((await reads.readMigration(client, MIGRATION)).eligibilityRoots).toEqual([]);
 });
 
 test("R9-14: the token symbols keep their raw on-chain string beside the filtered display one", async () => {

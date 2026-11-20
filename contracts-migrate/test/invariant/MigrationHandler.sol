@@ -76,14 +76,29 @@ contract MigrationHandler is CommonBase, StdCheats, StdUtils {
         (mig, oldT, newT, foreignT, owner, safe) = (c.mig, c.oldT, c.newT, c.foreignT, c.owner, c.safe);
         (quoteT, pool, rateMin, rateMax) = (c.quoteT, c.pool, c.rateMin, c.rateMax);
         bytes32[] memory leaves = new bytes32[](actors_.length);
+        bytes32[] memory eLeaves = new bytes32[](actors_.length);
+        bytes32 tag = keccak256("ArgusMigration.eligibility.v1");
         for (uint256 i; i < actors_.length; i++) {
             leaves[i] = MerkleHelper.leaf(actors_[i], snaps_[i]);
+            eLeaves[i] = MerkleHelper.eligibilityLeaf(tag, 0, actors_[i], snaps_[i]);
         }
         for (uint256 i; i < actors_.length; i++) {
             actors.push(actors_[i]);
             snapshotBalance[actors_[i]] = snaps_[i];
             _proofs[actors_[i]] = MerkleHelper.proof(leaves, i);
+            _eProofs[actors_[i]] = MerkleHelper.proof(eLeaves, i);
         }
+        _eRoot = MerkleHelper.root(eLeaves);
+    }
+
+    /// HH3: one neutral checkpoint (every snapshot balance), uploaded before the first depositNewToken, so a late claim is held
+    /// to the same limit as before HH3. ArgusMigration.late.t.sol proves checkpoints that lower it.
+    mapping(address => bytes32[]) internal _eProofs;
+    bytes32 internal _eRoot;
+
+    function _eligibility(address actor) internal view returns (ArgusMigration.EligibilityProof[] memory e) {
+        e = new ArgusMigration.EligibilityProof[](1);
+        e[0] = ArgusMigration.EligibilityProof({amount: snapshotBalance[actor], proof: _eProofs[actor]});
     }
 
     function actorCount() external view returns (uint256) {
@@ -159,6 +174,11 @@ contract MigrationHandler is CommonBase, StdCheats, StdUtils {
         // At most 20% of the deposit above coverage while there are on-time deposits (MAX_INITIAL_SURPLUS_BPS), which
         // is at most a quarter of coverage.
         uint256 amount = required + bound(surplusSeed, 1, required == 0 ? 1e24 : required / 4 + 1);
+        if (mig.eligibilityRootCount() == 0 && mig.phase() == ArgusMigration.Phase.Withdrawn) {
+            if (block.number < mig.snapshotBlock() + 2) vm.roll(mig.snapshotBlock() + 2);
+            vm.prank(owner);
+            mig.addEligibilityRoot(_eRoot, uint64(block.number - 1));
+        }
         newT.mint(owner, amount);
         // Never startPrank here: a revert leaves it active and every later vm.prank then fails, which makes
         // the rest of the sequence a silent no-op. Measured, not hypothetical: it cost 80% of a campaign.
@@ -189,8 +209,9 @@ contract MigrationHandler is CommonBase, StdCheats, StdUtils {
         pool.setPrice(bound(priceSeed, price - price / 4, price + price / 4 + 1));
 
         Measure memory m = _measure(actor);
+        ArgusMigration.EligibilityProof[] memory e = _eligibility(actor);
         vm.prank(actor);
-        mig.lateDepositAndClaim(amount, snap, _proofs[actor], 0, 0, block.timestamp);
+        mig.lateDepositAndClaim(amount, snap, _proofs[actor], e, 0, 0, block.timestamp);
         _settleLate(actor, m);
     }
 

@@ -9,15 +9,19 @@
  * Writes the state file, prints READY, and keeps the fork up until it gets SIGTERM or its stdin closes.
  */
 import { writeFileSync } from "node:fs";
-import { createPublicClient, http, type PublicClient } from "viem";
+import { createPublicClient, encodeFunctionData, http, parseAbi, type PublicClient } from "viem";
 import { stopArcFork } from "../../tools/migrate-checks/scripts/arc-fork-node.js";
 import { demoScenarios } from "../demo/scenarios";
-import { SAFE, STRANGER, startKit, type Kit } from "./fork-kit";
+import { DEFAULT_FEE_BPS, EXAMPLE_PAID_FEE_BPS } from "../../tools/migrate-checks/src/fee.js";
+import { KAIRO, SAFE, STRANGER, startKit, type Kit } from "./fork-kit";
 
 export type { Scenario } from "./fork-kit";
 
-/** HH1 (PRD v2.1): the e2e suite's fee is the 2.5% example; one scenario, "withdrawn-waived", is built with the fee waived (0). */
-const FEE_BPS = 250n;
+/**
+ * HH2 (PRD v2.1): the e2e suite's fee is the baseline, DEFAULT_FEE_BPS (0, as KAIRO launches); one scenario, "withdrawn-paid", is built
+ * with the example paid fee (EXAMPLE_PAID_FEE_BPS) so step 7 stays exercised.
+ */
+const FEE_BPS = DEFAULT_FEE_BPS;
 
 /** A recent block (the prompt asks for one at or after 31,489,000). */
 export const FORK_BLOCK = 31_489_000n;
@@ -25,55 +29,70 @@ export const FORK_BLOCK = 31_489_000n;
 /** The e2e suite's scenarios. Time only moves forward on the fork, so the order matters. */
 async function e2eScenarios(k: Kit) {
   const { deploy, open, depositAs, warp, toClaiming, tx, mcall, safeExec, add, snapshot, holders, H: { H1, H2, H3, H4 } } = k;
-  // Every migration here uses durations inside ruling V3's bounds (deposit 1-60 days, claim 30-365, grace 7-90): the page runs the
+  const kairoTransfer = (to: string, amount: bigint) => encodeFunctionData({ abi: parseAbi(["function transfer(address,uint256) returns (bool)"]), functionName: "transfer", args: [to as `0x${string}`, amount] });
+  // R10-21: every migration here uses the Arc pins (14-day deposit, 90-day claim, 30-day grace), the only durations the tools and the page
+  // accept on chain 5042; the fork's clock is warped across them. (Before M1.11 they used V3's shortest windows.) The page runs the
   // tools' full deployment check, which refuses anything else.
   const DAY = 86_400n;
   // Burned, and (M1.9) Expired: the shortest windows V3 allows, deposited, launched, past burnAt. Burned is burned here; Expired is
   // left for the page's "Burn what's left" (burnAll) to burn.
   {
     const snap = snapshot(holders);
-    const d = await deploy({ deposit: DAY, claim: 30n * DAY, grace: 7n * DAY });
-    const e = await deploy({ deposit: DAY, claim: 30n * DAY, grace: 7n * DAY });
+    const d = await deploy();
+    const e = await deploy();
     await open(d.migration, snap);
     await open(e.migration, snap);
     await depositAs(d.migration, snap, H1, H1.balance / 20n);
     await depositAs(e.migration, snap, H4, H4.balance / 20n);
-    await warp(DAY + 1n);
-    await toClaiming(d.migration, FEE_BPS);
-    await toClaiming(e.migration, FEE_BPS);
-    await warp(30n * DAY + 1n);
+    await warp(14n * DAY + 1n);
+    await toClaiming(d.migration, FEE_BPS, { snap });
+    await toClaiming(e.migration, FEE_BPS, { snap });
+    await warp(90n * DAY + 1n);
     await tx(STRANGER, d.migration, mcall("burnAll", []), "burnAll");
     await add("burned", d, snap, { depositor: H1.address }, FEE_BPS);
     await add("expired", e, snap, { depositor: H4.address }, FEE_BPS);
   }
-  // Claiming: H1 and H2 deposited; H3 is in the snapshot and didn't (the late claimer). A 30-day claim window, then 17 days pass,
-  // so 13 days are left and the burn warning shows.
+  // Claiming: H1 and H2 deposited; H3 is in the snapshot and didn't, and held through the sale (the honest late claimer). HH3: H4 moved
+  // three quarters of its KAIRO away before the sale and got it back after, so the checkpoint caps its late claim at the quarter it kept
+  // (the capped holder). "claiming-noroot" is the same with no checkpoint uploaded yet. A 90-day claim window, then 63 + 14 days pass (the Withdrawn block warps too), so about 12
+  // days are left and the burn warning shows. One warp for both.
   {
     const snap = snapshot(holders);
-    const d = await deploy({ deposit: DAY, claim: 30n * DAY, grace: 7n * DAY });
+    const d = await deploy();
+    const n = await deploy();
     await open(d.migration, snap);
+    await open(n.migration, snap);
     await depositAs(d.migration, snap, H1, H1.balance / 10n);
     await depositAs(d.migration, snap, H2, H2.balance / 2n);
-    await warp(DAY + 1n);
-    await toClaiming(d.migration, FEE_BPS);
-    await warp(17n * DAY);
-    await add("claiming", d, snap, { depositor: H2.address, late: H3.address }, FEE_BPS);
+    await depositAs(n.migration, snap, H1, H1.balance / 10n);
+    await warp(14n * DAY + 1n);
+    const moved = H4.balance - H4.balance / 4n;
+    await toClaiming(d.migration, FEE_BPS, {
+      snap,
+      beforeSale: async () => void (await tx(H4.address, KAIRO, kairoTransfer(STRANGER, moved), "H4 moves KAIRO away before the sale")),
+      afterSale: async () => void (await tx(STRANGER, KAIRO, kairoTransfer(H4.address, moved), "H4 gets it back after the sale")),
+    });
+    await toClaiming(n.migration, FEE_BPS, { snap, checkpoint: false });
+    // 63 days now, and the Withdrawn scenario below warps 14 more: 12 days are left when the tests run, so the burn warning shows.
+    await warp(63n * DAY);
+    await add("claiming", d, snap, { depositor: H2.address, late: H3.address, capped: H4.address }, FEE_BPS);
+    await add("claiming-noroot", n, snap, { depositor: H1.address, late: H3.address }, FEE_BPS);
   }
-  // Withdrawn: deposits taken by the Safe, nothing launched yet. HH1: "withdrawn-waived" is the same with the fee waived
-  // (VITE_FEE_BPS=0): the page says "no fee", and /team's commands have no step 7. One warp for both, so no other scenario's clock moves.
+  // Withdrawn: deposits taken by the Safe, nothing launched yet. HH2: "withdrawn-paid" is the same with the example paid fee
+  // (VITE_FEE_BPS=250): the page states the percentage, and /team has step 7. One warp for both, so no other scenario's clock moves.
   {
     const snap = snapshot(holders);
-    const d = await deploy({ deposit: DAY, grace: 7n * DAY });
-    const w = await deploy({ deposit: DAY, grace: 7n * DAY });
+    const d = await deploy();
+    const w = await deploy();
     await open(d.migration, snap);
     await open(w.migration, snap);
     await depositAs(d.migration, snap, H4, H4.balance / 4n);
     await depositAs(w.migration, snap, H4, H4.balance / 4n);
-    await warp(DAY + 1n);
+    await warp(14n * DAY + 1n);
     await safeExec(d.migration, mcall("withdrawDeposits", [SAFE]), "withdrawDeposits");
     await safeExec(w.migration, mcall("withdrawDeposits", [SAFE]), "withdrawDeposits");
     await add("withdrawn", d, snap, { depositor: H4.address }, FEE_BPS);
-    await add("withdrawn-waived", w, snap, { depositor: H4.address }, 0n);
+    await add("withdrawn-paid", w, snap, { depositor: H4.address }, EXAMPLE_PAID_FEE_BPS);
   }
   // Cancelled: H4 deposited, then the Safe cancelled.
   {

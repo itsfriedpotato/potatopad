@@ -1095,12 +1095,13 @@ contract ArgusMigrationUnitTest is MigrationTestBase {
         newNR.approve(address(m), 200e18);
         m.depositNewToken(address(newNR), 200e18, RATE);
         vm.stopPrank();
+        _addNeutralRoot(m);
         vm.prank(alice);
         m.claim();
         assertEq(newNR.balanceOf(alice), 200e18);
         vm.startPrank(carol);
         oldNR.approve(address(m), type(uint256).max);
-        m.lateDepositAndClaim(10e18, CAROL_SNAP, _proofOf(carol), 10e6, 0, block.timestamp);
+        m.lateDepositAndClaim(10e18, CAROL_SNAP, _proofOf(carol), _elig(carol), 10e6, 0, block.timestamp);
         vm.stopPrank();
         // 10 USDC, less 1%, at 2 new per USDC: 19.8 gross, 14.85 paid, 4.95 burned later.
         assertEq(newNR.balanceOf(carol), 14.85e18);
@@ -1178,11 +1179,12 @@ contract ArgusMigrationUnitTest is MigrationTestBase {
         evil.approve(address(mig), 1_000e18);
         mig.depositNewToken(address(evil), 1_000e18, RATE);
         vm.stopPrank();
+        _addNeutralRoot(mig);
         _fund(carol, CAROL_SNAP);
         bytes32[] memory p = _proofOf(carol);
-        evil.arm(address(mig), abi.encodeCall(mig.lateDepositAndClaim, (1e18, CAROL_SNAP, p, 0, 0, block.timestamp)));
+        evil.arm(address(mig), abi.encodeCall(mig.lateDepositAndClaim, (1e18, CAROL_SNAP, p, _elig(carol), 0, 0, block.timestamp)));
         vm.prank(carol);
-        mig.lateDepositAndClaim(1e18, CAROL_SNAP, p, 0, 0, block.timestamp);
+        mig.lateDepositAndClaim(1e18, CAROL_SNAP, p, _elig(carol), 0, 0, block.timestamp);
         _assertGuardFired(evil);
         assertEq(mig.lateDeposited(carol), 1e18);
 

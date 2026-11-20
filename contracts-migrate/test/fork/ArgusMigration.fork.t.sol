@@ -149,7 +149,27 @@ contract ArgusMigrationForkTest is Test {
         assertEq(kairo.balanceOf(address(lifecycleMig)), 0);
     }
 
+    /// HH3: the checkpoint at the end of the current block, from live state: each holder's KAIRO plus its deposit.
+    ArgusMigration.EligibilityProof[3] internal lifecycleElig;
+
+    function _checkpoint() internal {
+        bytes32[] memory el = new bytes32[](3);
+        uint256[3] memory amounts;
+        for (uint256 i; i < 3; i++) {
+            amounts[i] = kairo.balanceOf(holders[i]) + lifecycleMig.deposited(holders[i]);
+            el[i] = MerkleHelper.eligibilityLeaf(lifecycleMig.ELIGIBILITY_TAG(), 0, holders[i], amounts[i]);
+        }
+        uint64 at = uint64(block.number);
+        vm.roll(block.number + 1);
+        safe.exec(address(lifecycleMig), abi.encodeCall(lifecycleMig.addEligibilityRoot, (MerkleHelper.root(el), at)));
+        for (uint256 i; i < 3; i++) {
+            lifecycleElig[i].amount = amounts[i];
+            lifecycleElig[i].proof = MerkleHelper.proof(el, i);
+        }
+    }
+
     function _depositNewToken() internal {
+        _checkpoint();
         uint256 coverage = lifecycleMig.totalDeposited() * 2;
         newToken.mint(address(safe), coverage);
         safe.exec(address(newToken), abi.encodeCall(newToken.approve, (address(lifecycleMig), coverage)));
@@ -173,7 +193,9 @@ contract ArgusMigrationForkTest is Test {
         uint256 poolUsdcBefore = IERC20(USDC).balanceOf(KAIRO_POOL);
         vm.startPrank(holders[2]);
         kairo.approve(address(lifecycleMig), balances[2]);
-        lifecycleMig.lateDepositAndClaim(balances[2], balances[2], proof2, 1, 0, block.timestamp);
+        ArgusMigration.EligibilityProof[] memory e2 = new ArgusMigration.EligibilityProof[](1);
+        e2[0] = lifecycleElig[2];
+        lifecycleMig.lateDepositAndClaim(balances[2], balances[2], proof2, e2, 1, 0, block.timestamp);
         vm.stopPrank();
         uint256 lateCredited = lifecycleMig.lateDeposited(holders[2]);
         assertEq(lateCredited, balances[2]);
