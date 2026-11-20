@@ -545,8 +545,11 @@ async function main() {
   passes(toolRun("check-launch", ["--tx", builderJson, "--safe-tx-gas", launchGas.toString(), "--plan", planFile(), ...ackLeft, ...supplyArgs]), /CHECK-LAUNCH OK/, "check-launch --tx on build-launch's transaction-builder export with --safe-tx-gas (the second signer)");
   if (waived) {
     // HH1: with the fee waived, no USDC may leave the Safe between the sale and the launch. One raw unit out, on a fork snapshot that's undone.
+    // Sent as the Safe, impersonated, not through execTransaction: a Safe transaction would use launch.json's nonce, and check-launch would
+    // then stop on STALE_NONCE before it reads the transfer (the first M1.11 rehearsal at 32113230 failed exactly so).
     const outSnap = (await raw("evm_snapshot", [])) as Hex;
-    await safeRun(plainCall(USDC, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [STRANGER, 1n] }), 0), "one raw USDC out of the Safe (undone)");
+    await fuel(SAFE);
+    await tx(SAFE, USDC, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [STRANGER, 1n] }), "one raw USDC out of the Safe, impersonated (undone)");
     refused(toolRun("check-launch", ["--tx", launchJson, "--plan", planFile(), ...ackLeft, ...supplyArgs]), /FEE_WAIVED_USDC_OUT/, "check-launch --tx after one raw USDC left the Safe, with the fee waived (HH1)");
     assert((await raw("evm_revert", [outSnap])) === true, "the fork didn't return from the USDC-out case");
   }
