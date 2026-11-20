@@ -3,7 +3,7 @@
  * by a visitor and none can be changed by a URL. A bad value stops the page with a reason rather than guessing.
  */
 import { getAddress, isAddress, type Address, type Hex } from "viem";
-import { feeBpsFromText } from "@tools/fee.js";
+import { feeBpsFromSetting } from "@tools/fee.js";
 
 export interface PageConfig {
   rpcUrl: string;
@@ -20,7 +20,7 @@ export interface PageConfig {
   /** VITE_LATE_RANGE_MEASURED_AT and VITE_CARRY_OVER_MEASURED_AT, as unix seconds (R9-18). */
   lateRangeMeasuredAt: number;
   carryOverMeasuredAt: number;
-  /** HH1 (PRD v2.1): VITE_FEE_BPS, required, 0 to 500, the plan's feeBps. 0: the fee is waived for this migration. */
+  /** HH2 (PRD v2.1): VITE_FEE_BPS, 0 to 500, the plan's feeBps. Absent is 0 (DEFAULT_FEE_BPS), the baseline: KAIRO launches at 0. */
   feeBps: bigint;
 }
 
@@ -99,8 +99,8 @@ export function readConfig(env: Record<string, string | undefined>): PageConfig 
   const carryOver = need("VITE_CARRY_OVER_TEXT");
   const lateRangeMeasuredAt = measuredAt("VITE_LATE_RANGE_MEASURED_AT", env.VITE_LATE_RANGE_MEASURED_AT);
   const carryOverMeasuredAt = measuredAt("VITE_CARRY_OVER_MEASURED_AT", env.VITE_CARRY_OVER_MEASURED_AT);
-  // HH1: the tools' own parser (src/fee.ts): digits only, 0 to 500, no default. A bad value stops the page like any other.
-  const feeBps = feeBpsFromText(env.VITE_FEE_BPS, "VITE_FEE_BPS");
+  // HH2: the tools' own parser (src/fee.ts): absent is 0; otherwise digits only, 0 to 500. A bad value stops the page like any other.
+  const feeBps = feeBpsFromSetting(env.VITE_FEE_BPS, "VITE_FEE_BPS");
   return {
     rpcUrl: need("VITE_ARC_RPC_URL"),
     migration: getAddress(migration),

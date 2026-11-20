@@ -5,11 +5,12 @@
  */
 import type { Kit } from "../e2e/fork-kit";
 import { SAFE } from "../e2e/fork-kit";
+import { DEFAULT_FEE_BPS } from "../../tools/migrate-checks/src/fee.js";
 
 const DAY = 86_400n;
 
-/** HH1 (PRD v2.1): the demo's fee is the 2.5% example, and its pages are built with VITE_FEE_BPS=250. */
-export const DEMO_FEE_BPS = 250n;
+/** HH2 (PRD v2.1): the demo's fee is the baseline, 0 (as KAIRO launches), and its pages are built with VITE_FEE_BPS=0. */
+export const DEMO_FEE_BPS = DEFAULT_FEE_BPS;
 
 export async function demoScenarios(k: Kit) {
   const { deploy, open, depositAs, warp, toClaiming, mcall, safeExec, add, snapshot, holders, H: { H1, H2, H3, H4 } } = k;
@@ -23,7 +24,7 @@ export async function demoScenarios(k: Kit) {
     await open(d.migration, snap, uri);
     await depositAs(d.migration, snap, H4, H4.balance / 20n);
     await warp(14n * DAY + 1n);
-    await toClaiming(d.migration, DEMO_FEE_BPS);
+    await toClaiming(d.migration, DEMO_FEE_BPS, { snap });
     await warp(90n * DAY + 1n);
     await add("past-burn", d, snap, { depositor: H4.address }, DEMO_FEE_BPS);
   }
@@ -35,7 +36,7 @@ export async function demoScenarios(k: Kit) {
     await depositAs(d.migration, snap, H1, H1.balance / 10n);
     await depositAs(d.migration, snap, H2, H2.balance / 2n);
     await warp(14n * DAY + 1n);
-    await toClaiming(d.migration, DEMO_FEE_BPS);
+    await toClaiming(d.migration, DEMO_FEE_BPS, { snap });
     await add("claiming", d, snap, { depositor: H2.address, late: H3.address }, DEMO_FEE_BPS);
   }
   // Withdrawn: the Safe has taken the deposits; nothing launched yet. Holders can only wait.

@@ -241,8 +241,8 @@ test("R9-18: a signed launch's deadline window is at most 3,600 s, as the sale's
 test("R9-09: the launch's safeTxGas must be stated, and fit Arc's cap: 0 is refused", () => {
   assert.throws(() => decodeLaunchCall(safeTx({ safeTxGas: 0n }), ctx()), code("SAFE_TX_GAS"), "0");
   assert.equal(decodeLaunchCall(safeTx({ safeTxGas: 5_000_000n }), ctx()).symbol, "KAI");
-  assert.throws(() => decodeLaunchCall(safeTx({ safeTxGas: 16_777_216n - 400_000n + 1n }), ctx()), code("SAFE_TX_GAS"), "over the cap with the Safe's headroom");
-  assert.equal(decodeLaunchCall(safeTx({ safeTxGas: 16_777_216n - 400_000n }), ctx()).symbol, "KAI");
+  assert.throws(() => decodeLaunchCall(safeTx({ safeTxGas: 16_219_269n }), ctx()), code("SAFE_TX_GAS"), "R10-10: one over floor(S*64/63) + 500 + 300,000 <= the cap");
+  assert.equal(decodeLaunchCall(safeTx({ safeTxGas: 16_219_268n }), ctx()).symbol, "KAI", "R10-10: exactly the bound");
   // The fee keeps safeTxGas 0 (outside R9-09).
   const fee = (o: Partial<SafeTx>): SafeTx => ({ to: USDC, value: 0n, data: feeTransferData(a(0x500), 25n), operation: 0, nonce: 3n, safeTxGas: 0n, baseGas: 0n, gasPrice: 0n, gasToken: a(0), refundReceiver: a(0), form: "flat", ...o });
   assert.doesNotThrow(() => checkFeeCall(fee({}), { usdc: USDC, feeWallet: a(0x500), fee: 25n, safeNonce: 3n }));
@@ -307,13 +307,16 @@ test("R9-05: step 7's plan needs no name, symbol or payout wallet; the fee walle
   assert.throws(() => parsePlan(JSON.stringify({ ...GOOD_PLAN, payoutWallet: SAFE })), code("PLAN_FILE"), "launch: Z1");
 });
 
-test("HH1: the plan's feeBps is required; 0, 250 and 500 parse; a waived plan has no fee wallet and must not name one", () => {
-  const { feeBps: _b, ...noBps } = GOOD_PLAN;
+test("HH2: absent feeBps is 0; 0, 250 and 500 parse; a zero-fee plan has no fee wallet and must not name one", () => {
+  const { feeBps: _b, feeWallet: _w0, ...noBps } = GOOD_PLAN;
   void _b;
-  assert.throws(() => parsePlan(JSON.stringify(noBps)), code("FEE_NOT_STATED"));
-  assert.throws(() => lib.parseFeePlan(JSON.stringify(noBps)), code("FEE_NOT_STATED"));
-  for (const v of [501, 1_000]) assert.throws(() => parsePlan(JSON.stringify({ ...GOOD_PLAN, feeBps: v })), code("FEE_ABOVE_CAP"), String(v));
-  for (const v of [-1, 2.5, "250"]) assert.throws(() => parsePlan(JSON.stringify({ ...GOOD_PLAN, feeBps: v })), code("FEE_INVALID"), String(v));
+  void _w0;
+  assert.equal(parsePlan(JSON.stringify(noBps)).feeBps, 0n, "HH2: absent is DEFAULT_FEE_BPS");
+  assert.equal(lib.parseFeePlan(JSON.stringify(noBps)).feeBps, 0n);
+  const { feeBps: _b2, ...staleWallet } = GOOD_PLAN;
+  void _b2;
+  assert.throws(() => parsePlan(JSON.stringify(staleWallet)), code("FEE_FIELDS_AT_ZERO"), "a plan that dropped feeBps but kept its fee wallet");
+  for (const v of [501, 1_000, -1, 2.5, "250"]) assert.throws(() => parsePlan(JSON.stringify({ ...GOOD_PLAN, feeBps: v })), code("FEE_BPS_OUT_OF_RANGE"), String(v));
   assert.equal(parsePlan(JSON.stringify({ ...GOOD_PLAN, feeBps: 500 })).feeBps, 500n);
   const { feeWallet: _w, ...waived } = { ...GOOD_PLAN, feeBps: 0 };
   void _w;
@@ -321,23 +324,23 @@ test("HH1: the plan's feeBps is required; 0, 250 and 500 parse; a waived plan ha
   assert.equal(p.feeBps, 0n);
   assert.equal(p.feeWallet, null);
   assert.equal(p.feeTx, null);
-  assert.throws(() => parsePlan(JSON.stringify({ ...waived, feeWallet: a(0x500) })), code("FEE_WAIVED_BUT_STATED"));
-  assert.throws(() => parsePlan(JSON.stringify({ ...waived, feeTx: ZERO32 })), code("FEE_WAIVED_BUT_STATED"));
-  assert.throws(() => lib.parseFeePlan(JSON.stringify({ ...waived, feeWallet: null })), code("FEE_WAIVED_BUT_STATED"));
+  assert.throws(() => parsePlan(JSON.stringify({ ...waived, feeWallet: a(0x500) })), code("FEE_FIELDS_AT_ZERO"));
+  assert.throws(() => parsePlan(JSON.stringify({ ...waived, feeTx: ZERO32 })), code("FEE_FIELDS_AT_ZERO"));
+  assert.throws(() => lib.parseFeePlan(JSON.stringify({ ...waived, feeWallet: null })), code("FEE_FIELDS_AT_ZERO"));
 });
 
-test("HH1: the launch is held to the sale less the plan's fee: all of it when waived, 95% at 500 bps", () => {
+test("HH2: the launch is held to the sale less the plan's fee: all of it at 0, 95% at 500 bps", () => {
   const M = 10n ** 6n;
   const at = (feeBps: bigint) => ({ ...plan, feeBps, feeWallet: feeBps === 0n ? null : plan.feeWallet });
   const sale = 1_000n * M;
   const r = (spend: bigint) => read({ saleProceeds: sale, safeUsdc: spend, allowance: spend });
   const p = (spend: bigint) => params({ openingBuyQuote: spend - 10n });
-  // Waived: the whole 1,000 USDC goes in; a launch built as if 2.5% had been taken leaves 25 USDC of the sale behind.
+  // 0: the whole 1,000 USDC goes in; a launch built as if 2.5% had been taken leaves 25 USDC of the sale behind.
   assert.equal(checkLaunchTerms(p(sale), at(0n), r(sale)).saleAfterFee, sale);
-  // Tools audit round 1, M-1 and L-1: waived, the launch takes every raw unit; one short is refused, with no dust and no statement.
-  assert.throws(() => checkLaunchTerms(p(975n * M), at(0n), r(975n * M)), code("FEE_WAIVED_USDC_OUT"));
-  assert.throws(() => checkLaunchTerms(p(sale - 1n), at(0n), r(sale - 1n)), code("FEE_WAIVED_USDC_OUT"));
-  assert.throws(() => checkLaunchTerms(p(sale - 1n), at(0n), r(sale - 1n), { usdcVsSale: -1n }), code("FEE_WAIVED_USDC_OUT"));
+  // Below the sale by one raw unit is USDC_NOT_FROM_SALE, at every fee, with no statement (tools audit round 2, M-1).
+  assert.throws(() => checkLaunchTerms(p(975n * M), at(0n), r(975n * M)), code("USDC_NOT_FROM_SALE"));
+  assert.throws(() => checkLaunchTerms(p(sale - 1n), at(0n), r(sale - 1n)), code("USDC_NOT_FROM_SALE"));
+  assert.throws(() => checkLaunchTerms(p(sale - 1n), at(0n), r(sale - 1n), { usdcVsSale: -1n }), code("USDC_NOT_FROM_SALE"));
   // 250 bps: 975 USDC; 500 bps: 950 USDC. Each refuses the others' spend.
   assert.doesNotThrow(() => checkLaunchTerms(p(975n * M), at(250n), r(975n * M)));
   assert.throws(() => checkLaunchTerms(p(sale), at(250n), r(sale)), code("USDC_NOT_FROM_SALE"));
@@ -345,8 +348,31 @@ test("HH1: the launch is held to the sale less the plan's fee: all of it when wa
   assert.throws(() => checkLaunchTerms(p(975n * M), at(500n), r(975n * M)), code("USDC_NOT_FROM_SALE"));
   // The approval's spend follows the same rule.
   assert.equal(lib.approveSpend({ safeUsdc: sale, saleProceeds: sale, feeBps: 0n }).spend, sale);
-  assert.throws(() => lib.approveSpend({ safeUsdc: 975n * M, saleProceeds: sale, feeBps: 0n }), code("FEE_WAIVED_USDC_OUT"));
+  assert.throws(() => lib.approveSpend({ safeUsdc: 975n * M, saleProceeds: sale, feeBps: 0n }), code("USDC_NOT_FROM_SALE"));
   assert.equal(lib.approveSpend({ safeUsdc: 950n * M, saleProceeds: sale, feeBps: 500n }).spend, 950n * M);
+});
+
+/**
+ * HH2, the arithmetic pinned at fee 0 and at 250 (kills the surviving mutants Review 10 found at 86d8a10c's check-launch-lib.ts:352,
+ * :353 and :369: the fee's product and quotient, the difference's sign, and the dust comparison). The sale is 39,999,999,999 raw so
+ * that a quotient, a product or a rounding direction that is wrong moves the answer.
+ */
+test("HH2: saleDifferenceFor at 0 and 250 bps: exact fee, exact difference, dust is $1 above and nothing below", () => {
+  const sale = 39_999_999_999n;
+  const DUST = lib.SALE_DUST_RAW;
+  assert.equal(DUST, 1_000_000n);
+  for (const [bps, after] of [[0n, 39_999_999_999n], [250n, 39_000_000_000n]] as const) {
+    // 250 bps of 39,999,999,999 is 999,999,999.975, rounded down to 999,999,999: the launch takes 39,000,000,000.
+    const exact = lib.saleDifferenceFor(after, sale, undefined, bps);
+    assert.deepEqual(exact, { saleAfterFee: after, saleDifference: 0n }, `${bps} exact`);
+    assert.deepEqual(lib.saleDifferenceFor(after + DUST, sale, undefined, bps), { saleAfterFee: after, saleDifference: DUST }, `${bps} +$1 is dust`);
+    assert.throws(() => lib.saleDifferenceFor(after + DUST + 1n, sale, undefined, bps), code("USDC_NOT_FROM_SALE"), `${bps} +$1 and 1 raw`);
+    assert.throws(() => lib.saleDifferenceFor(after - 1n, sale, undefined, bps), code("USDC_NOT_FROM_SALE"), `${bps} one raw short`);
+    assert.throws(() => lib.saleDifferenceFor(after - DUST, sale, undefined, bps), /short\. More than the plan's fee/, `${bps} $1 short is not dust`);
+    assert.deepEqual(lib.saleDifferenceFor(after + 5n * DUST, sale, 5n * DUST, bps), { saleAfterFee: after, saleDifference: 5n * DUST }, `${bps} stated exactly`);
+    assert.throws(() => lib.saleDifferenceFor(after + 5n * DUST, sale, 5n * DUST - 1n, bps), code("USDC_NOT_FROM_SALE"), `${bps} stated wrong`);
+    assert.throws(() => lib.saleDifferenceFor(after + 1n, sale, 0n, bps), code("USDC_NOT_FROM_SALE"), `${bps} stated 0 isn't dust`);
+  }
 });
 
 test("R9-14: a plan symbol with any flag is refused: invisible characters, the old symbol, a quote's", () => {

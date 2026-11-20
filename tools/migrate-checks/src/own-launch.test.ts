@@ -266,19 +266,20 @@ test("the launch must spend what the sale left after the plan's fee (250 bps her
   assert.equal(checkDevBuySpend(40_000_000_000n, 50_000_000_000n, undefined, 250n), 0n);
 });
 
-test("HH1: the launch must spend what the sale left after the plan's fee: all of it when waived, 95% at the 500 bps cap", () => {
-  // Waived: the whole 40,000 USDC goes in; a launch that spent 2.5% less (as if a fee had been taken) is short by 1,000 USDC.
+test("HH2: the launch must spend what the sale left after the plan's fee: all of it at 0, 95% at the 500 bps cap, within $1", () => {
+  // 0: the whole 40,000 USDC goes in; a launch that spent 2.5% less (as if a fee had been taken) is short by 1,000 USDC.
   assert.equal(checkDevBuySpend(40_000_000_000n, 40_000_000_000n, undefined, 0n), 0n);
-  // Tools audit round 1, M-1: waived, one raw unit short is refused, and --ack-dev-buy-short can't state it.
-  assert.throws(() => checkDevBuySpend(40_000_000_000n, 39_999_999_999n, undefined, 0n), /FEE_WAIVED_USDC_OUT/);
-  assert.throws(() => checkDevBuySpend(40_000_000_000n, 39_000_000_000n, 1_000_000_000n, 0n), /FEE_WAIVED_USDC_OUT/);
+  assert.equal(checkDevBuySpend(40_000_000_000n, 39_999_000_000n, undefined, 0n), 1_000_000n, "$1 short is dust");
+  assert.throws(() => checkDevBuySpend(40_000_000_000n, 39_998_999_999n, undefined, 0n), /DEV_BUY_SHORT: .*with no migration fee/);
+  assert.throws(() => checkDevBuySpend(40_000_000_000n, 39_000_000_000n, undefined, 0n), /DEV_BUY_SHORT/);
   // 500 bps: 38,000 USDC goes in.
   assert.equal(checkDevBuySpend(40_000_000_000n, 38_000_000_000n, undefined, 500n), 0n);
   assert.throws(() => checkDevBuySpend(40_000_000_000n, 37_998_999_999n, undefined, 500n), /DEV_BUY_SHORT/);
   // Out of range is refused, never clamped.
-  assert.throws(() => checkDevBuySpend(40_000_000_000n, 38_000_000_000n, undefined, 501n), /FEE_ABOVE_CAP/);
-  assert.throws(() => checkDevBuySpend(40_000_000_000n, 38_000_000_000n, undefined, -1n), /FEE_INVALID/);
+  assert.throws(() => checkDevBuySpend(40_000_000_000n, 38_000_000_000n, undefined, 501n), /FEE_BPS_OUT_OF_RANGE/);
+  assert.throws(() => checkDevBuySpend(40_000_000_000n, 38_000_000_000n, undefined, -1n), /FEE_BPS_OUT_OF_RANGE/);
 });
+
 test("holdings must equal the dev buy, or the exact difference is stated", () => {
   checkHoldingsMatchDevBuy(1000n, 1000n, {});
   assert.throws(() => checkHoldingsMatchDevBuy(800n, 1000n, {}), /HOLDINGS_DIFFER_FROM_DEV_BUY/);

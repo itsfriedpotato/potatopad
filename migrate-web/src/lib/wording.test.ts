@@ -18,18 +18,20 @@ test("R9-24 and R9-29: the warnings name the uncredited pools and where else dep
   expect(w.LP_CREDIT_WARNING).toContain("0xE0d05c1FF11f663e36E2D1bffE62B73879FebFA7");
   expect(w.LP_CREDIT_WARNING).toMatch(/V3 liquidity providers only/);
   expect(w.LP_CREDIT_WARNING).toMatch(/five fixed-product market makers get no credit/);
-  for (const part of [/1% buy tax/, /\$135 to \$310/, /0\.01 USDC, burned/, /launch fee \(0 today\)/, /\[10000, 0, 0, 0\]/, /creator lane of every future tax goes to the KAIRO team's payout wallet for as long as the token trades/]) for (const bps of [0n, 250n, 500n]) expect(w.usdcFlowWarning(bps)).toMatch(part);
-  expect(w.usdcFlowWarning(250n)).toMatch(/^Besides the 2\.5% fee, depositors' USDC also pays/);
-  expect(w.usdcFlowWarning(500n)).toMatch(/^Besides the 5% fee/);
-  expect(w.usdcFlowWarning(0n)).toMatch(/^There is no fee, but depositors' USDC still pays/);
+  for (const part of [/1% buy tax/, /part of it goes to the Portal's treasury/, /0\.01 USDC, burned/, /launch fee \(0 today\)/, /\[10000, 0, 0, 0\]/, /creator lane of every future tax goes to the KAIRO team's payout wallet for as long as the token trades/]) for (const bps of [0n, 250n, 500n]) expect(w.usdcFlowWarning(bps)).toMatch(part);
+  expect(w.usdcFlowWarning(250n)).toMatch(/^Besides the 2\.5% migration fee, depositors' USDC also pays/);
+  expect(w.usdcFlowWarning(500n)).toMatch(/^Besides the 5% migration fee/);
+  expect(w.usdcFlowWarning(0n)).toMatch(/^Depositors' USDC still pays/);
+  // R10-02: no stale buy-tax dollar range, at any fee.
+  for (const bps of [0n, 250n]) expect(w.usdcFlowWarning(bps)).not.toMatch(/\$\d/);
 });
 
-test("HH1: the fee warning follows VITE_FEE_BPS: the percentage, or that the fee is waived", () => {
-  expect(w.feeWarning(250n)).toBe("A 2.5% fee on the sale's proceeds goes to Argus (250 bps of the USDC the sale recovers).");
-  expect(w.feeWarning(500n)).toMatch(/^A 5% fee on the sale's proceeds goes to Argus/);
-  expect(w.feeWarning(1n)).toMatch(/^A 0\.01% fee/);
-  expect(w.feeWarning(0n)).toMatch(/^No fee: the fee is waived for this migration/);
-  expect(w.feeWarning(0n)).not.toMatch(/%/);
+test("HH2: the fee warning follows VITE_FEE_BPS: the exact sentence at 0, the percentage above it, and never 'Argus takes no fee'", () => {
+  expect(w.feeWarning(0n)).toBe("No migration fee is taken from the USDC the sale recovers.");
+  expect(w.feeWarning(250n)).toBe("A 2.5% migration fee (250 bps) is taken from the USDC the sale recovers, before the launch.");
+  expect(w.feeWarning(500n)).toMatch(/^A 5% migration fee \(500 bps\)/);
+  expect(w.feeWarning(1n)).toMatch(/^A 0\.01% migration fee/);
+  for (const bps of [0n, 250n]) for (const s of [w.feeWarning(bps), w.usdcFlowWarning(bps)]) expect(s).not.toMatch(/Argus takes no fee|no fee to Argus/i);
 });
 
 test("R9-18: holders are told a late claim pays 3/4 of doing the same two swaps by hand", () => {

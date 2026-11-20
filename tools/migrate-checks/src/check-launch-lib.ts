@@ -10,7 +10,7 @@
  *  - dev lock: src/ArgusV6Portal.sol:518-521. The recipient gets only the liquid part, so the Safe's holdings wouldn't match the dev buy.
  *  - the Launched and OpeningBuy events: src/libraries/ArgusV6LaunchMath.sol:413, src/ArgusV6Portal.sol:522.
  */
-import { checkWaivedSpend, feeOf, feePercent, feeTermsOf } from "./fee.js";
+import { feePercent, feeTermsOf, launchSpendOf } from "./fee.js";
 import { parseAllowedModules, repeatedJsonKey } from "./safe-modules.js";
 import { decodeFunctionData, encodeFunctionData, getAddress, isAddress, parseAbi, toEventSelector, type Address, type Hex } from "viem";
 import { LAUNCH_SELECTOR, LAUNCH_WITH_PERMIT_SELECTOR, SAFE_EXECUTION_FAILURE_TOPIC, SAFE_EXECUTION_SUCCESS_TOPIC, type LaunchLog } from "./own-launch.js";
@@ -107,7 +107,7 @@ export interface LaunchPlan {
   name: string;
   symbol: string;
   payoutWallet: Address;
-  /** HH1 (PRD v2.1): the fee in basis points, 0 to 500 (src/fee.ts). 0 waives it: no step 7, no fee wallet, no fee transfer. */
+  /** HH2 (PRD v2.1): the fee in basis points, 0 to 500 (src/fee.ts), absent = 0. At 0: no step 7, no fee wallet, no fee transfer. */
   feeBps: bigint;
   /** BB2: where the fee goes (O3). Null exactly when the fee is waived. */
   feeWallet: Address | null;
@@ -187,7 +187,7 @@ function readPlan(text: string, launch: boolean): FeePlan {
   if (payoutWallet === safe) no("payoutWallet is the Safe. Z1 says the KAIRO team's wallet is the creator of record");
   const migration = addr("migration");
   const portal = addr("portal");
-  // HH1 (src/fee.ts): feeBps is required; a paid fee needs feeWallet, a waived one must state neither feeWallet nor feeTx.
+  // HH2 (src/fee.ts): feeBps absent is 0; a paid fee needs feeWallet, a zero one must state neither feeWallet nor feeTx.
   // Y2 says a separate fee wallet. Any of these is a mistake that would pass every later check: the money would still leave the Safe to "the plan's" wallet.
   // R9-05: step 7 can run before the payout wallet is known, so step 8 repeats this check with it.
   const { feeBps, feeWallet, feeTx } = feeTermsOf(o, [["the Safe", safe], ["the KAIRO team's payout wallet", payoutWallet], ["the migration", migration], ["the Portal", portal], ["USDC", ARC_USDC], ["the zero address", ZERO_ADDRESS], ["the burn address", DEAD_ADDRESS]]);
@@ -346,18 +346,17 @@ export function checkLaunchTerms(p: LaunchParams, plan: LaunchPlan, r: LaunchRea
   return { spent, left, saleAfterFee, saleDifference, minAllowed };
 }
 
-/** The launch's spend against what the sale left after the plan's fee (HH1: all of it when the fee is waived): within dust, or exactly the stated difference. */
-function saleDifferenceFor(spent: bigint, saleProceeds: bigint, usdcVsSale: bigint | undefined, feeBps: bigint): { saleAfterFee: bigint; saleDifference: bigint } {
-  // Tools audit round 1, M-1 and L-1: a waived fee means the launch takes every raw unit the sale paid; no dust and no --ack-usdc-vs-sale below it.
-  if (feeBps === 0n) checkWaivedSpend(spent, saleProceeds);
-  const saleAfterFee = saleProceeds - feeOf(saleProceeds, feeBps);
-  const feeText = feeBps === 0n ? "with the fee waived (feeBps 0)" : `after the ${feePercent(feeBps)} fee (${feeBps} bps)`;
+/**
+ * The launch's spend against what the sale left after the plan's fee (src/fee.ts; HH2: at 0 that is all of it). Below it by even one raw
+ * unit is refused with no statement (M1.11 tools audit round 2, M-1: more than the plan's fee has left the Safe). Above it, within $1 of
+ * dust, or exactly the stated difference. One rule at every fee: 0 is not a special case.
+ */
+export function saleDifferenceFor(spent: bigint, saleProceeds: bigint, usdcVsSale: bigint | undefined, feeBps: bigint): { saleAfterFee: bigint; saleDifference: bigint } {
+  const saleAfterFee = launchSpendOf(saleProceeds, feeBps);
+  const feeText = feeBps === 0n ? "with no migration fee (0 bps)" : `after the ${feePercent(feeBps)} migration fee (${feeBps} bps)`;
   const saleDifference = spent - saleAfterFee;
-  // Tools audit round 2, M-1 and L-1: the fee is locked (HH1), so the launch never takes less than the sale less exactly that fee. Below it,
-  // more than the announced fee has left the Safe: no dust and no --ack-usdc-vs-sale gets past that. Above it is other money, stated as before.
   if (saleDifference < 0n) throw new LaunchRefused("USDC_NOT_FROM_SALE", `the sale paid ${saleProceeds} raw USDC, which leaves ${saleAfterFee} ${feeText}, and the launch would spend ${spent}: ${-saleDifference} short. More than the plan's fee has left the Safe since the sale. Nothing states this away: find it, and put it back before step 8`);
-  const abs = saleDifference < 0n ? -saleDifference : saleDifference;
-  if (usdcVsSale !== undefined ? usdcVsSale !== saleDifference : abs > SALE_DUST_RAW) throw new LaunchRefused("USDC_NOT_FROM_SALE", `the sale paid ${saleProceeds} raw USDC, which leaves ${saleAfterFee} ${feeText}, and the launch would spend ${spent}: ${saleDifference} from that. Above it, ${feeBps === 0n ? "" : "the fee hasn't gone out (step 7), or "}the Safe holds other money, and the launch would sweep it into the dev buy. Below it, some of the sale's money went elsewhere. Find out which. If this is really right, work out the exact difference and state it with --ack-usdc-vs-sale`);
+  if (usdcVsSale !== undefined ? usdcVsSale !== saleDifference : saleDifference > SALE_DUST_RAW) throw new LaunchRefused("USDC_NOT_FROM_SALE", `the sale paid ${saleProceeds} raw USDC, which leaves ${saleAfterFee} ${feeText}, and the launch would spend ${spent}: ${saleDifference} more. ${feeBps === 0n ? "" : "The fee hasn't gone out (step 7), or "}the Safe holds other money, and the launch would sweep it into the dev buy. Find out which. If this is really right, work out the exact difference and state it with --ack-usdc-vs-sale`);
   return { saleAfterFee, saleDifference };
 }
 
@@ -401,7 +400,7 @@ export function checkApproveCall(tx: SafeTx, i: { usdc: Address; portal: Address
   if (amount !== i.spend) throw no("APPROVE_WRONG_AMOUNT", `the approval is ${amount} raw USDC, and the launch spends exactly ${i.spend}: ${amount > i.spend ? `${amount - i.spend} too much, which would stay approved to the Portal after the launch` : `${i.spend - amount} too little, so the launch would revert`}`);
 }
 
-// ---- BB2: runbook step 7, the plan's fee (HH1: only when feeBps > 0)
+// ---- BB2: runbook step 7, the plan's fee (HH2: only when feeBps > 0)
 
 const FEE_ERC20 = parseAbi(["function transfer(address to, uint256 amount) returns (bool)"]);
 const FEE_TRANSFER_SELECTOR = "0xa9059cbb";

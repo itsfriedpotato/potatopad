@@ -13,7 +13,7 @@ One command:
 3. Builds four migrations, each with real KAIRO, its real pool, the live Portal 9 line and the real owner Safe. The Safe's steps run through its real `execTransaction`, its owners approving by impersonation:
    - **Open**: deposits open for 14 days; holder 2 has deposited a quarter of its balance.
    - **Withdrawn**: the Safe has taken the deposits; no new token yet.
-   - **Claiming**: the Safe sold, paid the fee (the demo's is 2.5%, `VITE_FEE_BPS=250`; HH1 lets a migration set 0 to 5%, or waive it), launched the new token on Portal 9 and deposited it. Holders 1 and 2 deposited on time; holder 3 didn't and can late-claim.
+   - **Claiming**: the Safe sold, uploaded the balance checkpoint at the sale's block (HH3), launched the new token on Portal 9 with all of the sale's USDC (the demo's migration fee is 0, the baseline, `VITE_FEE_BPS` unset; HH2 lets a migration set 0 to 5%) and deposited it. Holders 1 and 2 deposited on time; holder 3 didn't, held through the sale, and can late-claim up to its snapshot balance.
    - **Past burnAt**: the 90-day claim window (the Arc pin; every scenario uses the pinned windows, M1.10 R9-08) is over, and nobody has burned yet.
 4. Serves the page once per migration, with a demo wallet that lets you act as one of four real KAIRO snapshot holders, the owner Safe, or a stranger who isn't in the snapshot. Sends go to the local fork by impersonation.
 

@@ -26,16 +26,23 @@ export function withdrawDeadlineWarning(day: number, whenUtc: string | null): st
 export const LP_CREDIT_WARNING =
   "The snapshot credits Uniswap V3 liquidity providers only (O13). LPs of the prediction-market AMM 0xE0d05c1FF11f663e36E2D1bffE62B73879FebFA7 and of five fixed-product market makers get no credit: the KAIRO in those pools is excluded, and nobody can deposit it.";
 
-/** HH1 (PRD v2.1): the fee, as the plan's feeBps (VITE_FEE_BPS) states it. */
+/**
+ * HH2 (PRD v2.1): the migration fee, as the plan's feeBps (VITE_FEE_BPS, default 0) states it. At 0 the sentence is exact and says
+ * nothing about Argus: the Portal's treasury share of the new token's 1% buy tax still goes to the treasury, so "Argus takes no fee"
+ * would be false.
+ */
 export function feeWarning(feeBps: bigint): string {
   // "A", not "an": the fee is at most 5%, so it never reads as eight, eleven or eighteen.
-  return feeBps === 0n ? "No fee: the fee is waived for this migration, so all of the USDC the sale recovers goes into the launch." : `A ${feePercent(feeBps)} fee on the sale's proceeds goes to Argus (${feeBps} bps of the USDC the sale recovers).`;
+  return feeBps === 0n ? "No migration fee is taken from the USDC the sale recovers." : `A ${feePercent(feeBps)} migration fee (${feeBps} bps) is taken from the USDC the sale recovers, before the launch.`;
 }
 
-/** R9-29: where depositors' USDC goes besides the fee. HH1: the same three costs either way; only the first words follow the fee. */
+/**
+ * R9-29: where depositors' USDC goes besides the migration fee. HH2: the same costs at every fee; only the first words follow it.
+ * Review 10 (R10-02): the buy tax's dollar range is dropped, not hard-coded: it moves with the pool, and the page can't measure it.
+ */
 export function usdcFlowWarning(feeBps: bigint): string {
-  const lead = feeBps === 0n ? "There is no fee, but depositors' USDC still pays" : `Besides the ${feePercent(feeBps)} fee, depositors' USDC also pays`;
-  return `${lead} the new token's 1% buy tax on the launch's opening (dev) buy (about $135 to $310), the pool seed (0.01 USDC, burned) and the launch fee (0 today). With the launch's tax allocation [10000, 0, 0, 0], the creator lane of every future tax goes to the KAIRO team's payout wallet for as long as the token trades.`;
+  const lead = feeBps === 0n ? "Depositors' USDC still pays" : `Besides the ${feePercent(feeBps)} migration fee, depositors' USDC also pays`;
+  return `${lead} the new token's 1% buy tax on the launch's opening (dev) buy (1% of the USDC that goes in; part of it goes to the Portal's treasury), the pool seed (0.01 USDC, burned) and the launch fee (0 today). With the launch's tax allocation [10000, 0, 0, 0], the creator lane of every future tax goes to the KAIRO team's payout wallet for as long as the token trades.`;
 }
 
 /** R9-18: a late claim against doing the two swaps yourself. `share` is byHandShare(latePenaltyBps). */

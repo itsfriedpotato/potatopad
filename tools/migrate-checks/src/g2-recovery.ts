@@ -3,7 +3,8 @@
  *
  *   ARC_RPC_URL=... npx tsx src/g2-recovery.ts --block N --depositable <raw KAIRO> --fee-bps N [--pool 0x..] [--fixture path.json]
  *
- * --fee-bps (HH1, PRD v2.1) is required: the migration's fee, 0 to 500, as the plan will state it (src/fee.ts). There is no default.
+ * --fee-bps (HH2, PRD v2.1) is required: the migration's fee, 0 to 500 (src/fee.ts), typed by hand. KAIRO's is 0. With --plan, a
+ * --fee-bps that isn't the plan's feeBps is FEE_BPS_MISMATCH. The first line printed is the MIGRATION FEE line.
  *
  * --depositable is the snapshot tool's included total at the same block: KAIRO that can actually be deposited. "d"
  * in the table is a share of it. --fixture writes what the fork test needs to hold this math against a real pool.swap.
@@ -12,10 +13,10 @@
  * liquidityNet for every initialized tick found. PRD v1.0's DexScreener figures are printed beside the result, because
  * they are what v1.2 section 4 replaced. For the runbook's minimum-out use sell-floor.ts (ruling W3).
  */
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { formatUnits, getAddress, parseAbi, type Address } from "viem";
-import { feeBpsFromText, feeOf, feePercent } from "./fee.js";
+import { checkFeeBpsFlag, feeBpsFromJson, feeBpsFromText, feeHeadline, feeOf, feePercent } from "./fee.js";
 import { clientOrSkip, fail, withRetry } from "./lib.js";
 import { POOL_ABI, readPoolState } from "./pool-state.js";
 import { Q96, sellToken1, sqrtRatioAtTick } from "./v3-math.js";
@@ -51,9 +52,11 @@ async function main() {
       pool: { type: "string", default: POOL_DEFAULT },
       fixture: { type: "string" },
       "fee-bps": { type: "string" },
+      plan: { type: "string" },
     },
   });
-  const feeBps = feeBpsFromText(values["fee-bps"]);
+  const feeBps = values.plan === undefined ? feeBpsFromText(values["fee-bps"]) : checkFeeBpsFlag(feeBpsFromJson((JSON.parse(readFileSync(values.plan, "utf8")) as { feeBps?: unknown }).feeBps), values["fee-bps"]);
+  console.log(feeHeadline(feeBps)); // HH2: the first line
   if (!values.block || !values.depositable) throw new Error("--block and --depositable are required");
   const blockNumber = BigInt(values.block);
   const depositable = BigInt(values.depositable);
@@ -78,7 +81,6 @@ async function main() {
   const virtualKairo = (liquidity * sqrtPriceX96) / Q96;
 
   console.log(`chain ${chainId}, block ${blockNumber}, pool ${pool}`);
-  console.log(feeBps === 0n ? "fee: WAIVED (0 bps), --fee-bps" : `fee: ${feePercent(feeBps)} (${feeBps} bps), --fee-bps`);
   console.log(`token0 ${token0}, token1 ${token1}, fee ${feePips} pips`);
   console.log(`slot0: tick ${tick}, sqrtPriceX96 ${sqrtPriceX96}; liquidity ${liquidity}`);
   console.log(`pool balances: ${formatUnits(usdcBalance, 6)} USDC, ${formatUnits(kairoBalance, 18)} KAIRO`);
