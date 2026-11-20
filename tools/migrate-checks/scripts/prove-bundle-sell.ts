@@ -37,7 +37,7 @@ async function main() {
   const otherSafe = await r.newSafe();
   refused(tool("bundle-sell", args(mig, otherSafe, deployTx)), "--safe isn't the pinned Safe", "SAFE_NOT_PINNED");
   pass("--safe isn't the pinned owner Safe: SAFE_NOT_PINNED (DD2)");
-  const strangerMig = await r.tx(DEPLOYER, null, encodeDeployData({ abi: MIG.abi as Abi, bytecode: MIG.bytecode.object, args: [KAIRO, USDC, KAIRO_POOL, portal, otherSafe, 86_400n, 90n * 86400n, 2500, 30n * 86400n] } as never), "a migration owned by another Safe");
+  const strangerMig = await r.tx(DEPLOYER, null, encodeDeployData({ abi: MIG.abi as Abi, bytecode: MIG.bytecode.object, args: [KAIRO, USDC, KAIRO_POOL, portal, otherSafe, 1_209_600n, 90n * 86400n, 2500, 30n * 86400n] } as never), "a migration owned by another Safe");
   refused(tool("bundle-sell", args(getAddress(strangerMig.contractAddress!), otherSafe, strangerMig.transactionHash)), "owned by another Safe, stated as --safe", "SAFE_NOT_PINNED");
   pass("a migration owned by another Safe, that Safe stated: SAFE_NOT_PINNED (DD2)");
   await r.setLineSafe(otherSafe);
@@ -152,6 +152,26 @@ async function main() {
   const other = verify(writeFile("gas-other.json", { ...flatOut, safeTxGas: (safeTxGas + 1n).toString() }));
   assert(other.status === 0 && !other.stdout.includes(out.safeTxHash), "a different but sufficient safeTxGas is a different safeTxHash, which the signers' comparison catches");
   pass("R9-09 --verify-tx: the flat file and the builder file with --safe-tx-gas give the proposer's hash; no --safe-tx-gas, both, 0, none stated, half the measured gas and over the cap are refused; any other value is another hash");
+
+  // ---- R10-09: a re-encoded file and a file at another Safe nonce. Both decode to the right legs; neither is what this Safe would sign now.
+  assert(flatOut.data.slice(10, 74) === `${"0".repeat(62)}20`, "the flat file's multiSend(bytes) isn't at the canonical offset 0x20");
+  const reencoded = `${flatOut.data.slice(0, 10)}${"0".repeat(62)}40${"0".repeat(64)}${flatOut.data.slice(74)}`;
+  const reencodedRun = verify(writeFile("reencoded.json", { ...flatOut, data: reencoded }));
+  refused(reencodedRun, "the same legs, re-encoded with the bytes at offset 0x40", "VERIFY_MISMATCH");
+  assert(reencodedRun.stderr.includes("isn't this tool's encoding"), `the re-encoded file is refused for its encoding: ${reencodedRun.stderr.slice(0, 300)}`);
+  pass("R10-09: a flat file whose calldata is re-encoded non-canonically (multiSend's bytes at offset 0x40) is refused: VERIFY_MISMATCH, not this tool's encoding");
+  for (const delta of BigInt(flatOut.nonce) > 0n ? [1n, -1n] : [1n]) {
+    const otherNonce = verify(writeFile(`nonce${delta}.json`, { ...flatOut, nonce: (BigInt(flatOut.nonce) + delta).toString() }));
+    refused(otherNonce, `a file at the Safe's nonce ${delta > 0n ? "+" : ""}${delta}`, "VERIFY_MISMATCH");
+    assert(otherNonce.stderr.includes("the batch's Safe nonce is") && !otherNonce.stdout.includes("SIMULATED"), `another nonce is refused before anything is simulated: ${otherNonce.stderr.slice(0, 300)}`);
+  }
+  pass("R10-09: a flat file at the Safe's nonce + 1 or - 1 is refused, VERIFY_MISMATCH, before the simulation");
+  // ---- R10-08's twin here: --multi-send beside a builder export names the app's MultiSend; beside a flat file it's refused.
+  const builderMs = verify(builderPath, ["--safe-tx-gas", out.safeTxGas, "--multi-send", CALL_ONLY_141]);
+  assert(builderMs.status === 0 && builderMs.stdout.includes(out.safeTxHash), `the builder file with --multi-send: exit ${builderMs.status}, ${builderMs.stderr.slice(0, 300)}`);
+  const flatMs = verify(flatPath, ["--multi-send", CALL_ONLY_141]);
+  assert(flatMs.status === 1 && flatMs.stderr.includes("takes the MultiSend from the file"), `the flat file with --multi-send: exit ${flatMs.status}, ${flatMs.stderr.slice(0, 300)}`);
+  pass("R10-08: --verify-tx with --multi-send: the builder file gives the proposer's hash, and the flat file (which names its own) is refused");
 
   // ---- R9-09, min-out: a real sell after the read, past the 1% floor. The signed batch fails inside, uses the nonce, and can't run again.
   id = (await r.raw("evm_snapshot", [])) as Hex;

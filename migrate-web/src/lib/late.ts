@@ -50,12 +50,16 @@ export const headAgeSeconds = (headTimestamp: bigint, nowMs: number = Date.now()
 
 /**
  * R9-11: null when the head is fresh enough to quote or send on, else the sentence the page shows instead of a quote. The rule is the
- * tools' `staleHeadProblem` (chain 5042, MAX_HEAD_AGE_SECONDS); the page is never a rehearsal.
+ * tools' `staleHeadProblem` (chain 5042, MAX_HEAD_AGE_SECONDS); the page is never a rehearsal. R10-04: it is the absolute age that is
+ * held to the limit, because a head "from the future" by more than the limit means this device's clock is wrong, and then the age of the
+ * data can't be told either. The sentence names both causes.
  */
 export function staleDataSentence(chainId: number, headTimestamp: bigint, nowMs: number = Date.now()): string | null {
   const age = headAgeSeconds(headTimestamp, nowMs);
-  if (staleHeadProblem({ chainId, headAge: age, rehearsal: false }) === null) return null;
-  return `The data is ${age} seconds old, refresh. The RPC's latest block is older than ${MAX_HEAD_AGE_SECONDS} seconds, so no quote is shown and nothing is sent on it.`;
+  const abs = age < 0n ? -age : age;
+  if (staleHeadProblem({ chainId, headAge: abs, rehearsal: false }) === null) return null;
+  const when = age < 0n ? `${abs} seconds ahead of this device's clock` : `${abs} seconds old`;
+  return `The data is ${when}, refresh. Either the chain's RPC is behind or this device's clock is wrong (more than ${MAX_HEAD_AGE_SECONDS} seconds either way), so no quote is shown and nothing is sent on it.`;
 }
 
 /** What a late claim pays against doing the same two swaps by hand: 1 - the penalty. "3/4" at the pinned 2,500 bps. */

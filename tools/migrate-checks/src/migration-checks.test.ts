@@ -4,12 +4,12 @@
  * not rebuilt). One wrong thing per test, and the refusal must name it.
  */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { getAddress, type Address, type Hex } from "viem";
-import { ARC_OWNER_SAFE, ARC_PINS, ARC_PORTAL, contractProblem, migrationProblem, migrationSummary } from "./migration-checks.js";
+import { ARC_DURATIONS, ARC_OWNER_SAFE, ARC_PINS, ARC_PORTAL, contractProblem, migrationProblem, migrationSummary } from "./migration-checks.js";
 import { MIGRATION_PIN } from "./migration-code.js";
 import { BLOCK, DAY, DEPLOY_TX, GOOD, MIGRATION, migrationWorld, type MigrationArtifact, type WorldOptions } from "./test-support/migration-world.js";
 
@@ -128,17 +128,22 @@ test("the 2,500 penalty pin is 2,500, not just a number the contract accepts", (
   assert.equal(ARC_PINS.latePenaltyBps, 2_500);
 });
 
-// Ruling V3's duration bounds, at each edge.
-const BOUNDS: Array<[keyof typeof GOOD, bigint, bigint]> = [
-  ["depositDuration", DAY, 60n * DAY],
-  ["claimDuration", 30n * DAY, 365n * DAY],
-  ["cancelGrace", 7n * DAY, 90n * DAY],
+// Ruling V3's duration bounds, at each edge, and inside them R10-21's exact Arc values.
+const BOUNDS: Array<[keyof typeof ARC_DURATIONS, bigint, bigint, bigint]> = [
+  ["depositDuration", DAY, 60n * DAY, 1_209_600n],
+  ["claimDuration", 30n * DAY, 365n * DAY, 7_776_000n],
+  ["cancelGrace", 7n * DAY, 90n * DAY, 2_592_000n],
 ];
-for (const [name, min, max] of BOUNDS) {
-  test(`Arc: ${name} is held to ${min} to ${max} s: both edges pass, one second past either is refused, in both gates`, async () => {
-    for (const ok of [min, max]) {
-      assert.equal(await full({ state: { [name]: ok } }).problem, null, `${name} ${ok}`);
-      assert.equal(await contract({ state: { [name]: ok } }), null, `${name} ${ok}`);
+for (const [name, min, max, pin] of BOUNDS) {
+  test(`Arc: ${name} is exactly ${pin} s (R10-21): one second either side and V3's own edges are refused, in both gates`, async () => {
+    assert.equal(ARC_DURATIONS[name], pin);
+    assert.equal(GOOD[name], pin, "the fixture deploys the PRD's value");
+    assert.equal(await full({ state: { [name]: pin } }).problem, null, `${name} ${pin}`);
+    assert.equal(await contract({ state: { [name]: pin } }), null, `${name} ${pin}`);
+    for (const bad of [pin - 1n, pin + 1n, min, max]) {
+      const want = new RegExp(`^MIGRATION_IMMUTABLES: ${name} ${bad} is not the ${pin} s the deploy script pins on Arc`);
+      assert.match((await full({ state: { [name]: bad } }).problem)!, want, `${name} ${bad}`);
+      assert.match((await contract({ state: { [name]: bad } }))!, want, `${name} ${bad}`);
     }
     for (const bad of [min - 1n, max + 1n, 0n]) {
       const want = new RegExp(`^MIGRATION_IMMUTABLES: ${name} ${bad} is outside ruling V3's ${min} to ${max}`);
@@ -147,6 +152,18 @@ for (const [name, min, max] of BOUNDS) {
     }
   });
 }
+
+// R10-21: the tools' three durations equal the deploy script's ARC_* constants, read from the .sol as text (as the Portal and Safe pins are).
+const script = join(dirname(fileURLToPath(import.meta.url)), "../../../contracts-migrate/script/DeployArgusMigration.s.sol");
+test("R10-21: the tools' Arc durations equal the deploy script's ARC_DEPOSIT_DURATION, ARC_CLAIM_DURATION and ARC_CANCEL_GRACE", { skip: !existsSync(script) }, () => {
+  const text = readFileSync(script, "utf8");
+  for (const [constant, name] of [["ARC_DEPOSIT_DURATION", "depositDuration"], ["ARC_CLAIM_DURATION", "claimDuration"], ["ARC_CANCEL_GRACE", "cancelGrace"]] as const) {
+    const m = new RegExp(`uint256 internal constant ${constant} = ([0-9_]+);`).exec(text);
+    assert.ok(m, `${constant} not found in the script, or not a number`);
+    assert.equal(BigInt(m[1].replaceAll("_", "")), ARC_DURATIONS[name], constant);
+  }
+  assert.deepEqual(ARC_DURATIONS, { depositDuration: 1_209_600n, claimDuration: 7_776_000n, cancelGrace: 2_592_000n });
+});
 
 // The line's Safe (DD2).
 test("Arc: a live line whose admin Safe isn't the pinned one is LINE_SAFE_NOT_PINNED", async () => {

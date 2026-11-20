@@ -174,7 +174,8 @@ async function main(): Promise<number> {
     // Round 3, M-1: the pool's whole balance is the listed positions plus its fees, so no LP position was left out of the file.
     protocolFees = read.protocolFees;
     poolBalance = await withRetry(() => client.readContract({ address: snapshot.token, abi: ERC20, functionName: "balanceOf", args: [sourcePool], blockNumber: snapshot.snapshotBlock }));
-    poolAccount = checkPoolAccount(snapshot.otherLp, { poolBalance, protocolFees });
+    // R10-07: the refusal names the unvaluable positions, whose KAIRO is in the figure.
+    poolAccount = checkPoolAccount(snapshot.otherLp, { poolBalance, protocolFees }, snapshot.unvaluable.map((u) => u.tokenId));
   }
   // Tools audit round 2, M-1: every exclusion against the chain too. With the leaves and the supply, this proves no holder is missing.
   // After the LP re-derivation, whose refusals are the more specific ones.

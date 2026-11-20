@@ -44,8 +44,11 @@ test("R9-11: no quote, and no send, on a head older than the tools' limit; the s
   expect(late.staleDataSentence(5042, head - MAX_HEAD_AGE_SECONDS, now)).toBeNull();
   expect(late.staleDataSentence(5042, head - MAX_HEAD_AGE_SECONDS - 1n, now)).toMatch(/^The data is 61 seconds old, refresh\./);
   expect(late.staleDataSentence(5042, head - 3_600n, now)).toMatch(/data is 3600 seconds old, refresh/);
-  // A head ahead of the visitor's clock is not stale.
+  // R10-04: the absolute age. A head up to the limit ahead of the visitor's clock passes; one second more is refused, naming both causes.
   expect(late.staleDataSentence(5042, head + 30n, now)).toBeNull();
+  expect(late.staleDataSentence(5042, head + MAX_HEAD_AGE_SECONDS, now)).toBeNull();
+  expect(late.staleDataSentence(5042, head + MAX_HEAD_AGE_SECONDS + 1n, now)).toMatch(/^The data is 61 seconds ahead of this device's clock, refresh\./);
+  for (const t of [head - 61n, head + 61n]) expect(late.staleDataSentence(5042, t, now)).toMatch(/Either the chain's RPC is behind or this device's clock is wrong/);
   // Only Arc is held to it, as in the tools (a local chain's output is not for sending).
   expect(late.staleDataSentence(31337, head - 3_600n, now)).toBeNull();
   expect(late.headAgeSeconds(head - 5n, now)).toBe(5n);

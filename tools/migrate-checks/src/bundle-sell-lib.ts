@@ -4,9 +4,11 @@
  * ruling, 2026-11-18) removed the 5% check against the snapshot block and an hour earlier.
  */
 import { decodeFunctionData, encodeFunctionData, getAddress, parseAbi, type Address, type Hex } from "viem";
+import { launchSpendOf } from "./fee.js";
 import { checkSale, decodeMultiSendLegs, type LaunchLog } from "./own-launch.js";
-import { encodeMultiSend, MULTI_SEND_CODE, parseSafeTxFile, refundProblem, safeTxGasProblem, type SafeCall, type safeExecutionOutcome } from "./safe-tx.js";
+import { callOnlyForVersion, encodeMultiSend, MULTI_SEND_CODE, parseSafeTxFile, refundProblem, safeTxGasProblem, type SafeCall, type safeExecutionOutcome } from "./safe-tx.js";
 import { repeatedJsonKey } from "./safe-modules.js";
+import { MAX_HEAD_AGE_SECONDS } from "./head-age.js";
 
 export type BundleCode = "WRONG_PHASE" | "DEPOSIT_WINDOW_OPEN" | "NOTHING_TO_WITHDRAW" | "MULTISEND_NOT_CANONICAL" | "SAFE_HOLDS_KAIRO" | "NOT_A_SAFE" | "MIGRATION" | "POOL" | "STALE" | "LAUNCH_NOT_READY" | "VERIFY_MISMATCH" | "FLOOR_TOO_WIDE" | "SAFE_TX_GAS";
 
@@ -26,8 +28,13 @@ const MULTI_SEND = parseAbi(["function multiSend(bytes transactions) payable"]);
 
 export const PHASE_OPEN = 1;
 
-/** M1.10 R9-18: a head older than this isn't the current block, in bundle-sell and sell-floor alike. --block may lag about 60 s too. */
-export const MAX_HEAD_AGE_SECONDS = 60n;
+/** HH2: step 8's dev buy from this sale's output, the same spend every tool computes (src/fee.ts launchSpendOf), less the launch's seed and fee. */
+export function projectedDevBuy(saleOut: bigint, feeBps: bigint, seed: bigint, launchFee: bigint): bigint {
+  return launchSpendOf(saleOut, feeBps) - seed - launchFee;
+}
+
+/** M1.10 R9-18: a head older than this isn't the current block, in bundle-sell and sell-floor alike. --block may lag about 60 s too. R10-09: the rule is src/head-age.ts's isHeadStale. */
+export { MAX_HEAD_AGE_SECONDS };
 
 /** R-3: withdrawDeposits needs Open and a window that's over (contracts-migrate/src/ArgusMigration.sol:285-286). */
 export function checkWithdrawable(a: { phase: number; depositEnd: bigint; blockTimestamp: bigint; withdrawable: bigint; totalDeposited: bigint }): void {
@@ -70,6 +77,17 @@ export function checkDeadlineSeconds(seconds: bigint): void {
 export function checkLaunchReady(a: { wired: boolean; launchesPaused: boolean }): void {
   if (!a.wired) throw new BundleRefused("LAUNCH_NOT_READY", "the Portal isn't wired, so no launch can happen, and cancel() would be gone once this runs");
   if (a.launchesPaused) throw new BundleRefused("LAUNCH_NOT_READY", "launches are paused on the Portal's LineControl. Depositors' USDC would sit in the Safe with no way to launch and no cancel(). Unpause first, or cancel");
+}
+
+/**
+ * R10-08: the MultiSend a batch is built or verified against. A flat file names its own, so --multi-send can't also; a builder export names
+ * none (the Safe app picks one), so --multi-send may say which the app picked. With neither, the CallOnly for the Safe's version.
+ */
+export function namedMultiSend(fromFile: Address | null, flag: Address | undefined, version: string): Address {
+  if (fromFile !== null && flag !== undefined) throw new Error("--verify-tx takes the MultiSend from the file: a flat file names its own");
+  const named = fromFile ?? (flag === undefined ? callOnlyForVersion(version) : getAddress(flag));
+  if (!named) throw new BundleRefused("MULTISEND_NOT_CANONICAL", `the Safe is version ${version}, and this tool has no MultiSendCallOnly for that. Pass one of the canonical ones with --multi-send`);
+  return named;
 }
 
 /** A delegatecall runs this code as the Safe. Only Safe's own, with the code that was measured on Arc. */
@@ -256,12 +274,14 @@ export function checkGivenAmount(a: { amount: bigint; withdrawable: bigint; tota
 /**
  * W3's floor, judged at this block with no allowance for drift. If the pool has risen since the proposal, the batch's floor is wider than 1% now, so it's
  * rebuilt: that costs a re-proposal, and a drift allowance would let any proposed batch sit further below the pool than W3 allows.
+ * R10-09: the deadline is judged at the head's timestamp, not a lagging --block's: a batch whose deadline has passed at the head can't
+ * execute, whatever an older block says. Expired: deadline <= head. Too long: deadline > head + MAX_DEADLINE_SECONDS.
  */
-export function checkGivenTerms(a: { minOut: bigint; deadline: bigint; output: bigint; blockTimestamp: bigint }): void {
+export function checkGivenTerms(a: { minOut: bigint; deadline: bigint; output: bigint; headTimestamp: bigint }): void {
   const least = floorFor(a.output, MAX_FLOOR_BPS);
   if (a.minOut < least) throw new BundleRefused("FLOOR_TOO_WIDE", `the batch's minOut is ${a.minOut}. The pool pays ${a.output} at this block, so W3's floor is ${least}. Have it rebuilt at this block. Nothing widens the floor, and any buy since the proposal lands here, so a proposal built with --floor-bps 50 leaves room for small ones`);
-  if (a.deadline <= a.blockTimestamp) throw new BundleRefused("VERIFY_MISMATCH", `the batch's deadline ${a.deadline} has passed: this block's time is ${a.blockTimestamp}`);
-  if (a.deadline > a.blockTimestamp + MAX_DEADLINE_SECONDS) throw new BundleRefused("VERIFY_MISMATCH", `the batch's deadline ${a.deadline} is more than ${MAX_DEADLINE_SECONDS} s after this block`);
+  if (a.deadline <= a.headTimestamp) throw new BundleRefused("VERIFY_MISMATCH", `the batch's deadline ${a.deadline} has passed: the head's time is ${a.headTimestamp}`);
+  if (a.deadline > a.headTimestamp + MAX_DEADLINE_SECONDS) throw new BundleRefused("VERIFY_MISMATCH", `the batch's deadline ${a.deadline} is more than ${MAX_DEADLINE_SECONDS} s after the head`);
 }
 
 // ---- the simulation

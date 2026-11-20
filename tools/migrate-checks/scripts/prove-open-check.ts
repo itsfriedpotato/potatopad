@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createPublicClient, decodeEventLog, encodeAbiParameters, encodeFunctionData, getAddress, http, keccak256, parseAbi, toHex, type Abi, type Address, type Hex, type PublicClient } from "viem";
-import { execThroughSafe } from "../src/fork-sim.js";
+import { execThroughSafe, FORK_TX_GAS } from "../src/fork-sim.js";
 import { OPEN_ABI, openDepositsData } from "../src/open-check-lib.js";
 import { plainCall, SAFE_ABI } from "../src/safe-tx.js";
 import { stopChild, TSX_NODE } from "./children.js";
@@ -100,7 +100,7 @@ async function main() {
   }
   const raw = (method: string, params: unknown[]) => client.request({ method: method as never, params: params as never }) as Promise<unknown>;
   const tx = async (from: Address, to: Address | null, data: Hex) => {
-    const hash = (await raw("eth_sendTransaction", [{ from, ...(to ? { to } : {}), data, gas: "0x1C9C380" }])) as Hex;
+    const hash = (await raw("eth_sendTransaction", [{ from, ...(to ? { to } : {}), data, gas: FORK_TX_GAS }])) as Hex; // R10-20: Arc's cap, 16,777,216, not 30,000,000
     const receipt = await client.waitForTransactionReceipt({ hash, timeout: 120_000 });
     assert(receipt.status === "success", `tx to ${to} reverted`);
     return receipt;
@@ -380,16 +380,16 @@ async function main() {
       return path;
     };
     const lock = "this is the fee holders are told at step 4; it must not change after openDeposits.";
-    for (const [o, line, name] of [[{ feeBps: 250, feeWallet: FW }, `Fee: 2.5% (250 bps) to ${FW}`, "250"], [{ feeBps: 500, feeWallet: FW }, `Fee: 5% (500 bps) to ${FW}`, "500"], [{ feeBps: 0 }, "Fee: WAIVED (0 bps)", "0"]] as const) {
+    for (const [o, line, name] of [[{ feeBps: 250, feeWallet: FW }, `Migration fee: 2.5% (250 bps) to ${FW}`, "250"], [{ feeBps: 500, feeWallet: FW }, `Migration fee: 5% (500 bps) to ${FW}`, "500"], [{ feeBps: 0 }, "Migration fee: none (0 bps), so there is no step 7", "0"]] as const) {
       const r = run([...base(), "--expected", "--plan", planRaw(o, name)]);
       expectRun(r, 0, /NOT CHECKED YET/, `HH1: feeBps ${name}: passes`);
       assert(r.stdout.split("\n").includes(`${line}: ${lock}`), `HH1: feeBps ${name}: the fee line, on its own line, with the step-4 note, wasn't printed`);
     }
-    expectRun(run([...base(), "--expected", "--plan", planRaw({ feeWallet: FW }, "missing")]), 2, /FEE_NOT_STATED/, "HH1: no feeBps: refused, FEE_NOT_STATED (no default)");
-    expectRun(run([...base(), "--expected", "--plan", planRaw({ feeBps: 501, feeWallet: FW }, "501")]), 2, /FEE_ABOVE_CAP/, "HH1: feeBps 501: refused, FEE_ABOVE_CAP");
-    expectRun(run([...base(), "--expected", "--plan", planRaw({ feeBps: -1, feeWallet: FW }, "neg")]), 2, /FEE_INVALID/, "HH1: feeBps -1: refused, FEE_INVALID");
-    expectRun(run([...base(), "--expected", "--plan", planRaw({ feeBps: 2.5, feeWallet: FW }, "frac")]), 2, /FEE_INVALID/, "HH1: feeBps 2.5: refused, FEE_INVALID");
-    expectRun(run([...base(), "--expected", "--plan", planRaw({ feeBps: 0, feeWallet: FW }, "waived-wallet")]), 2, /FEE_WAIVED_BUT_STATED/, "HH1: feeBps 0 with a fee wallet: refused, FEE_WAIVED_BUT_STATED");
+    expectRun(run([...base(), "--expected", "--plan", planRaw({ feeWallet: FW }, "missing")]), 2, /FEE_FIELDS_AT_ZERO/, "HH2: no feeBps is 0, so a stale fee wallet is refused, FEE_FIELDS_AT_ZERO");
+    expectRun(run([...base(), "--expected", "--plan", planRaw({ feeBps: 501, feeWallet: FW }, "501")]), 2, /FEE_BPS_OUT_OF_RANGE/, "HH1: feeBps 501: refused, FEE_BPS_OUT_OF_RANGE");
+    expectRun(run([...base(), "--expected", "--plan", planRaw({ feeBps: -1, feeWallet: FW }, "neg")]), 2, /FEE_BPS_OUT_OF_RANGE/, "HH1: feeBps -1: refused, FEE_BPS_OUT_OF_RANGE");
+    expectRun(run([...base(), "--expected", "--plan", planRaw({ feeBps: 2.5, feeWallet: FW }, "frac")]), 2, /FEE_BPS_OUT_OF_RANGE/, "HH1: feeBps 2.5: refused, FEE_BPS_OUT_OF_RANGE");
+    expectRun(run([...base(), "--expected", "--plan", planRaw({ feeBps: 0, feeWallet: FW }, "waived-wallet")]), 2, /FEE_FIELDS_AT_ZERO/, "HH1: feeBps 0 with a fee wallet: refused, FEE_FIELDS_AT_ZERO");
     expectRun(run([...base(), "--expected", "--plan", planRaw({ feeBps: 250 }, "no-wallet")]), 2, /FEE_WALLET/, "HH1: feeBps 250 with no fee wallet: refused, FEE_WALLET");
     expectRun(run([...base(), "--expected", "--plan", planRaw({ feeBps: 250, feeWallet: SAFE }, "wallet-is-safe")]), 2, /FEE_WALLET: feeWallet is --safe/, "HH1: a fee wallet that is the Safe: refused, FEE_WALLET");
   }

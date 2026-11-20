@@ -151,8 +151,26 @@ export const plainCall = (to: Address, data: Hex, operation: number, safeTxGas =
 
 /** Arc's per-transaction gas cap. An outer execTransaction above it can't be mined, so neither can safeTxGas near it. */
 export const ARC_TX_GAS_CAP = 16_777_216n;
-/** What execTransaction itself needs beyond safeTxGas: signature checks, the event, the 64/63 rule. Kept free under the cap. */
-export const SAFE_EXEC_HEADROOM = 400_000n;
+/**
+ * R10-10: what an outer execTransaction needs for a stated safeTxGas S. Safe 1.3.0+ requires gasleft() >= max(S * 64 / 63, S + 2,500) + 500
+ * before it runs the call (integer division, as Solidity's), and the outer call spends up to SAFE_EXEC_OVERHEAD of its own around that:
+ * the intrinsic cost, calldata, the signature checks, the nonce and the events. The outer transaction must fit Arc's per-transaction cap:
+ * safeExecGasNeeded(S) <= ARC_TX_GAS_CAP. The largest S that fits is MAX_SAFE_TX_GAS, 16,219,268.
+ */
+export const SAFE_GAS_CHECK_EXTRA = 500n;
+export const SAFE_EXEC_OVERHEAD = 300_000n;
+export const safeExecGasNeeded = (safeTxGas: bigint): bigint => {
+  const a = (safeTxGas * 64n) / 63n;
+  const b = safeTxGas + 2_500n;
+  return (a > b ? a : b) + SAFE_GAS_CHECK_EXTRA + SAFE_EXEC_OVERHEAD;
+};
+/** The largest safeTxGas whose execTransaction fits Arc's cap. Derived from the bound, and pinned by a unit test at 16,219,268. */
+export const MAX_SAFE_TX_GAS: bigint = (() => {
+  let s = ((ARC_TX_GAS_CAP - SAFE_GAS_CHECK_EXTRA - SAFE_EXEC_OVERHEAD) * 63n) / 64n;
+  while (safeExecGasNeeded(s + 1n) <= ARC_TX_GAS_CAP) s++;
+  while (safeExecGasNeeded(s) > ARC_TX_GAS_CAP) s--;
+  return s;
+})();
 /** The proposer's margin over the measured gas, and the least a verifier accepts against its own measurement. */
 export const SAFE_TX_GAS_MARGIN_BPS = 12_000n;
 export const SAFE_TX_GAS_MIN_BPS = 11_000n;
@@ -163,7 +181,7 @@ export class SafeTxGasRefused extends Error {}
 export function safeTxGasFromMeasured(gasUsed: bigint): bigint {
   if (gasUsed <= 0n) throw new SafeTxGasRefused(`the measured gas is ${gasUsed}; nothing was measured`);
   const s = (gasUsed * SAFE_TX_GAS_MARGIN_BPS + 9_999n) / 10_000n;
-  if (s + SAFE_EXEC_HEADROOM > ARC_TX_GAS_CAP) throw new SafeTxGasRefused(`1.2x the measured ${gasUsed} gas is ${s}, and with the Safe's own ${SAFE_EXEC_HEADROOM} that is over Arc's ${ARC_TX_GAS_CAP} gas cap`);
+  if (safeExecGasNeeded(s) > ARC_TX_GAS_CAP) throw new SafeTxGasRefused(`1.2x the measured ${gasUsed} gas is ${s}. Its execTransaction needs ${safeExecGasNeeded(s)} (floor(S*64/63) + 500 + ${SAFE_EXEC_OVERHEAD}), over Arc's ${ARC_TX_GAS_CAP} gas cap: the most safeTxGas can be is ${MAX_SAFE_TX_GAS}`);
   return s;
 }
 
@@ -171,7 +189,7 @@ export function safeTxGasFromMeasured(gasUsed: bigint): bigint {
 export function safeTxGasProblem(stated: bigint, measured: bigint): string | null {
   if (stated === 0n) return "safeTxGas is 0. Then a failed inner call reverts the whole execution, the nonce stays unused, and the signed transaction can be replayed by anyone until its deadline. It must be about 1.2x the gas measured on a fork";
   if (stated * 10_000n < measured * SAFE_TX_GAS_MIN_BPS) return `safeTxGas is ${stated}, under 1.1x the ${measured} gas this run measured. The call could run out of gas inside and use the nonce`;
-  if (stated + SAFE_EXEC_HEADROOM > ARC_TX_GAS_CAP) return `safeTxGas is ${stated}: with the Safe's own ${SAFE_EXEC_HEADROOM} that is over Arc's ${ARC_TX_GAS_CAP} gas cap, so no executor can mine it`;
+  if (safeExecGasNeeded(stated) > ARC_TX_GAS_CAP) return `safeTxGas is ${stated}: its execTransaction needs ${safeExecGasNeeded(stated)} gas (floor(S*64/63) + 500 + ${SAFE_EXEC_OVERHEAD}), over Arc's ${ARC_TX_GAS_CAP} gas cap, so no executor can mine it. The most it can be is ${MAX_SAFE_TX_GAS}`;
   return null;
 }
 

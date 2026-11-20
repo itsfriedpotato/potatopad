@@ -2,8 +2,13 @@
  * Runbook step 6's minimum-out (ruling W3): the exact V3 output for the actual withdrawn amount, read at the block the
  * Safe signs, minus 1%. Read-only. It prints what the Safe should sign and sends nothing.
  *
- *   ARC_RPC_URL=... npx tsx src/sell-floor.ts --amount <raw KAIRO> --safe 0xSafe --migration 0xMigration --portal 0xPortal --migration-deploy-tx 0x.. --plan plan.json [--deadline-seconds 900] [--multi-send 0x..] [--builder-json path] [--flat-json path] [--json path]
- *   ... the same, plus --verify-tx <file>, to check a batch someone else proposed: flat, or a builder export with --safe-tx-gas N.
+ *   ARC_RPC_URL=... npx tsx src/sell-floor.ts --amount <raw KAIRO> --safe 0xSafe --migration 0xMigration --portal 0xPortal --migration-deploy-tx 0x.. --plan plan.json [--floor-bps 100] [--deadline-seconds 900] [--multi-send 0x..] [--builder-json path] [--flat-json path] [--json path]
+ *   ... the same, plus --verify-tx <file>, to check a batch someone else proposed: flat, or a builder export with --safe-tx-gas N
+ *       [--multi-send 0x..] (the MultiSend the Safe app picked; a flat file names its own). It takes the file's floor and deadline.
+ *
+ * R10-08: --floor-bps is bundle-sell's: it only tightens W3's 1% (over 100 is FLOOR_TOO_WIDE), and any other flag about the floor is
+ * refused by name. R10-09: the head's age is src/head-age.ts's rule (exactly 60 s passes, 61 refuses), and a verified deadline is judged
+ * at the head.
  *
  * M1.10 R9-18 (round 8 G2-5): the signing output is ONE Safe transaction, as bundle-sell's is: a DELEGATECALL to Safe's
  * MultiSendCallOnly with two CALLs of no value, approve(router, amount) and the sale, so an approval can't stand without its sale.
@@ -35,15 +40,16 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { createPublicClient, encodeFunctionData, formatUnits, getAddress, http, isAddress, keccak256, parseAbi, type Address, type PublicClient } from "viem";
 import { execThroughSafe, ForkFailed, startFork, stopFork } from "./fork-sim.js";
-import { callOnlyForVersion, readSafeTxHash, SAFE_ABI, safeExecutionOutcome, safeTxGasFromMeasured, SafeTxGasRefused, txBuilderJson } from "./safe-tx.js";
+import { readSafeTxHash, SAFE_ABI, safeExecutionOutcome, safeTxGasFromMeasured, SafeTxGasRefused, txBuilderJson } from "./safe-tx.js";
+import { headAgeSeconds, isHeadStale } from "./head-age.js";
 import { safeMessage, withRetry } from "./lib.js";
 import { readPoolState } from "./pool-state.js";
 import { migrationProblem, migrationSummary } from "./migration-checks.js";
 import { modulesLines, ModulesRefused, requireStatedModules } from "./safe-modules.js";
 import { planFromFile } from "./plan-modules.js";
-import { checkAnnouncedFee, FeeRefused, feeLine } from "./fee.js";
-import { BUNDLE_ROUTER, bundleCall, BundleRefused, BundleSimFailed, checkAtomic, checkBundleIsSale, checkDeadlineSeconds, checkGivenTerms, checkMultiSend, checkSafeTxGas, checkSaleEnd, decodeGivenSale, DEFAULT_DEADLINE_SECONDS, MAX_HEAD_AGE_SECONDS, parseGivenBundle, saleLegs, statedSafeTxGas } from "./bundle-sell-lib.js";
-import { computeFloor, FloorRefused } from "./sell-floor-lib.js";
+import { checkFeeBpsFlag, FeeRefused, feeHeadline, feeLine } from "./fee.js";
+import { BUNDLE_ROUTER, bundleCall, BundleRefused, BundleSimFailed, checkAtomic, checkBundleIsSale, checkGivenTerms, checkMultiSend, checkSafeTxGas, checkSaleEnd, decodeGivenSale, DEFAULT_DEADLINE_SECONDS, floorFor, MAX_FLOOR_BPS, namedMultiSend, parseGivenBundle, refuseFloorFlags, saleLegs, statedSafeTxGas } from "./bundle-sell-lib.js";
+import { computeFloor, FloorRefused, sellFloorTerms } from "./sell-floor-lib.js";
 
 const POOL = getAddress("0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db");
 const PHASE_WITHDRAWN = 2;
@@ -71,6 +77,7 @@ async function main(): Promise<number> {
     const path = ["--json", "--builder-json", "--flat-json"].includes(arg) ? process.argv[i + 1] : ["--json=", "--builder-json=", "--flat-json="].map((p) => (arg.startsWith(p) ? arg.slice(p.length) : undefined)).find((v) => v !== undefined);
     if (path) rmSync(path, { force: true });
   });
+  refuseFloorFlags(process.argv.slice(2)); // R10-08: only --floor-bps touches the floor, as in bundle-sell
   const { values } = parseArgs({
     options: {
       amount: { type: "string" },
@@ -80,6 +87,7 @@ async function main(): Promise<number> {
       "migration-deploy-tx": { type: "string" },
       portal: { type: "string" },
       "deadline-seconds": { type: "string" },
+      "floor-bps": { type: "string" },
       "multi-send": { type: "string" },
       "verify-tx": { type: "string" },
       "safe-tx-gas": { type: "string" },
@@ -89,7 +97,7 @@ async function main(): Promise<number> {
       recipient: { type: "string" },
       json: { type: "string" },
       plan: { type: "string" },
-      "announced-fee-bps": { type: "string" },
+      "fee-bps": { type: "string" },
     },
   });
   const url = process.env.ARC_RPC_URL;
@@ -106,11 +114,8 @@ async function main(): Promise<number> {
   const signingOnly = ["multi-send", "verify-tx", "safe-tx-gas", "builder-json", "flat-json"] as const;
   if (rehearsal && signingOnly.some((n) => values[n] !== undefined)) throw new Error(`--${signingOnly.join(", --")} don't apply to --rehearsal: it prints no Safe transaction`);
   if (values["safe-tx-gas"] !== undefined && (!/^\d+$/.test(values["safe-tx-gas"]) || values["verify-tx"] === undefined)) throw new Error("--safe-tx-gas must be digits only, and is only for --verify-tx with a Transaction Builder file. A batch built here measures its own");
-  if (values["verify-tx"] !== undefined && (values["deadline-seconds"] !== undefined || values["multi-send"] !== undefined)) throw new Error("--verify-tx takes the deadline and the MultiSend from the file");
-  const deadlineText = values["deadline-seconds"];
-  if (deadlineText !== undefined && (!/^\d+$/.test(deadlineText) || rehearsal)) throw new Error("--deadline-seconds must be digits only, and doesn't apply to --rehearsal");
-  const deadlineSeconds = deadlineText === undefined ? DEFAULT_DEADLINE_SECONDS : BigInt(deadlineText);
-  checkDeadlineSeconds(deadlineSeconds);
+  // R10-08: --floor-bps as bundle-sell's; --verify-tx takes the floor and the deadline from the file, and allows --multi-send for a builder export.
+  const { floorBps, deadlineSeconds } = sellFloorTerms({ floorBps: values["floor-bps"], deadlineSeconds: values["deadline-seconds"], multiSend: values["multi-send"], verify: values["verify-tx"] !== undefined, rehearsal });
   if (!rehearsal) {
     if (!values["migration-deploy-tx"] || !/^0x[0-9a-fA-F]{64}$/.test(values["migration-deploy-tx"])) throw new Error("--migration-deploy-tx must be the migration's deployment transaction hash, recorded at runbook step 3");
     if (!values.safe || !values.migration || !values.portal) throw new Error("--safe, --migration and --portal are required. --rehearsal gives a number at an old block that isn't for signing");
@@ -120,7 +125,10 @@ async function main(): Promise<number> {
   // HH1: a plan states feeBps in every mode that has one; the sale's own output prints it.
   // Tools audit round 1, L-3: the command line's roles can't be the fee wallet either. M-2: the announced fee.
   const planRead = rehearsal ? null : planFromFile(values.plan, ["safe", "migration", "portal"].flatMap((k) => (values[k as "safe"] && isAddress(values[k as "safe"]!, { strict: true }) ? [[`--${k}`, getAddress(values[k as "safe"]!)] as const] : [])));
-  if (planRead) checkAnnouncedFee(planRead.fee.feeBps, values["announced-fee-bps"]);
+  if (planRead) {
+    checkFeeBpsFlag(planRead.fee.feeBps, values["fee-bps"]);
+    console.log(feeHeadline(planRead.fee.feeBps)); // HH2: the first line
+  }
   const allowedModules = planRead?.allowedModules ?? [];
   const pool = POOL;
   const named = rehearsal ? values.recipient : values.safe;
@@ -133,8 +141,8 @@ async function main(): Promise<number> {
   if (chainId !== 5042) throw new Error(`chain id ${chainId} is not Arc mainnet 5042`);
   const headBlock = await withRetry(() => client.getBlock());
   const head = headBlock.number;
-  const headAge = BigInt(Math.floor(Date.now() / 1000)) - headBlock.timestamp;
-  if (!rehearsal && headAge > MAX_HEAD_AGE_SECONDS) throw new FloorRefused(`STALE_HEAD: the endpoint's head is ${headAge} seconds old, so this isn't the current block. A stale pool gives a floor for a price that's gone`);
+  const headAge = headAgeSeconds(headBlock.timestamp);
+  if (!rehearsal && isHeadStale(headAge)) throw new FloorRefused(`STALE_HEAD: the endpoint's head is ${headAge} seconds old, so this isn't the current block. A stale pool gives a floor for a price that's gone`);
   const blockNumber = values.block !== undefined ? BigInt(values.block) : head;
   if (blockNumber > head) throw new Error(`block ${blockNumber} is beyond the head ${head}`);
   // Tools audit round 1, L-1: rehearsal output has no deadline and no checks, so on Arc it is never printed for the head, where it
@@ -178,14 +186,15 @@ async function main(): Promise<number> {
   let deadline = rehearsal ? null : headBlock.timestamp + deadlineSeconds;
 
   const floor = computeFloor(state, amount);
-  let minOut = floor.minOut;
+  // R10-08: W3's 1% (computeFloor's minOut, the same number as floorFor at MAX_FLOOR_BPS) or tighter. Rehearsal output keeps W3's.
+  let minOut = floorFor(floor.sell.amountOut, floorBps);
   // ---- the batch (R9-18): read the proposal first, so its floor and deadline are what's printed and simulated
   const given = rehearsal || values["verify-tx"] === undefined ? null : parseGivenBundle(readFileSync(values["verify-tx"], "utf8"), { chainId, safe: recipient });
   const givenSafeTxGas = given ? statedSafeTxGas(given.safeTxGas, values["safe-tx-gas"] === undefined ? undefined : BigInt(values["safe-tx-gas"])) : null;
   if (given) {
     const read = decodeGivenSale(given.legs, { safe: recipient, kairo: KAIRO, usdc: USDC, router: SWAP_ROUTER_02, fee: state.feePips });
     if (read.amount !== amount) throw new BundleRefused("VERIFY_MISMATCH", `the batch sells ${read.amount} KAIRO, and --amount, what the migration withdrew, is ${amount}`);
-    checkGivenTerms({ minOut: read.minOut, deadline: read.deadline, output: floor.sell.amountOut, blockTimestamp: headBlock.timestamp });
+    checkGivenTerms({ minOut: read.minOut, deadline: read.deadline, output: floor.sell.amountOut, headTimestamp: headBlock.timestamp });
     ({ minOut, deadline } = read);
   }
   const params = {
@@ -208,8 +217,8 @@ async function main(): Promise<number> {
     const legs = saleLegs({ safe, kairo: KAIRO, usdc: USDC, router: SWAP_ROUTER_02, fee: state.feePips, amount, minOut, deadline });
     if (legs[0].data !== approveData || legs[1].data !== swapData) throw new Error("the batch's legs aren't the printed approve and sale: this is a bug in this tool. Do not sign");
     const version = await withRetry(() => client.readContract({ address: safe, abi: SAFE_ABI, functionName: "VERSION", blockNumber }));
-    const named = given?.multiSend ?? (values["multi-send"] === undefined ? callOnlyForVersion(version) : getAddress(values["multi-send"]));
-    if (!named) throw new BundleRefused("MULTISEND_NOT_CANONICAL", `the Safe is version ${version}, and this tool has no MultiSendCallOnly for that. Pass one of the canonical ones with --multi-send`);
+    // R10-08: a flat file names its MultiSend; a builder export doesn't, so --multi-send may name the one the Safe app picked.
+    const named = namedMultiSend(given?.multiSend ?? null, values["multi-send"] === undefined ? undefined : getAddress(values["multi-send"]), version);
     const multiSend = checkMultiSend(named, await withRetry(() => client.getCode({ address: named, blockNumber })), keccak256);
     const unmeasured = bundleCall(named, legs);
     if (given?.data && given.data.toLowerCase() !== unmeasured.data.toLowerCase()) throw new BundleRefused("VERIFY_MISMATCH", "the file's data decodes to the right legs, but isn't this tool's encoding of them, so the Safe would hash something else. Have it rebuilt with sell-floor");
@@ -264,7 +273,7 @@ async function main(): Promise<number> {
   console.log(`slot0: tick ${state.tick}, sqrtPriceX96 ${state.sqrtPriceX96}; liquidity ${state.liquidity}; fee ${state.feePips} pips; ${state.initialized.length} initialized ticks above`);
   console.log(`sell:            ${formatUnits(amount, 18)} KAIRO (${amount} raw). ${rehearsal ? "NOT CHECKED against any holder." : heldLine}`);
   console.log(`exact V3 output: ${formatUnits(floor.sell.amountOut, 6)} USDC (${floor.sell.amountOut} raw)`);
-  console.log(`minOut:          ${formatUnits(minOut, 6)} USDC (${minOut} raw)${minOut === floor.minOut ? " = floor(output * 0.99)" : `, the file's: ${((floor.sell.amountOut - minOut) * 10_000n) / floor.sell.amountOut} bps below the output at this block`}`);
+  console.log(`minOut:          ${formatUnits(minOut, 6)} USDC (${minOut} raw)${given ? `, the file's: ${((floor.sell.amountOut - minOut) * 10_000n) / floor.sell.amountOut} bps below the output at this block` : floorBps === MAX_FLOOR_BPS ? " = floor(output * 0.99)" : ` = floor(output * (10000 - ${floorBps}) / 10000), --floor-bps ${floorBps}: tighter than W3's 1%`}`);
   console.log(`average price:   ${floor.averagePrice.toPrecision(6)} USDC per KAIRO`);
   console.log(`spot:            ${floor.spot.toPrecision(6)} USDC per KAIRO`);
   console.log(`below spot:      ${(floor.discountToSpot * 100).toFixed(2)}% on average. This is the curve, not slippage: a TWAP floor would revert (W3)`);

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { getAddress, keccak256, toHex, type Hex } from "viem";
 import { decodeMultiSendLegs } from "./own-launch.js";
-import { ARC_TX_GAS_CAP, callOnlyForVersion, encodeMultiSend, EXECUTION_FAILURE_TOPIC, EXECUTION_SUCCESS_TOPIC, MULTI_SEND_CODE, parseSafeTxFile, plainCall, refundProblem, SAFE_EXEC_HEADROOM, safeExecutionOutcome, safeTxGasFromMeasured, safeTxGasProblem, SafeTxGasRefused, TxFileRefused, txBuilderJson } from "./safe-tx.js";
+import { ARC_TX_GAS_CAP, callOnlyForVersion, encodeMultiSend, EXECUTION_FAILURE_TOPIC, EXECUTION_SUCCESS_TOPIC, MULTI_SEND_CODE, parseSafeTxFile, plainCall, refundProblem, MAX_SAFE_TX_GAS, SAFE_EXEC_OVERHEAD, SAFE_GAS_CHECK_EXTRA, safeExecGasNeeded, safeExecutionOutcome, safeTxGasFromMeasured, safeTxGasProblem, SafeTxGasRefused, TxFileRefused, txBuilderJson } from "./safe-tx.js";
 
 const SAFE = getAddress("0x0000000000000000000000000000000000000200");
 const TO = getAddress("0x0000000000000000000000000000000000000100");
@@ -105,12 +105,23 @@ test("R9-09: safeTxGasFromMeasured is ceil(1.2x), and refuses nothing measured",
   for (const g of [0n, -1n]) assert.throws(() => safeTxGasFromMeasured(g), SafeTxGasRefused, `${g}`);
 });
 
-test("R9-09: safeTxGasFromMeasured refuses what wouldn't fit Arc's 16,777,216 gas cap with the Safe's 400,000", () => {
+test("R10-10: the bound is floor(S*64/63) + 500 + 300,000 <= 16,777,216, and the largest safeTxGas under it is 16,219,268", () => {
   assert.equal(ARC_TX_GAS_CAP, 16_777_216n);
-  assert.equal(SAFE_EXEC_HEADROOM, 400_000n);
-  // 1.2 x 13,647,680 = 16,377,216 exactly, and 16,377,216 + 400,000 is the cap.
-  assert.equal(safeTxGasFromMeasured(13_647_680n), 16_377_216n);
-  assert.throws(() => safeTxGasFromMeasured(13_647_681n), SafeTxGasRefused);
+  assert.equal(SAFE_GAS_CHECK_EXTRA, 500n);
+  assert.equal(SAFE_EXEC_OVERHEAD, 300_000n);
+  // floor(16,219,268 * 64 / 63) = 16,476,716, + 500 + 300,000 = 16,777,216: exactly the cap. One more gas of safeTxGas is 16,777,217.
+  assert.equal(safeExecGasNeeded(16_219_268n), 16_777_216n);
+  assert.equal(safeExecGasNeeded(16_219_269n), 16_777_217n);
+  assert.equal(MAX_SAFE_TX_GAS, 16_219_268n);
+  // Small S: the Safe's S + 2,500 term is the larger one.
+  assert.equal(safeExecGasNeeded(63n), 63n + 2_500n + 500n + 300_000n);
+});
+
+test("R10-10: safeTxGasFromMeasured refuses what wouldn't fit Arc's cap: 13,516,056 measured is ceil(1.2x) 16,219,268, one more is refused", () => {
+  assert.equal(safeTxGasFromMeasured(13_516_056n), 16_219_268n);
+  assert.throws(() => safeTxGasFromMeasured(13_516_057n), SafeTxGasRefused);
+  // The old 400,000-headroom bound accepted this one, and its execTransaction can't fit the cap.
+  assert.throws(() => safeTxGasFromMeasured(13_647_680n), SafeTxGasRefused);
   assert.throws(() => safeTxGasFromMeasured(16_777_216n), SafeTxGasRefused);
 });
 
@@ -121,9 +132,10 @@ test("R9-09: safeTxGasProblem's three refusals: zero, under 1.1x what this signe
   assert.equal(safeTxGasProblem(120n, 100n), null, "the proposer's 1.2x");
   assert.match(safeTxGasProblem(109n, 100n) ?? "", /under 1\.1x/);
   assert.match(safeTxGasProblem(1_099_999n, 1_000_000n) ?? "", /under 1\.1x/);
-  assert.equal(safeTxGasProblem(16_377_216n, 1n), null, "exactly at the cap with the headroom");
-  assert.match(safeTxGasProblem(16_377_217n, 1n) ?? "", /gas cap/);
-  assert.equal(safeTxGasProblem(safeTxGasFromMeasured(13_647_680n), 13_647_680n), null, "what the proposer computes passes the verifier's own measurement");
+  assert.equal(safeTxGasProblem(16_219_268n, 1n), null, "R10-10: exactly at the bound");
+  assert.match(safeTxGasProblem(16_219_269n, 1n) ?? "", /gas cap/, "R10-10: one over the bound");
+  assert.match(safeTxGasProblem(16_377_216n, 1n) ?? "", /gas cap/, "R10-10: the old 400,000-headroom limit is over the bound");
+  assert.equal(safeTxGasProblem(safeTxGasFromMeasured(13_516_056n), 13_516_056n), null, "what the proposer computes passes the verifier's own measurement");
 });
 
 test("R9-09: safeExecutionOutcome: success, failed-inside (re-sign), reverted; another address's ExecutionFailure doesn't count", () => {

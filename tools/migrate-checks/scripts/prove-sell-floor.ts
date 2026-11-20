@@ -12,7 +12,7 @@
  *
  *   ARC_RPC_URL=... npx tsx scripts/prove-sell-floor.ts
  */
-import { withAnnouncedFee } from "./announced-fee.js";
+import { withFeeBps } from "./fee-flag.js";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -71,7 +71,7 @@ async function main() {
   writeFileSync(planFile, JSON.stringify({ allowedModules: await readModules(client, SAFE), feeBps: 250, feeWallet: "0x00000000000000000000000000000000000fee01" }));
   const run = (args: string[], env: Record<string, string> = { ARC_RPC_URL: rpc }) => {
     const full = args.includes("--safe") && !args.includes("--rehearsal") && !args.includes("--plan") ? [...args, "--plan", planFile] : args;
-    const r = spawnSync(process.execPath, [...TSX_NODE, "src/sell-floor.ts", ...withAnnouncedFee("sell-floor", full)], { cwd: root, env: { ...process.env, ...env }, encoding: "utf8" });
+    const r = spawnSync(process.execPath, [...TSX_NODE, "src/sell-floor.ts", ...withFeeBps("sell-floor", full)], { cwd: root, env: { ...process.env, ...env }, encoding: "utf8" });
     assert(!(r.stdout + r.stderr).includes(upstream), "the upstream URL reached the output");
     return r;
   };
@@ -87,7 +87,7 @@ async function main() {
   const { portal } = await livePortal9Line({ read: (address, abi, functionName) => client.readContract({ address, abi, functionName } as never) });
   const deployTxOf = new Map<Address, Hex>();
   const newMigration = async (o: { owner?: Address; claimDuration?: bigint } = {}) => {
-    const r = await tx(STRANGER, null, encodeDeployData({ abi: MIG.abi, bytecode: MIG.bytecode.object, args: [KAIRO, USDC, POOL, portal, o.owner ?? SAFE, 86_400n, o.claimDuration ?? 90n * 86400n, 2500, 30n * 86400n] }), "migration");
+    const r = await tx(STRANGER, null, encodeDeployData({ abi: MIG.abi, bytecode: MIG.bytecode.object, args: [KAIRO, USDC, POOL, portal, o.owner ?? SAFE, 1_209_600n, o.claimDuration ?? 90n * 86400n, 2500, 30n * 86400n] }), "migration");
     const address = getAddress(r.contractAddress!);
     deployTxOf.set(address, r.transactionHash);
     return address;
@@ -114,7 +114,7 @@ async function main() {
   const signing = ["--amount", DEPOSIT.toString(), "--safe", SAFE, "--portal", portal, "--migration", mig, ...provenance(mig)];
   // ---- M-4: the fork's clock is still at the pin, so this is an endpoint that's behind
   expect(run(signing), 2, /STALE_HEAD/, "round 1 M-4: a stale endpoint is refused, STALE_HEAD, not labelled head");
-  await raw("evm_increaseTime", [86_401]);
+  await raw("evm_increaseTime", [1_209_601]);
   await raw("evm_mine", []);
   await tx(SAFE, mig, mcall("withdrawDeposits", [SAFE]), "withdraw");
   const unwithdrawn = await newMigration();
@@ -130,7 +130,7 @@ async function main() {
   const builderPath = join(tmp, "builder.json");
   const clean = run([...signing, "--json", out, "--flat-json", flatPath, "--builder-json", builderPath]);
   assert(!/NOT FOR SIGNING/.test(clean.stdout), "a signing run says nothing about not signing");
-  assert(clean.stdout.includes(`Portal ${portal}`) && !/NOT PINNED/.test(clean.stdout) && /Pinned \(PRD v1\.9 DD2\)/.test(clean.stdout) && /claimDuration 7776000 s, 90 days/.test(clean.stdout), "round 5: the sale's output must name the Portal and every duration");
+  assert(clean.stdout.includes(`Portal ${portal}`) && !/NOT PINNED/.test(clean.stdout) && /Pinned \(PRD v1\.9 DD2\)/.test(clean.stdout) && /claimDuration 7776000 s, 90 days/.test(clean.stdout), `round 5: the sale's output must name the Portal and every duration: exit ${clean.status}\n${clean.stderr.slice(0, 600)}\n${clean.stdout.slice(0, 1500)}`);
   pass("round 5 M-1, M-2: the sale's output names the Portal, says it isn't pinned, and prints every duration");
   expect(clean, 0, /NO EARLIER PRICE IS CHECKED \(R9-04[\s\S]*SAFE TRANSACTION, ONE BATCH[\s\S]*safeTxHash 0x[0-9a-f]{64}/, "R9-04 and R9-18: the sale: exit 0, no reference, one Safe batch with its safeTxHash");
   const floor = JSON.parse(readFileSync(out, "utf8"));
@@ -180,6 +180,22 @@ async function main() {
   expect(run([...signing, "--verify-tx", writeFile("wide.json", { ...flatOut, data: flatOut.data.replace(minOutWord, ((BigInt(floor.minOut) * 95n) / 100n).toString(16).padStart(64, "0")) })]), 2, /FLOOR_TOO_WIDE/, "R9-18: a proposed floor 5% under W3's is refused");
   expect(run([...signing.map((v) => (v === DEPOSIT.toString() ? (DEPOSIT - 1n).toString() : v)), "--verify-tx", flatPath]), 2, /not what the migration withdrew/, "R9-18: --verify-tx with another --amount is refused");
   expect(run([...signing, "--verify-tx", writeFile("other-nonce.json", { ...flatOut, nonce: (BigInt(flatOut.nonce) + 1n).toString() })]), 2, /VERIFY_MISMATCH: the batch's Safe nonce/, "R9-18: a batch for another nonce is refused");
+  // R10-09: the same legs, re-encoded: multiSend(bytes) with its bytes at offset 0x40 behind a zero word. It decodes to the right legs, and the
+  // Safe would hash these bytes, not the tool's, so it is refused.
+  assert(flatOut.data.slice(10, 74) === `${"0".repeat(62)}20`, "the flat file's multiSend(bytes) isn't at the canonical offset 0x20");
+  const reencoded = `${flatOut.data.slice(0, 10)}${"0".repeat(62)}40${"0".repeat(64)}${flatOut.data.slice(74)}`;
+  expect(run([...signing, "--verify-tx", writeFile("reencoded.json", { ...flatOut, data: reencoded })]), 2, /VERIFY_MISMATCH: the file's data decodes to the right legs, but isn't this tool's encoding/, "R10-09: a flat file whose calldata is re-encoded non-canonically (offset 0x40) is refused");
+  if (BigInt(flatOut.nonce) > 0n) expect(run([...signing, "--verify-tx", writeFile("other-nonce-down.json", { ...flatOut, nonce: (BigInt(flatOut.nonce) - 1n).toString() })]), 2, /VERIFY_MISMATCH: the batch's Safe nonce/, "R10-09: a batch for the nonce before the Safe's is refused");
+  // R10-08: --floor-bps as bundle-sell's, and --multi-send beside --verify-tx for a builder export.
+  expect(run([...signing, "--floor-bps", "101"]), 2, /FLOOR_TOO_WIDE: --floor-bps 101 is past W3's 100 bps/, "R10-08: --floor-bps 101 widens the floor: FLOOR_TOO_WIDE");
+  expect(run([...signing, "--min-out", "1"]), 2, /FLOOR_TOO_WIDE: --min-out isn't a flag here/, "R10-08: any other floor flag is refused by name");
+  const tightJson = join(tmp, "tight.json");
+  expect(run([...signing, "--floor-bps", "50", "--json", tightJson]), 0, /--floor-bps 50: tighter than W3's 1%/, "R10-08: --floor-bps 50 tightens the floor");
+  const tight = JSON.parse(readFileSync(tightJson, "utf8"));
+  assert(BigInt(tight.minOut) === (BigInt(tight.expectedUsdcOut) * 9_950n) / 10_000n && BigInt(tight.minOut) > BigInt(floor.minOut), `R10-08: --floor-bps 50's minOut ${tight.minOut} isn't floor(output * 0.995)`);
+  expect(run([...signing, "--verify-tx", builderPath, "--safe-tx-gas", floor.safeTxGas, "--multi-send", getAddress(floor.multiSend)]), 0, new RegExp(`safeTxHash ${floor.safeTxHash}`), "R10-08: --verify-tx on the builder file with --multi-send naming the app's MultiSend gives the same hash");
+  expect(run([...signing, "--verify-tx", flatPath, "--multi-send", getAddress(floor.multiSend)]), 1, /takes the MultiSend from the file/, "R10-08: a flat file names its own MultiSend, so --multi-send beside it is refused");
+  expect(run([...signing, "--verify-tx", flatPath, "--floor-bps", "50"]), 1, /takes the floor and the deadline from the file/, "R10-08: --verify-tx takes the floor from the file");
   expect(run(["--rehearsal", "--amount", DEPOSIT.toString(), "--block", PIN.toString(), "--verify-tx", flatPath]), 1, /don't apply to --rehearsal/, "R9-18: --verify-tx doesn't apply to --rehearsal");
 
   // ---- round 8 T15: the signed sale has a deadline, and past it the router refuses the very same calldata

@@ -19,17 +19,18 @@
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { createPublicClient, decodeFunctionData, formatUnits, getAddress, http, isAddress, keccak256, parseAbi, type Address, type Hex, type PublicClient } from "viem";
-import { bundleCall, bundleLegs, BundleRefused, BundleSimFailed, checkAtomic, checkBundleEnd, checkBundleIsSale, checkDeadlineSeconds, checkGivenAmount, checkGivenTerms, checkLaunchReady, checkSafeTxGas, decodeGivenBundle, parseGivenBundle, checkMultiSend, checkWithdrawable, DEFAULT_DEADLINE_SECONDS, floorBpsFrom, floorFor, MAX_FLOOR_BPS, MAX_HEAD_AGE_SECONDS, MAX_SELLS_LESS_BPS, refuseFloorFlags, statedSafeTxGas } from "./bundle-sell-lib.js";
+import { bundleCall, bundleLegs, BundleRefused, BundleSimFailed, checkAtomic, checkBundleEnd, checkBundleIsSale, checkDeadlineSeconds, checkGivenAmount, checkGivenTerms, checkLaunchReady, checkSafeTxGas, decodeGivenBundle, parseGivenBundle, checkMultiSend, checkWithdrawable, DEFAULT_DEADLINE_SECONDS, floorBpsFrom, floorFor, MAX_FLOOR_BPS, MAX_SELLS_LESS_BPS, namedMultiSend, projectedDevBuy, refuseFloorFlags, statedSafeTxGas } from "./bundle-sell-lib.js";
 import { openingBuyCurve } from "./launch-curve.js";
 import { execThroughSafe, ForkFailed, startFork, stopFork } from "./fork-sim.js";
+import { headAgeSeconds, isHeadStale } from "./head-age.js";
 import { safeMessage, withRetry } from "./lib.js";
 import { migrationProblem, migrationSummary } from "./migration-checks.js";
 import { modulesLines, ModulesRefused, requireStatedModules } from "./safe-modules.js";
 import { planFromFile } from "./plan-modules.js";
-import { checkAnnouncedFee, FeeRefused, feeLine, feeOf, feePercent } from "./fee.js";
+import { checkFeeBpsFlag, FeeRefused, feeHeadline, feeLine, feeOf, feePercent } from "./fee.js";
 import { decodeMultiSendLegs } from "./own-launch.js";
 import { readPoolState } from "./pool-state.js";
-import { callOnlyForVersion, readSafeTxHash, SAFE_ABI, safeExecutionOutcome, safeTxGasFromMeasured, SafeTxGasRefused, txBuilderJson } from "./safe-tx.js";
+import { readSafeTxHash, SAFE_ABI, safeExecutionOutcome, safeTxGasFromMeasured, SafeTxGasRefused, txBuilderJson } from "./safe-tx.js";
 import { MIN_SAFE_SUPPLY_BPS } from "./step10-plan.js";
 import { computeFloor, FloorRefused } from "./sell-floor-lib.js";
 import { sellToken1 } from "./v3-math.js";
@@ -57,13 +58,14 @@ async function main(): Promise<number> {
     if (path) rmSync(path, { force: true });
   });
   refuseFloorFlags(process.argv.slice(2));
-  const { values } = parseArgs({ options: { migration: { type: "string" }, safe: { type: "string" }, portal: { type: "string" }, "migration-deploy-tx": { type: "string" }, block: { type: "string" }, "floor-bps": { type: "string" }, "deadline-seconds": { type: "string" }, "multi-send": { type: "string" }, "ack-safe-kairo": { type: "string" }, "ack-batch-sells-less": { type: "string" }, "builder-json": { type: "string" }, "flat-json": { type: "string" }, "verify-tx": { type: "string" }, "safe-tx-gas": { type: "string" }, json: { type: "string" }, plan: { type: "string" }, "announced-fee-bps": { type: "string" } } });
+  const { values } = parseArgs({ options: { migration: { type: "string" }, safe: { type: "string" }, portal: { type: "string" }, "migration-deploy-tx": { type: "string" }, block: { type: "string" }, "floor-bps": { type: "string" }, "deadline-seconds": { type: "string" }, "multi-send": { type: "string" }, "ack-safe-kairo": { type: "string" }, "ack-batch-sells-less": { type: "string" }, "builder-json": { type: "string" }, "flat-json": { type: "string" }, "verify-tx": { type: "string" }, "safe-tx-gas": { type: "string" }, json: { type: "string" }, plan: { type: "string" }, "fee-bps": { type: "string" } } });
   const url = process.env.ARC_RPC_URL;
   if (!url) throw new Error("ARC_RPC_URL is not set, so nothing was checked. Do not sign");
   for (const name of ["migration", "safe", "portal"] as const) if (!values[name] || !isAddress(values[name]!, { strict: true })) throw new Error(`--${name} must be an address, with a valid checksum if it's mixed case`);
   // DD3 and HH1: the plan's allowedModules and its feeBps (the fee step 7 takes, which this batch's dev-buy projection allows for).
   const { allowedModules, fee } = planFromFile(values.plan, [["--safe", getAddress(values.safe!)], ["--migration", getAddress(values.migration!)], ["--portal", getAddress(values.portal!)]]);
-  checkAnnouncedFee(fee.feeBps, values["announced-fee-bps"]); // tools audit round 1, M-2
+  checkFeeBpsFlag(fee.feeBps, values["fee-bps"]); // HH2's anti-stale guard
+  console.log(feeHeadline(fee.feeBps)); // HH2: the first line
   if (values["multi-send"] !== undefined && !isAddress(values["multi-send"], { strict: true })) throw new Error("--multi-send must be an address, with a valid checksum if it's mixed case");
   if (!values["migration-deploy-tx"] || !/^0x[0-9a-fA-F]{64}$/.test(values["migration-deploy-tx"])) throw new Error("--migration-deploy-tx must be the migration's deployment transaction hash, recorded at runbook step 3");
   for (const name of ["block", "floor-bps", "deadline-seconds", "ack-safe-kairo", "ack-batch-sells-less", "safe-tx-gas"] as const) if (values[name] !== undefined && !/^\d+$/.test(values[name]!)) throw new Error(`--${name} must be digits only`);
@@ -84,8 +86,8 @@ async function main(): Promise<number> {
   const chainId = await withRetry(() => client.getChainId());
   if (chainId !== 5042) throw new Error(`chain id ${chainId} is not Arc mainnet 5042`);
   const headBlock = await withRetry(() => client.getBlock());
-  const headAge = BigInt(Math.floor(Date.now() / 1000)) - headBlock.timestamp;
-  if (headAge > MAX_HEAD_AGE_SECONDS) throw new BundleRefused("STALE", `the endpoint's head is ${headAge} seconds old, so this isn't the current block`);
+  const headAge = headAgeSeconds(headBlock.timestamp);
+  if (isHeadStale(headAge)) throw new BundleRefused("STALE", `the endpoint's head is ${headAge} seconds old, so this isn't the current block`);
   const block = values.block === undefined ? headBlock.number : BigInt(values.block);
   if (block > headBlock.number) throw new Error(`block ${block} is beyond the head ${headBlock.number}`);
   if (headBlock.number - block > MAX_BLOCKS_BEHIND) throw new BundleRefused("STALE", `block ${block} is ${headBlock.number - block} behind the head, and the limit is ${MAX_BLOCKS_BEHIND}`);
@@ -111,10 +113,9 @@ async function main(): Promise<number> {
   const given = values["verify-tx"] === undefined ? null : parseGivenBundle(readFileSync(values["verify-tx"], "utf8"), { chainId, safe });
   // R9-09: before anything is simulated, so a builder file with no --safe-tx-gas stops here.
   const givenSafeTxGas = given ? statedSafeTxGas(given.safeTxGas, safeTxGasFlag) : null;
-  if (given?.multiSend && values["multi-send"] !== undefined) throw new Error("--verify-tx takes the MultiSend from the file");
   const version = await withRetry(() => client.readContract({ address: safe, abi: SAFE_ABI, functionName: "VERSION", blockNumber: block }));
-  const named = given?.multiSend ?? (values["multi-send"] === undefined ? callOnlyForVersion(version) : getAddress(values["multi-send"]));
-  if (!named) throw new BundleRefused("MULTISEND_NOT_CANONICAL", `the Safe is version ${version}, and this tool has no MultiSendCallOnly for that. Pass one of the canonical ones with --multi-send`);
+  // R10-08: a flat file names its MultiSend; a builder export doesn't, so --multi-send may name the one the Safe app picked.
+  const named = namedMultiSend(given?.multiSend ?? null, values["multi-send"] === undefined ? undefined : getAddress(values["multi-send"]), version);
   const multiSendCode = await withRetry(() => client.getCode({ address: named, blockNumber: block }));
   const multiSend = checkMultiSend(named, multiSendCode, keccak256);
 
@@ -138,15 +139,16 @@ async function main(): Promise<number> {
 
   // ---- what this sale can buy at step 8. Cancel is the alternative, and it's gone once this runs.
   const [, seed, , launchFee, price] = await withRetry(() => client.readContract({ address: portal, abi: PORTAL_TERMS, functionName: "previewTerms", args: [USDC, 100, 100, [10_000, 0, 0, 0]], blockNumber: block }));
-  const devBuy = floor.sell.amountOut - feeOf(floor.sell.amountOut, fee.feeBps) - seed - launchFee;
+  const devBuy = projectedDevBuy(floor.sell.amountOut, fee.feeBps, seed, launchFee);
   if (price !== 10n ** 18n) throw new BundleRefused("LAUNCH_NOT_READY", `the Portal prices USDC at ${price}, not 1e18. check-launch would refuse the launch, and cancel() would be gone`);
-  if (devBuy <= 0n) throw new BundleRefused("NOTHING_TO_WITHDRAW", `this sale pays ${floor.sell.amountOut} raw USDC, which ${fee.feeBps === 0n ? "with the fee waived" : `after the ${feePercent(fee.feeBps)} fee`} doesn't cover the launch's seed ${seed} and fee ${launchFee}. There could be no launch, and cancel() would be gone: this is the cancel path`);
+  if (devBuy <= 0n) throw new BundleRefused("NOTHING_TO_WITHDRAW", `this sale pays ${floor.sell.amountOut} raw USDC, which ${fee.feeBps === 0n ? "with no migration fee" : `after the ${feePercent(fee.feeBps)} migration fee`} doesn't cover the launch's seed ${seed} and fee ${launchFee}. There could be no launch, and cancel() would be gone: this is the cancel path`);
   const projectedBps = devBuy > 0n ? (openingBuyCurve({ token: "0xFFfFfFffFFfffFFfFFfFFFFFffFFFffffFfFFFfF", quote: USDC, priceUsd: price, decimals: 6, seed, openingBuy: devBuy, buyTaxBps: 100 }).tokensOut * 10_000n) / 10n ** 27n : 0n;
 
   // ---- the batch, read back from its own bytes before anything relies on it
   let deadline = readBlock.timestamp + deadlineSeconds;
   if (read) {
-    checkGivenTerms({ minOut: read.minOut, deadline: read.deadline, output: floor.sell.amountOut, blockTimestamp: readBlock.timestamp });
+    // R10-09: the floor against the read block's pool (and the head's, below), the deadline against the head's time.
+    checkGivenTerms({ minOut: read.minOut, deadline: read.deadline, output: floor.sell.amountOut, headTimestamp: headBlock.timestamp });
     ({ minOut, deadline } = read);
   }
   // BB1: --block is for reading through a race, not for a floor from a lower price. Against the head, this is still W3's.
@@ -161,6 +163,9 @@ async function main(): Promise<number> {
   const packed = decodeFunctionData({ abi: parseAbi(["function multiSend(bytes transactions) payable"]), data: unmeasured.data }).args[0];
   const readBack = decodeMultiSendLegs(packed);
   if (!readBack || readBack.length !== legs.length || readBack.some((l, i) => l.operation !== 0 || l.value !== 0n || l.to !== legs[i].to || l.data !== legs[i].data)) throw new Error("the MultiSend bytes don't read back as the three legs: this is a bug in this tool. Do not sign");
+  // R10-09: a file for another nonce is refused before anything is simulated, as sell-floor does.
+  const nonce = await withRetry(() => client.readContract({ address: safe, abi: SAFE_ABI, functionName: "nonce", blockNumber: block }));
+  if (given?.nonce !== null && given?.nonce !== undefined && given.nonce !== nonce) throw new BundleRefused("VERIFY_MISMATCH", `the batch's Safe nonce is ${given.nonce}, and the Safe is at ${nonce}`);
 
   // ---- the simulation, through the Safe's real execTransaction
   const fork = await startFork(url, block, chainId);
@@ -199,8 +204,6 @@ async function main(): Promise<number> {
   const usdcAfter = await fb(USDC, safe);
   checkBundleEnd({ phase: await fm<number>("phase"), withdrawnAmount: await fm<bigint>("withdrawnAmount"), safeKairo: await fb(KAIRO, safe), safeUsdcGain: usdcAfter - safeUsdc, contractKairo: await fb(KAIRO, migration), allowanceLeft: await f.readContract({ address: KAIRO, abi: ERC20, functionName: "allowance", args: [safe, SWAP_ROUTER_02] }) }, { amount, withdrawn: withdrawable, minOut, expectedOut: floor.sell.amountOut, safeKairoBefore: safeKairo });
   const paid = checkBundleIsSale({ hash: execution.receipt.transactionHash, blockNumber: execution.receipt.blockNumber, logs: execution.receipt.logs.map((l) => ({ address: l.address, topics: l.topics, data: l.data, logIndex: l.logIndex })), safe, pool: POOL, kairo: KAIRO, usdc: USDC, poolToken0: state.token0, amount, withdrawn: withdrawable, deposited: totalDeposited, phase: await fm<number>("phase") });
-  const nonce = await withRetry(() => client.readContract({ address: safe, abi: SAFE_ABI, functionName: "nonce", blockNumber: block }));
-  if (given?.nonce !== null && given?.nonce !== undefined && given.nonce !== nonce) throw new BundleRefused("VERIFY_MISMATCH", `the batch's Safe nonce is ${given.nonce}, and the Safe is at ${nonce}`);
   const safeTxHash = await readSafeTxHash(client, safe, call, nonce, block);
 
   // ---- what signers read

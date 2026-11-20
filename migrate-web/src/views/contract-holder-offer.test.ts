@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { getAddress } from "viem";
-import { contractHolderOffer } from "./ContractHolder";
+import { contractHolderOffer, parseHolderAddress } from "./ContractHolder";
 
 const base = {
   eligibility: { kind: "eligible" as const, snapshotBalance: 1_000n, proof: [] as `0x${string}`[] },
@@ -28,4 +28,13 @@ test("M1.10 audit round 2: outside the deposit window the panel offers no calls"
   const o = contractHolderOffer({ ...base, depositOpen: false, ownerProblem: null });
   expect(o.calls).toBeNull();
   expect(o.problem).toMatch(/deposit window isn't open/);
+});
+
+test("R10-25: a mixed-case address with a wrong checksum gets the checksum sentence; all lower case is accepted", () => {
+  const good = "0x50Cb023F47433D4089949c44DB29cE5348585c57";
+  expect(parseHolderAddress(good)).toEqual({ ok: true, holder: good });
+  expect(parseHolderAddress(good.toLowerCase())).toEqual({ ok: true, holder: good });
+  const wrong = good.replace("Cb0", "cB0");
+  expect(parseHolderAddress(wrong)).toEqual({ ok: false, problem: "That address has a wrong checksum: copy it again, or type it all in lower case." });
+  expect(parseHolderAddress("0x12")).toEqual({ ok: false, problem: "That isn't an address." });
 });

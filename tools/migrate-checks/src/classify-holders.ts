@@ -2,8 +2,14 @@
  * Gathers the evidence ruling W6 asks for on every contract holder of a token, at one block, read-only. It reports
  * signals. It decides a class only where a signal is positive: nothing is called "not a pool" because a call failed.
  *
- *   ARC_RPC_URL=... npx tsx src/classify-holders.ts --block N --holders holder-contracts.csv --token 0x.. --out out.csv \
+ *   ARC_RPC_URL=... npx tsx src/classify-holders.ts --block N --snapshot <snapshot folder> --token 0x.. --out out.csv \
  *       [--logs token.jsonl] [--json evidence.json] [--reviewed holder-review.csv]
+ *
+ * R10-03: --snapshot is the folder migrate-snapshot wrote. The tool classifies its holder-contracts.csv, and reads its snapshot.csv
+ * and excluded.csv too, so every review row it was not given is labelled from the snapshot itself: EXCLUDED (in excluded.csv),
+ * INCLUDED WITH NO CODE (in snapshot.csv, not in holder-contracts.csv: a key-held wallet, which classification doesn't apply to) or
+ * NOT A HOLDER (in neither: it held nothing at the snapshot block). `--holders <folder>/holder-contracts.csv` still works and means
+ * the same folder; snapshot.csv and excluded.csv must be beside it.
  *
  * --logs is g2-scan-logs' dump of the token: it adds how each holder got its tokens. An absence only counts if the same
  * probe answers where it should, so CONTROLS run first through the same code, and the script exits 1 if one fails.
@@ -15,8 +21,8 @@
  * open, one line per address with its evidence, and it overrides the rule. It may not contradict a live pool answer. The
  * names used in such a review come from a public signature database, and a selector can collide.
  */
-import { readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { formatUnits, getAddress, getContractAddress, isAddress, parseAbi, toFunctionSelector, type Address, type Hex, type PublicClient } from "viem";
@@ -114,9 +120,10 @@ async function gather(client: PublicClient, address: Address, token: Address, bl
   };
   let codeShape = "contract";
   let implementation: Address | undefined;
-  if (codeBytes === 23 && code.startsWith("0xef0100")) {
+  const delegate = eip7702Delegate(code);
+  if (delegate !== null) {
     codeShape = "EIP-7702 delegated";
-    implementation = getAddress(`0x${code.slice(8)}`);
+    implementation = delegate;
   } else if (/^0x363d3d373d3d3d363d73[0-9a-f]{40}5af43d82803e903d91602b57fd5bf3$/i.test(code)) {
     codeShape = "ERC-1167 minimal proxy";
     implementation = getAddress(`0x${code.slice(22, 62)}`);
@@ -269,7 +276,19 @@ export interface ReviewRow {
   reason: string;
 }
 
-/** The by-hand review file: a header, then address,class,identity,"evidence" per line. */
+/** R10-22: the only classes a review row may give, the three the rules give. Anything else is a typo, refused. */
+export const CLASSES = ["PROVEN POOL OR LOCKER", "PROVEN NOT A POOL OR LOCKER", "AMBIGUOUS"] as const;
+
+/**
+ * R10-22: an EIP-7702 delegated EOA has exactly the 23 bytes 0xef0100 || delegate as its code. The hex is compared without regard
+ * to case: an endpoint may answer in upper case, and a delegated wallet must not then be read as a contract.
+ */
+export function eip7702Delegate(code: string | undefined): Address | null {
+  if (code === undefined || !/^0xef0100[0-9a-f]{40}$/i.test(code)) return null;
+  return getAddress(`0x${code.slice(8)}`);
+}
+
+/** The by-hand review file: a header, then address,class,identity,"evidence" per line. R10-22: a class not in CLASSES is refused. */
 export function parseReview(text: string): Map<Address, ReviewRow> {
   const reviewed = new Map<Address, ReviewRow>();
   for (const line of text.trim().split("\n").slice(1)) {
@@ -278,13 +297,14 @@ export function parseReview(text: string): Map<Address, ReviewRow> {
     if (!isAddress(m[1], { strict: true })) throw new Error(`the review's address ${m[1]} has a wrong checksum: write it as ${getAddress(m[1].toLowerCase())} or all lower case`);
     const address = getAddress(m[1]);
     if (reviewed.has(address)) throw new Error(`the review names ${address} twice`);
+    if (!(CLASSES as readonly string[]).includes(m[2])) throw new Error(`the review gives ${address} the class ${JSON.stringify(m[2])}, which isn't one of ${CLASSES.map((c) => JSON.stringify(c)).join(", ")}`);
     reviewed.set(address, { class: m[2], reason: `${m[3]}: ${m[4]}` });
   }
   return reviewed;
 }
 
 /**
- * Puts the review's verdict on each holder, over the rule's. Never throws (M1.10, R9-07): --holders lists included holders only, so a
+ * Puts the review's verdict on each holder, over the rule's. Never throws on a row it wasn't given (M1.10, R9-07): --holders lists included holders only, so a
  * review row for an excluded pool, or for an address that holds nothing at this block, can't be among them. Those come back in
  * `notHolders` for the caller to report. A review that contradicts a live pool answer keeps the live answer in the output and comes
  * back in `contradictions`: the caller writes everything first, then exits 1.
@@ -292,6 +312,8 @@ export function parseReview(text: string): Map<Address, ReviewRow> {
 export function applyReview(evidence: Array<Pick<Evidence, "address" | "class" | "reason">>, reviewed: ReadonlyMap<Address, ReviewRow>): { notHolders: Address[]; contradictions: Array<{ address: Address; rule: string; review: string }> } {
   const left = new Map(reviewed);
   const contradictions: Array<{ address: Address; rule: string; review: string }> = [];
+  // R10-22: a review map not built by parseReview must still carry only the three classes.
+  for (const [address, r] of reviewed) if (!(CLASSES as readonly string[]).includes(r.class)) throw new Error(`the review gives ${address} the class ${JSON.stringify(r.class)}, which isn't one of ${CLASSES.join(", ")}`);
   for (const e of evidence) {
     const review = left.get(e.address);
     left.delete(e.address);
@@ -307,18 +329,85 @@ export function applyReview(evidence: Array<Pick<Evidence, "address" | "class" |
   return { notHolders: [...left.keys()], contradictions };
 }
 
+// ---- R10-03: the snapshot folder
+
+export type Unlisted = { address: Address; label: "EXCLUDED"; balance: bigint; reason: string } | { address: Address; label: "INCLUDED WITH NO CODE"; balance: bigint } | { address: Address; label: "NOT A HOLDER" };
+
+/** One of the snapshot's CSVs: the exact header, then one row per address, each address once, balances as raw digits. */
+function parseCsv(text: string, file: string, header: string, columns: number): string[][] {
+  const lines = text.split(/\r?\n/);
+  if (lines[lines.length - 1] === "") lines.pop();
+  if (lines[0] !== header) throw new Error(`${file}: the header must be ${JSON.stringify(header)}, got ${JSON.stringify(lines[0])}`);
+  const seen = new Set<Address>();
+  return lines.slice(1).map((line, i) => {
+    const cells = columns === 3 ? (/^([^,]*),([^,]*),(.*)$/.exec(line)?.slice(1) ?? []) : line.split(",");
+    if (cells.length !== columns) throw new Error(`${file} line ${i + 2}: expected ${columns} columns: ${JSON.stringify(line)}`);
+    if (!isAddress(cells[0], { strict: true })) throw new Error(`${file} line ${i + 2}: ${JSON.stringify(cells[0])} isn't a checksummed address`);
+    if (!/^\d+$/.test(cells[1])) throw new Error(`${file} line ${i + 2}: the balance ${JSON.stringify(cells[1])} isn't raw digits`);
+    const a = getAddress(cells[0]);
+    if (seen.has(a)) throw new Error(`${file} names ${a} twice`);
+    seen.add(a);
+    return cells;
+  });
+}
+
+export interface SnapshotFolder {
+  /** holder-contracts.csv: the included holders with code, the ones this tool classifies. */
+  contracts: Array<[Address, bigint]>;
+  /** snapshot.csv: every included holder, a leaf each. */
+  included: Map<Address, bigint>;
+  /** excluded.csv: every exclusion with a balance, and its reason. */
+  excluded: Map<Address, { balance: bigint; reason: string }>;
+}
+
+/** R10-03: the three files, held to each other: every contract holder is a leaf with the same balance, and no leaf is excluded. */
+export function parseSnapshotFolder(files: { holderContracts: string; snapshot: string; excluded: string }): SnapshotFolder {
+  const included = new Map(parseCsv(files.snapshot, "snapshot.csv", "address,balance", 2).map(([a, b]) => [getAddress(a), BigInt(b)] as const));
+  const excluded = new Map(parseCsv(files.excluded, "excluded.csv", "address,balance,reason", 3).map(([a, b, r]) => [getAddress(a), { balance: BigInt(b), reason: r }] as const));
+  const contracts = parseCsv(files.holderContracts, "holder-contracts.csv", "address,balance", 2).map(([a, b]) => [getAddress(a), BigInt(b)] as [Address, bigint]);
+  for (const [a, b] of contracts) {
+    if (included.get(a) !== b) throw new Error(`holder-contracts.csv lists ${a} with ${b}, and snapshot.csv ${included.has(a) ? `with ${included.get(a)}` : "doesn't list it"}: the files aren't from one run`);
+  }
+  for (const a of excluded.keys()) if (included.has(a)) throw new Error(`${a} is in both snapshot.csv and excluded.csv: the files aren't from one run`);
+  return { contracts, included, excluded };
+}
+
+export function readSnapshotFolder(folder: string): SnapshotFolder {
+  const path = (f: string) => {
+    const p = join(folder, f);
+    if (!existsSync(p)) throw new Error(`${p} doesn't exist: --snapshot must be the folder migrate-snapshot wrote, with holder-contracts.csv, snapshot.csv and excluded.csv`);
+    return p;
+  };
+  return parseSnapshotFolder({ holderContracts: readFileSync(path("holder-contracts.csv"), "utf8"), snapshot: readFileSync(path("snapshot.csv"), "utf8"), excluded: readFileSync(path("excluded.csv"), "utf8") });
+}
+
+/** R10-03: a label for every address the tool wasn't given to classify, from the snapshot's own files. */
+export function labelUnlisted(addresses: readonly Address[], folder: Pick<SnapshotFolder, "included" | "excluded">): Unlisted[] {
+  return addresses.map((address) => {
+    const ex = folder.excluded.get(address);
+    if (ex) return { address, label: "EXCLUDED", balance: ex.balance, reason: ex.reason };
+    const inc = folder.included.get(address);
+    if (inc !== undefined) return { address, label: "INCLUDED WITH NO CODE", balance: inc };
+    return { address, label: "NOT A HOLDER" };
+  });
+}
+
 const csv = (v: string) => `"${v.replaceAll('"', "'")}"`;
 
 async function main() {
   const client = clientOrSkip("classify-holders");
   const { values } = parseArgs({
-    options: { block: { type: "string" }, holders: { type: "string" }, token: { type: "string" }, out: { type: "string" }, logs: { type: "string" }, json: { type: "string" }, reviewed: { type: "string" } },
+    options: { block: { type: "string" }, snapshot: { type: "string" }, holders: { type: "string" }, token: { type: "string" }, out: { type: "string" }, logs: { type: "string" }, json: { type: "string" }, reviewed: { type: "string" } },
   });
-  if (!values.block || !values.holders || !values.token || !values.out) throw new Error("--block, --holders, --token and --out are required");
+  if (!values.block || (!values.snapshot && !values.holders) || !values.token || !values.out) throw new Error("--block, --snapshot (or --holders <folder>/holder-contracts.csv), --token and --out are required");
+  if (values.snapshot && values.holders && resolve(values.holders) !== resolve(values.snapshot, "holder-contracts.csv")) throw new Error("--holders must be the --snapshot folder's holder-contracts.csv: give --snapshot alone");
+  if (!values.snapshot && values.holders && !values.holders.endsWith("holder-contracts.csv")) throw new Error("--holders must be a snapshot folder's holder-contracts.csv (R10-03: snapshot.csv and excluded.csv are read beside it). Give --snapshot <folder>");
   const blockNumber = BigInt(values.block);
   const token = getAddress(values.token);
   const flows = readFlows(values.logs);
-  const rows = readFileSync(values.holders, "utf8").trim().split("\n").slice(1).map((l) => l.split(","));
+  // R10-03: the whole folder, so every review row not among the contract holders can be labelled from the snapshot itself.
+  const folder = readSnapshotFolder(values.snapshot ?? dirname(values.holders!));
+  const rows = folder.contracts;
 
   // Controls. If the probes don't answer here, a silence below means nothing.
   const controls: Array<[string, Address, (e: Evidence) => boolean]> = [
@@ -335,9 +424,8 @@ async function main() {
 
   const reviewed = values.reviewed ? parseReview(readFileSync(values.reviewed, "utf8")) : new Map<Address, ReviewRow>();
   const evidence: Evidence[] = [];
-  for (const [raw, balance] of rows) {
-    const address = getAddress(raw);
-    const e = await gather(client, address, token, blockNumber, flows, BigInt(balance));
+  for (const [address, balance] of rows) {
+    const e = await gather(client, address, token, blockNumber, flows, balance);
     const rule = classify(e);
     e.class = rule.class;
     e.reason = rule.reason;
@@ -365,14 +453,17 @@ async function main() {
   for (const [kind, t] of [...totals.entries()].sort((a, b) => (a[1].sum > b[1].sum ? -1 : 1))) {
     console.log(`${kind.padEnd(70)} ${String(t.n).padStart(4)} holders, ${formatUnits(t.sum, 18)} tokens`);
   }
-  // R9-07: --holders is the snapshot's included contract holders, so a reviewed address missing from it either holds nothing at this
-  // block or was excluded by the snapshot. Its balance here says which. Reported, never a failure: the review covers past blocks too.
+  // R9-07, R10-03: a reviewed address that isn't a contract holder is labelled from the snapshot's own files: excluded, an included
+  // holder with no code (a key-held wallet: in snapshot.csv, not in holder-contracts.csv), or not a holder at the snapshot block. Its
+  // balanceOf at --block is printed beside the label. Reported, never a failure: the review covers past blocks too.
   if (notHolders.length > 0) {
-    console.log(`\nREVIEW ROWS NOT IN --holders: ${notHolders.length}. Each holds this much of ${token} at block ${blockNumber}:`);
-    for (const address of notHolders) {
-      const held = await withRetry(() => client.readContract({ address: token, abi: VIEWS, functionName: "balanceOf", args: [address], blockNumber }));
-      const review = reviewed.get(address)!;
-      console.log(`  ${address} ${held === 0n ? "holds 0: not a holder at this block" : `holds ${formatUnits(held, 18)}: a holder the snapshot left out, so it must be on the exclusions list. Check that it is`}. Review: ${review.class}`);
+    console.log(`\nREVIEW ROWS NOT AMONG THE CONTRACT HOLDERS: ${notHolders.length}, labelled from the snapshot folder (balanceOf ${token} at block ${blockNumber} beside each):`);
+    for (const u of labelUnlisted(notHolders, folder)) {
+      const held = await withRetry(() => client.readContract({ address: token, abi: VIEWS, functionName: "balanceOf", args: [u.address], blockNumber }));
+      const review = reviewed.get(u.address)!;
+      const what =
+        u.label === "EXCLUDED" ? `excluded with ${formatUnits(u.balance, 18)} (${u.reason})` : u.label === "INCLUDED WITH NO CODE" ? `included with no code: a leaf of ${formatUnits(u.balance, 18)}, a key-held wallet` : "not in snapshot.csv or excluded.csv: it held nothing at the snapshot block";
+      console.log(`  ${u.address} ${u.label}: ${what}. balanceOf now ${formatUnits(held, 18)}. Review: ${review.class}`);
     }
   }
   if (contradictions.length > 0) {

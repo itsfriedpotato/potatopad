@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { decodeFunctionData, encodeFunctionData, getAddress, keccak256, type Hex } from "viem";
-import { BUNDLE_ROUTER, bundleCall, bundleLegs, BundleRefused, BundleSimFailed, checkAtomic, checkBundleEnd, checkDeadlineSeconds, checkGivenAmount, checkGivenTerms, checkLaunchReady, checkSafeTxGas, checkSaleEnd, decodeGivenBundle, decodeGivenSale, MAX_HEAD_AGE_SECONDS, parseGivenBundle, checkMultiSend, checkWithdrawable, floorBpsFrom, floorFor, refuseFloorFlags, saleLegs, statedSafeTxGas } from "./bundle-sell-lib.js";
+import { BUNDLE_ROUTER, bundleCall, bundleLegs, BundleRefused, BundleSimFailed, checkAtomic, checkBundleEnd, checkDeadlineSeconds, checkGivenAmount, checkGivenTerms, checkLaunchReady, checkSafeTxGas, checkSaleEnd, decodeGivenBundle, decodeGivenSale, MAX_HEAD_AGE_SECONDS, namedMultiSend, parseGivenBundle, checkMultiSend, checkWithdrawable, floorBpsFrom, floorFor, refuseFloorFlags, saleLegs, statedSafeTxGas } from "./bundle-sell-lib.js";
 import { decodeMultiSendLegs } from "./own-launch.js";
 import { refundProblem } from "./safe-tx.js";
 import { computeFloor } from "./sell-floor-lib.js";
@@ -114,8 +114,8 @@ test("a proposed batch: rebuilt from what's expected and compared byte for byte"
   assert.throws(() => parseGivenBundle("no", ctx), refusal("VERIFY_MISMATCH"));
 });
 
-test("a proposed batch's floor and deadline, at this block", () => {
-  const ok = { minOut: 9_900n, deadline: 200n, output: 10_000n, blockTimestamp: 100n };
+test("a proposed batch's floor at this block, and its deadline at the head", () => {
+  const ok = { minOut: 9_900n, deadline: 200n, output: 10_000n, headTimestamp: 100n };
   assert.doesNotThrow(() => checkGivenTerms(ok));
   assert.throws(() => checkGivenTerms({ ...ok, minOut: 9_899n }), refusal("FLOOR_TOO_WIDE"), "one raw unit past W3's floor");
   assert.doesNotThrow(() => checkGivenTerms({ ...ok, deadline: 3_700n }), "M1.7 Q4: exactly an hour after the block");
@@ -141,6 +141,27 @@ test("the end state with a stated amount left unsold", () => {
 
 test("R9-18: a head over 60 seconds old is stale", () => {
   assert.equal(MAX_HEAD_AGE_SECONDS, 60n);
+});
+
+test("R10-09: a verified deadline is judged at the head: past it at the head is refused even when a lagging read block is earlier", () => {
+  const read = 1_000n;
+  const head = 1_060n;
+  const base = { minOut: 9_900n, output: 10_000n, headTimestamp: head };
+  // A deadline after the read block but at or before the head can't execute any more.
+  for (const deadline of [read + 1n, head - 1n, head]) assert.throws(() => checkGivenTerms({ ...base, deadline }), refusal("VERIFY_MISMATCH"), `deadline ${deadline}`);
+  assert.doesNotThrow(() => checkGivenTerms({ ...base, deadline: head + 1n }), "one second after the head");
+  assert.doesNotThrow(() => checkGivenTerms({ ...base, deadline: head + 3_600n }), "exactly an hour after the head");
+  assert.throws(() => checkGivenTerms({ ...base, deadline: head + 3_601n }), refusal("VERIFY_MISMATCH"), "an hour and a second after the head");
+});
+
+test("R10-08: the MultiSend: a flat file's own, or --multi-send for a builder export, or the CallOnly for the Safe's version", () => {
+  const CALL_ONLY_141 = getAddress("0x9641d764fc13c8B624c04430C7356C1C7C8102e2");
+  const CALL_ONLY_130 = getAddress("0x40A2aCCbd92BCA938b02010E17A5b8929b49130D");
+  assert.equal(namedMultiSend(null, undefined, "1.4.1"), CALL_ONLY_141);
+  assert.equal(namedMultiSend(null, CALL_ONLY_130, "1.4.1"), CALL_ONLY_130, "a builder export (no MultiSend in it) with --multi-send");
+  assert.equal(namedMultiSend(CALL_ONLY_130, undefined, "1.4.1"), CALL_ONLY_130, "a flat file's own");
+  assert.throws(() => namedMultiSend(CALL_ONLY_130, CALL_ONLY_141, "1.4.1"), /takes the MultiSend from the file/, "a flat file and --multi-send");
+  assert.throws(() => namedMultiSend(null, undefined, "1.1.1"), refusal("MULTISEND_NOT_CANONICAL"));
 });
 
 const PARTS = { migration: a(1), safe: a(2), kairo: a(3), usdc: a(4), router: a(5), fee: 10_000, amount: 100n, minOut: 99n, deadline: 5n };
@@ -200,14 +221,14 @@ test("R9-09: --verify-tx's safeTxGas: the flat file's, or --safe-tx-gas for a bu
   assert.throws(() => statedSafeTxGas(0n, 150_000n), refusal("VERIFY_MISMATCH"));
   assert.throws(() => statedSafeTxGas(0n, undefined), refusal("SAFE_TX_GAS"), "a flat file stating none, or 0, before anything is simulated");
   assert.throws(() => statedSafeTxGas(null, 0n), refusal("SAFE_TX_GAS"), "--safe-tx-gas 0");
-  assert.throws(() => statedSafeTxGas(16_377_217n, undefined), refusal("SAFE_TX_GAS"), "over Arc's cap, before anything is simulated");
-  assert.equal(statedSafeTxGas(16_377_216n, undefined), 16_377_216n);
+  assert.throws(() => statedSafeTxGas(16_219_269n, undefined), refusal("SAFE_TX_GAS"), "R10-10: one over the bound, before anything is simulated");
+  assert.equal(statedSafeTxGas(16_219_268n, undefined), 16_219_268n, "R10-10: exactly the bound");
 });
 
 test("R9-09: the stated safeTxGas against this signer's own measurement", () => {
   assert.doesNotThrow(() => checkSafeTxGas(1_200_000n, 1_000_000n));
   assert.doesNotThrow(() => checkSafeTxGas(1_100_000n, 1_000_000n));
-  for (const [stated, measured] of [[0n, 1_000_000n], [1_099_999n, 1_000_000n], [16_377_217n, 1_000_000n]] as const) assert.throws(() => checkSafeTxGas(stated, measured), refusal("SAFE_TX_GAS"), `${stated}`);
+  for (const [stated, measured] of [[0n, 1_000_000n], [1_099_999n, 1_000_000n], [16_219_269n, 1_000_000n]] as const) assert.throws(() => checkSafeTxGas(stated, measured), refusal("SAFE_TX_GAS"), `${stated}`);
 });
 
 test("R9-35: a batch may sell at most 1 bp less than the migration holds, and never less than depositors recorded", () => {

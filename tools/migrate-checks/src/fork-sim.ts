@@ -138,6 +138,7 @@ export async function execThroughSafe(rpc: Fork["rpc"], client: PublicClient, sa
     await rpc("anvil_setBalance", [from, FUEL]);
     const tx = (await rpc("eth_sendTransaction", [{ from, to, data, gas: FORK_TX_GAS }])) as Hex;
     // M1.8: 15 minutes. A launch on a fork of a rate-limited endpoint reads a lot of cold state through the paced relay.
+    // R10-18: that time comes out of the launch's deadline window, which build-launch starts at its read: rebuild after the approval executes, then sign.
     const receipt = await receiptOf(rpc, client, tx);
     assertWithinGasCap(receipt);
     return receipt;

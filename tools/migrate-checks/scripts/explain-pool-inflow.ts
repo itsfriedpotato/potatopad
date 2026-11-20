@@ -11,6 +11,13 @@
  * here as excess. A missed position shows up instead as a POOL_UNEXPLAINED figure that changes from run to run: re-run the snapshot.
  * Only a total here equal to the snapshot's figure says the figure is direct transfers.
  *
+ * R10-07, the path: the snapshot's POOL_UNEXPLAINED figure is direct transfers PLUS the KAIRO of every unvaluable position (a manager
+ * position whose own exit reverted, which the refusal names by token id and proofs.json lists under "unvaluable"). This script totals
+ * only the first part. So when the refusal names any unvaluable position, a total here equal to the figure is not to be expected, and
+ * the figure is not acknowledged on this script's word: an owner ruling on those positions comes first. Until the owner rules
+ * otherwise, an unvaluable position's LP is credited 0 (its KAIRO stays out with the pool). Only after that ruling may the figure be
+ * stated with --ack-pool-unexplained-raw.
+ *
  *   ARC_RPC_URL=... npx tsx scripts/explain-pool-inflow.ts --block 31500310 [--from 19609920] [--chunk 100000]
  */
 import { parseArgs } from "node:util";

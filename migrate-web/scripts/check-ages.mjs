@@ -10,7 +10,7 @@
  *   npm run check:ages                  # run it before npm ci and npm run build
  *   node scripts/check-ages.mjs --days 7 --now 2026-11-18T00:00:00Z --json ages.json
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -44,7 +44,15 @@ async function times(name) {
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+// R10-26: compared as real paths, so a run through a symlinked folder (a symlinked checkout, or macOS /tmp) still runs the check.
+const isMain = (() => {
+  try {
+    return Boolean(process.argv[1]) && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]);
+  } catch {
+    return false;
+  }
+})();
+if (isMain) {
   const pkgs = lockPackages(JSON.parse(readFileSync(values.lock, "utf8")));
   const names = [...new Set(pkgs.map(([n]) => n))];
   const byName = new Map();

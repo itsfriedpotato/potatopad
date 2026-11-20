@@ -5,8 +5,8 @@
  *   ARC_RPC_URL=... npm run rehearse:live -- --fee-bps N [--block N] [--out dir] [--skip-table]
  *
  * --fee-bps (HH1, PRD v2.1) is required, 0 to 500 (src/fee.ts): the fee the rehearsal's plan states and the turnout table uses. With 0
- * the fee is waived: step 7 doesn't run, the tools are shown refusing it (FEE_WAIVED) and refusing a waived plan that names a fee
- * wallet (FEE_WAIVED_BUT_STATED), and the launch spends everything the sale paid.
+ * the fee is waived: step 7 doesn't run, the tools are shown refusing it (FEE_IS_ZERO) and refusing a waived plan that names a fee
+ * wallet (FEE_FIELDS_AT_ZERO), and the launch spends everything the sale paid.
  *
  * --skip-table (development only) and a re-used proofs.json in --out are reported as skipped, and the exit code is then 2, not 0.
  *
@@ -21,6 +21,8 @@
  *      Safe's real execTransaction.
  *   4. Five or more real holders, impersonated on the fork, deposit with their proofs from proofs.json.
  *   5-6. Past the deposit window: preflight again, bundle-sell, each other signer's --verify-tx, the batch through execTransaction.
+ *   6a. HH3: the checkpoint at the end of the sale's block (tools/migrate-snapshot checkpoint, the full replay), eligibility-root
+ *      --json and each signer's --verify-tx, then addEligibilityRoot through execTransaction. The late claims below carry its proofs.
  *   7. Only with --fee-bps above 0: the fee to a test fee wallet: check-launch --fee-expected, --step7, through execTransaction.
  *   8. build-launch, as the operator runs it (R9-03): its salts mined at step 3, before the sale; at step 8 launch.json, the exact USDC
  *      approval and the transaction-builder export from the live balances. check-launch --approve, the approval, check-launch --tx
@@ -35,7 +37,7 @@
  * Safe's 30 USDC of protocol money stays where it is, and the tools are told so exactly (--ack-usdc-left), as on launch day.
  * Nothing is sent to ARC_RPC_URL but reads.
  */
-import { withAnnouncedFee } from "./announced-fee.js";
+import { withFeeBps } from "./fee-flag.js";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -58,6 +60,7 @@ import { TSX_NODE } from "./children.js";
 import { mineNow, rigSaltReads } from "./arc-rig.js";
 import { LIVE_HOOK_FACTORY, PORTAL, TEAM } from "./portal9-line.js";
 import { feeBpsFromText, feeLine, feeOf, feePercent } from "../src/fee.js";
+import { addEligibilityRootData, eligibilityLeaf } from "../src/eligibility.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..");
@@ -105,8 +108,8 @@ function assert(condition: unknown, message: string): asserts condition {
 const fmt = (raw: bigint, d: number) => formatUnits(raw, d);
 
 async function main() {
-  const { values } = parseArgs({ options: { block: { type: "string" }, out: { type: "string" }, "skip-table": { type: "boolean" }, "ack-pool-unexplained-raw": { type: "string" }, "fee-bps": { type: "string" } } });
-  // HH1: no default. The fee the plan states, the turnout table's fee, and whether step 7 exists at all.
+  const { values } = parseArgs({ options: { block: { type: "string" }, out: { type: "string" }, "skip-table": { type: "boolean" }, "ack-pool-unexplained-raw": { type: "string" }, "fee-bps": { type: "string" }, "move-safe-usdc-out": { type: "boolean" } } });
+  // HH2: the fee the plan states, the turnout table's fee, and whether step 7 exists at all. Typed on the command line, as the tools take it.
   const feeBps = feeBpsFromText(values["fee-bps"]);
   const waived = feeBps === 0n;
   const feeTerms = { feeBps, feeWallet: waived ? null : FEE_WALLET };
@@ -154,7 +157,7 @@ async function main() {
     // round 2, L-3c: an assertion that couldn't fail is gone). The snapshot runs below do get ARC_RPC_URL, and are checked.
     // R9-18: the tools refuse a head over 60 s old, so an empty block is mined first: on Arc a block is never that far away.
     mineNow(rpcUrl);
-    return spawnSync(process.execPath, [...TSX_NODE, `src/${script}.ts`, ...withAnnouncedFee(script, args)], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpcUrl }, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+    return spawnSync(process.execPath, [...TSX_NODE, `src/${script}.ts`, ...withFeeBps(script, args)], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpcUrl }, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   };
   const passes = (r: SpawnSyncReturns<string>, line: RegExp, what: string) => {
     if (r.status !== 0 || !line.test(r.stdout)) {
@@ -190,6 +193,16 @@ async function main() {
   const SINGLETON_SLOT = `0x${"0".repeat(64)}` as Hex;
   const configSlots = async () => Promise.all([HANDLER_SLOT, GUARD_SLOT, MODULE_GUARD_SLOT, SINGLETON_SLOT].map((slot) => client.getStorageAt({ address: SAFE, slot })));
   const config0 = (await configSlots()).join();
+  // R10-30: --move-safe-usdc-out dry-runs launch day's X = 0: the Safe's own USDC (30 today, R9-17) is moved out before step 5, so every
+  // tool runs with no --ack-usdc-left at all. Impersonated, like the table's calls: it measures the tools, not the Safe.
+  if (values["move-safe-usdc-out"]) {
+    const own = await bal(USDC, SAFE);
+    if (own > 0n) {
+      await fuel(SAFE);
+      await tx(SAFE, USDC, encodeFunctionData({ abi: parseAbi(["function transfer(address,uint256) returns (bool)"]), functionName: "transfer", args: [STRANGER, own] }), "move the Safe's own USDC out (R10-30)");
+    }
+    log(`   R10-30: moved the Safe's own ${fmt(own, 6)} USDC out before step 5, so X = 0 and no tool gets --ack-usdc-left`);
+  }
   const safeUsdc0 = await bal(USDC, SAFE);
   const safeKairo0 = await bal(KAIRO, SAFE);
   const [, seed, treasuryBps, launchFee, priceUsd] = await client.readContract({ address: ARC_PORTAL, abi: PORTAL, functionName: "previewTerms", args: [USDC, 100, 100, [10_000, 0, 0, 0]] });
@@ -323,6 +336,8 @@ async function main() {
       const price = await spotUsdcPerToken(l.token);
       const rate = (got * 10n ** 18n) / d;
       await tx(SAFE, l.token, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [mig, got] }), "table: approve new");
+      // HH3: the one-leaf checkpoint (the scenario holder held through the sale), so the measured late range is the payout's alone.
+      await tx(SAFE, mig, mcall("addEligibilityRoot", [eligibilityLeaf(0n, SCENARIO, d + late), (await client.getBlockNumber({ cacheTime: 0 })) - 1n]), "table: addEligibilityRoot");
       await tx(SAFE, mig, mcall("depositNewToken", [l.token, got, rate]), "table: depositNewToken");
       // A late claim comes days after the launch. Within seconds of it the launch's anti-snipe surcharge still takes up to 98% of a buy
       // (v4-math surchargeOnGross), which M1.8's first table read as a 0.08% late rate at d = 10%. A minute later the window is shut.
@@ -334,7 +349,7 @@ async function main() {
       const claimSnap = (await raw("evm_snapshot", [])) as Hex;
       await tx(SCENARIO, KAIRO, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [mig, late] }), "table: approve late");
       const newBefore = await bal(l.token, SCENARIO);
-      await tx(SCENARIO, mig, mcall("lateDepositAndClaim", [late, d + late, [], q.minUsdcOut, q.minNewOut, (await client.getBlock()).timestamp + 600n]), "table: the real late claim");
+      await tx(SCENARIO, mig, mcall("lateDepositAndClaim", [late, d + late, [], [{ amount: d + late, proof: [] }], q.minUsdcOut, q.minNewOut, (await client.getBlock()).timestamp + 600n]), "table: the real late claim");
       const latePaid = (await bal(l.token, SCENARIO)) - newBefore;
       assert(latePaid === q.payout, `table d ${pct}%: late-quote said ${q.payout}, the real late claim paid ${latePaid}`);
       assert((await raw("evm_revert", [claimSnap])) === true, "the fork didn't return from the table's late claim");
@@ -342,14 +357,28 @@ async function main() {
       const pctOfRate = Number((payoutPerKairo * 1_000_000n) / rate) / 10_000;
       table.push({ d: `${pct}%`, kairo: fmt(d, 18).split(".")[0], recovered: fmt(recovered, 6), fee: fmt(fee, 6), net: fmt(net, 6), supply: `${(Number((got * 10_000n) / TOTAL_SUPPLY_NEW) / 100).toFixed(2)}%`, mcap: `$${Math.round(Number(formatUnits(price * 10n ** 9n, 6))).toLocaleString("en-US")}`, rate: (Number(rate / 10n ** 14n) / 10_000).toFixed(4) });
       lateRange.push({ d: `${pct}%`, payoutPerKairo, rate, pct: pctOfRate.toFixed(2) });
-      log(`   d ${pct}% (${fmt(d, 18).split(".")[0]} KAIRO): recovered ${fmt(recovered, 6)} USDC, fee ${fmt(fee, 6)}, net ${fmt(net, 6)}; new tokens ${fmt(got, 18).split(".")[0]} (${table[table.length - 1].supply} of supply), paper market cap ${table[table.length - 1].mcap}, rate ${table[table.length - 1].rate}; a late claim of 1,000,000 KAIRO pays ${fmt(q.payout, 18)} (${pctOfRate.toFixed(2)}% of the on-time rate; the real claim paid exactly that)`);
+      log(`   d ${pct}% (${fmt(d, 18).split(".")[0]} KAIRO): recovered ${fmt(recovered, 6)} USDC, fee ${fmt(fee, 6)}, net ${fmt(net, 6)}; new tokens ${fmt(got, 18).split(".")[0]} (${table[table.length - 1].supply} of supply), FDV ${table[table.length - 1].mcap}, rate ${table[table.length - 1].rate}; a late claim of 1,000,000 KAIRO pays ${fmt(q.payout, 18)} (${pctOfRate.toFixed(2)}% of the on-time rate; the real claim paid exactly that)`);
     }
     await restoreBase();
-    log("\n   | d (of " + fmt(depositable, 18).split(".")[0] + `) | Recovered (USDC) | ${waived ? "Fee (waived)" : `${feePercent(feeBps)} fee`} | Net into the dev buy |` + "  New supply to depositors | Paper market cap | Rate (new per KAIRO) |");
+    log("\n   | d (of " + fmt(depositable, 18).split(".")[0] + `) | Recovered (USDC) | ${waived ? "Fee (0)" : `${feePercent(feeBps)} fee`} | Net into the dev buy |` + "  New supply to depositors | FDV (spot price x 1,000,000,000 supply) | Rate (new per KAIRO) |");
     log("   |---|---|---|---|---|---|---|");
     for (const r of table) log(`   | ${r.d} | ${r.recovered} | ${r.fee} | ${r.net} | ${r.supply} | ${r.mcap} | ${r.rate} |`);
     log(`   Late claims (1,000,000 KAIRO, 100 bps margins): ${lateRange.map((x) => `${x.d} turnout ${x.pct}%`).join(", ")} of the on-time rate.`);
     write("table.json", { block: block.toString(), depositable: depositable.toString(), feeBps: feeBps.toString(), table, lateRange });
+    // R10-06: the page's two re-measured texts and their times, ready to paste into migrate-web's .env (README "Configuration").
+    const pcts = lateRange.map((x) => Number(x.pct));
+    const nets = table.map((r) => Number(r.net.replace(/,/g, "")));
+    const at = `${new Date(Number(blockTime) * 1000).toISOString().slice(0, 16)}Z`;
+    const k = (n: number) => `$${(n / 1000).toFixed(1)}k`;
+    const envLines = [
+      `VITE_LATE_RANGE_TEXT=about ${Math.min(...pcts).toFixed(2)}% to ${Math.max(...pcts).toFixed(2)}% of the on-time rate per KAIRO, from 10% to 100% turnout`,
+      `VITE_LATE_RANGE_MEASURED_AT=${at}`,
+      `VITE_CARRY_OVER_TEXT=about ${k(Math.min(...nets))} (10% turnout) to ${k(Math.max(...nets))} (100% turnout) of USDC carries over into the new token's dev buy`,
+      `VITE_CARRY_OVER_MEASURED_AT=${at}`,
+    ];
+    log(`\n   R10-06, ready to paste into migrate-web/.env.local (block ${block}, --fee-bps ${feeBps}):`);
+    for (const line of envLines) log(`   ${line}`);
+    writeFileSync(join(out, "page.env"), `${envLines.join("\n")}\n`);
   }
   // The tools refuse a head more than 60 s old (STALE_HEAD, R9-18), as they should on launch day. The fork keeps block N's clock, so the
   // clock moves to now before the runbook starts, as arc-rig.ts does for every proof. The state is still block N's.
@@ -384,7 +413,7 @@ async function main() {
   assert(deployReceipt.status === "success" && getAddress(deployReceipt.contractAddress!) === mig, "the deployment's receipt");
   log(`   ArgusMigration ${mig}, deployment ${deployTx} (block ${deployReceipt.blockNumber}), owner ${await mread<Address>(mig, "owner")}, portal ${await mread<Address>(mig, "portal")}`);
 
-  // HH1: a waived plan has no feeWallet key at all (FEE_WAIVED_BUT_STATED otherwise).
+  // HH1: a waived plan has no feeWallet key at all (FEE_FIELDS_AT_ZERO otherwise).
   const plan: Record<string, unknown> = { name: NAME, symbol: SYMBOL, payoutWallet: TEAM, feeBps: Number(feeBps), ...(waived ? {} : { feeWallet: FEE_WALLET }), migration: mig, migrationDeployTx: deployTx, safe: SAFE, portal: ARC_PORTAL, saleTx: `0x${"0".repeat(64)}`, slippageMarginBps: 50, alloc: [10_000, 0, 0, 0], maxSeedQuoteRaw: "1000000", maxLaunchFeeRaw: "2000000", deadlineWindowSeconds: "3600", snipeList: [], allowedModules: modules };
   const feeOnlyTerms = { feeBps: Number(feeBps), ...(waived ? {} : { feeWallet: FEE_WALLET }) };
   const planFile = () => write("plan.json", plan);
@@ -410,8 +439,11 @@ async function main() {
   }
   const { feeBps: _fb, ...noFee } = plan;
   void _fb;
-  refused(toolRun("open-check", [...openArgs.filter((v, i, all) => v !== "--plan" && all[i - 1] !== "--plan"), "--plan", write("plan-nofee.json", noFee), "--tx", openTx]), /FEE_NOT_STATED/, "open-check on a plan with no feeBps (HH1: no default)");
-  refused(toolRun("open-check", [...openArgs.filter((v, i, all) => v !== "--plan" && all[i - 1] !== "--plan"), "--plan", write("plan-fee501.json", { ...plan, feeBps: 501, feeWallet: FEE_WALLET }), "--tx", openTx]), /FEE_ABOVE_CAP/, "open-check on a plan with feeBps 501 (HH1: the cap is 500)");
+  const noFeeRun = toolRun("open-check", [...openArgs.filter((v, i, all) => v !== "--plan" && all[i - 1] !== "--plan"), "--plan", write("plan-nofee.json", noFee), "--tx", openTx]);
+  // HH2: an absent feeBps is 0. With no fee wallet that is simply the 0 plan; with one it is a stale plan, refused.
+  if (waived) passes(noFeeRun, /OPEN-CHECK OK/, "open-check on a plan with no feeBps (HH2: absent is 0)");
+  else refused(noFeeRun, /FEE_FIELDS_AT_ZERO/, "open-check on a plan with no feeBps but a fee wallet (HH2: absent is 0, so the wallet is stale)");
+  refused(toolRun("open-check", [...openArgs.filter((v, i, all) => v !== "--plan" && all[i - 1] !== "--plan"), "--plan", write("plan-fee501.json", { ...plan, feeBps: 501, feeWallet: FEE_WALLET }), "--tx", openTx]), /FEE_BPS_OUT_OF_RANGE/, "open-check on a plan with feeBps 501 (HH2: the cap is 500)");
   refused(toolRun("open-check", [...common, "--snapshot", join(snapDir, "proofs.json"), "--uri", `${URI}x`, "--plan", planFile(), "--tx", openTx]), /CALLDATA_URI/, "open-check with a URI other than the transaction's");
   refused(toolRun("open-check", [...common, "--snapshot", join(snapDir, "proofs.json"), "--uri", URI, "--plan", write("plan-nomods.json", { allowedModules: [], ...feeOnlyTerms }), "--tx", openTx]), /MODULES_NOT_STATED/, "open-check with a plan stating [] (the Safe has two modules)");
   const openT = JSON.parse(readFileSync(openTx, "utf8"));
@@ -480,11 +512,44 @@ async function main() {
   log(`   Withdrawn: ${fmt(withdrawn, 18)} KAIRO withdrawn and sold for ${fmt(proceeds, 6)} USDC (${proceeds} raw; the batch's math said ${b.expectedOut}, minOut ${b.minOut})${lowTurnout ? "; bundle-sell printed LOW TURNOUT" : ""}`);
   assert(proceeds === BigInt(b.expectedOut), "the sale paid other than bundle-sell's math");
   plan.saleTx = sale.transactionHash;
+
+  // ================================================================ step 6a (HH3): the checkpoint at the sale's block, then addEligibilityRoot
+  head(`runbook step 6a (HH3): the checkpoint at the end of the sale's block ${sale.blockNumber} (tools/migrate-snapshot checkpoint), then the Safe's addEligibilityRoot`);
+  const cpDir = join(out, "checkpoint-0");
+  const cpRun = (extra: string[]) => {
+    mineNow(rpcUrl);
+    return spawnSync(process.execPath, [...TSX_NODE, "src/checkpoint.ts", "--snapshot", snapDir, "--migration", mig, "--block", sale.blockNumber.toString(), "--out", cpDir, ...extra], { cwd: snapshotTool, env: { ...process.env, ARC_RPC_URL: rpcUrl }, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+  };
+  let cp = cpRun([]);
+  const cpUnexplained = /--ack-pool-unexplained-raw (\d+)/.exec(cp.stderr + cp.stdout)?.[1];
+  if (cp.status !== 0 && cpUnexplained) {
+    stated.push(`step 6a: POOL_UNEXPLAINED at the checkpoint block stated, --ack-pool-unexplained-raw ${cpUnexplained} raw KAIRO, not investigated by this rehearsal`);
+    log(`   STATED BY HAND (--ack-pool-unexplained-raw ${cpUnexplained}) at the checkpoint block: launch day must find out why first.`);
+    cp = cpRun(["--ack-pool-unexplained-raw", cpUnexplained]);
+  }
+  if (cp.status !== 0) throw new Error(`REHEARSAL FAILED: the checkpoint: exit ${cp.status}\n${cp.stderr.slice(-2000)}\n${cp.stdout.slice(-2000)}`);
+  writeFileSync(join(out, "checkpoint.log"), cp.stdout);
+  log(`   PASS the checkpoint: ${cp.stdout.trim().split("\n").slice(-4).join(" | ").slice(0, 500)}`);
+  const cpProofs = JSON.parse(readFileSync(join(cpDir, "proofs.json"), "utf8")) as { root: Hex; accounts: Array<{ address: Address; amount: string; proof: Hex[] }> };
+  const eligibilityOf = (who: Address) => {
+    const e = cpProofs.accounts.find((x) => getAddress(x.address) === getAddress(who));
+    assert(e !== undefined, `${who} has no checkpoint leaf`);
+    return [{ amount: BigInt(e!.amount), proof: e!.proof }];
+  };
+  const rootArgs = [...common, "--checkpoint", cpDir, "--snapshot", join(snapDir, "proofs.json"), "--plan", planFile(), "--sale-tx", sale.transactionHash];
+  const rootTx = join(out, "root-tx.json");
+  passes(toolRun("eligibility-root", [...rootArgs, "--json", rootTx]), /WRITTEN to/, "eligibility-root --json (the proposer builds addEligibilityRoot)");
+  for (const signer of ["first", "second"]) passes(toolRun("eligibility-root", [...rootArgs, "--verify-tx", rootTx]), /ELIGIBILITY-ROOT OK/, `eligibility-root --verify-tx, the ${signer} signer`);
+  refused(toolRun("eligibility-root", [...rootArgs.map((v) => (v === sale.transactionHash ? deployTx : v)), "--verify-tx", rootTx]), /CHECKPOINT_BLOCK/, "eligibility-root with a --sale-tx that isn't the sale");
+  const rootT = JSON.parse(readFileSync(rootTx, "utf8"));
+  refused(toolRun("eligibility-root", [...rootArgs, "--verify-tx", write("root-tx-other.json", { ...rootT, data: addEligibilityRootData(`0x${"11".repeat(32)}`, sale.blockNumber) })]), /CALLDATA_ROOT/, "eligibility-root on a transaction uploading another root");
+  await safeRun(plainCall(getAddress(rootT.to), rootT.data, 0), "addEligibilityRoot");
+  assert((await mread<bigint>(mig, "eligibilityRootCount")) === 1n, "the eligibility root wasn't added");
   // sell-floor's wrong input, after the real sale:
   refused(toolRun("sell-floor", ["--amount", (withdrawn - 1n).toString(), ...common, "--plan", planFile()]), /not what the migration withdrew/, "sell-floor for one raw unit less than was withdrawn");
 
   // ================================================================ step 7: the fee, only when it isn't waived (HH1)
-  const ackLeft = ["--ack-usdc-left", safeUsdc0.toString()];
+  const ackLeft = safeUsdc0 === 0n ? [] : ["--ack-usdc-left", safeUsdc0.toString()];
   const feeJson = join(out, "fee.json");
   // R9-05: step 7 runs on a plan without the name, symbol and payout wallet, which may not be settled before the sale.
   const { name: _n, symbol: _s, payoutWallet: _p, ...feeOnly } = plan;
@@ -492,15 +557,15 @@ async function main() {
   let feeRaw = 0n;
   if (waived) {
     head("runbook step 7: none. The fee is waived (feeBps 0): no fee wallet, no fee transfer, and all of the sale goes into the launch");
-    refused(toolRun("check-launch", ["--fee-expected", "--plan", write("plan-fee-only.json", feeOnly), "--json", feeJson, ...ackLeft]), /FEE_WAIVED/, "check-launch --fee-expected on a waived plan (HH1: there is no step 7)");
-    refused(toolRun("check-launch", ["--step7", feeJson, "--plan", planFile(), ...ackLeft]), /FEE_WAIVED/, "check-launch --step7 on a waived plan");
-    refused(toolRun("check-launch", ["--fee-expected", "--plan", write("plan-waived-wallet.json", { ...plan, feeWallet: FEE_WALLET }), ...ackLeft]), /FEE_WAIVED_BUT_STATED/, "a waived plan that names a fee wallet (HH1)");
+    refused(toolRun("check-launch", ["--fee-expected", "--plan", write("plan-fee-only.json", feeOnly), "--json", feeJson, ...ackLeft]), /FEE_IS_ZERO/, "check-launch --fee-expected on a waived plan (HH1: there is no step 7)");
+    refused(toolRun("check-launch", ["--step7", feeJson, "--plan", planFile(), ...ackLeft]), /FEE_IS_ZERO/, "check-launch --step7 on a waived plan");
+    refused(toolRun("check-launch", ["--fee-expected", "--plan", write("plan-waived-wallet.json", { ...plan, feeWallet: FEE_WALLET }), ...ackLeft]), /FEE_FIELDS_AT_ZERO/, "a waived plan that names a fee wallet (HH1)");
   } else {
     head(`runbook step 7: the ${feePercent(feeBps)} fee (${feeBps} bps) to the TEST fee wallet ${FEE_WALLET}, as its own Safe transaction`);
     passes(toolRun("check-launch", ["--fee-expected", "--plan", write("plan-fee-only.json", feeOnly), "--json", feeJson, ...ackLeft]), /transfer|FEE|safeTxHash/i, "check-launch --fee-expected (the proposer), on a plan with no name, symbol or payout wallet (R9-05)");
     for (const signer of ["first", "second"]) passes(toolRun("check-launch", ["--step7", feeJson, "--plan", planFile(), ...ackLeft]), /safeTxHash/, `check-launch --step7, the ${signer} signer (the Safe's own ${fmt(safeUsdc0, 6)} USDC stated with --ack-usdc-left)`);
     refused(toolRun("check-launch", ["--step7", feeJson, "--plan", write("plan-otherfee.json", { ...plan, feeWallet: STRANGER }), ...ackLeft]), /FEE_WRONG_RECIPIENT/, "check-launch --step7 against a plan naming another fee wallet");
-    refused(toolRun("check-launch", ["--step7", feeJson, "--plan", planFile()]), /SAFE_USDC_NOT_SALE/, "check-launch --step7 without stating the Safe's own 30 USDC");
+    if (safeUsdc0 > 0n) refused(toolRun("check-launch", ["--step7", feeJson, "--plan", planFile()]), /SAFE_USDC_NOT_SALE/, "check-launch --step7 without stating the Safe's own 30 USDC");
     const feeT = JSON.parse(readFileSync(feeJson, "utf8"));
     feeRaw = feeOf(proceeds, feeBps);
     const feeExec = await safeRun(plainCall(getAddress(feeT.to), feeT.data, 0), "the fee");
@@ -519,7 +584,7 @@ async function main() {
   const approveJson = join(out, "approve.json");
   const builderJson = join(out, "launch.builder.json");
   refused(toolRun("build-launch", ["--plan", write("plan-nopayout.json", { ...plan, payoutWallet: undefined }), "--salts", saltsJson, "--out", launchJson, ...ackLeft]), /PLAN_FILE/, "build-launch on a plan without the payout wallet (R9-05: step 8 needs it)");
-  if (waived) refused(toolRun("build-launch", ["--plan", write("plan-waived-feetx.json", { ...plan, feeTx: `0x${"ab".repeat(32)}` }), "--salts", saltsJson, "--out", launchJson, ...ackLeft]), /FEE_WAIVED_BUT_STATED/, "build-launch on a waived plan that names a feeTx (HH1)");
+  if (waived) refused(toolRun("build-launch", ["--plan", write("plan-waived-feetx.json", { ...plan, feeTx: `0x${"ab".repeat(32)}` }), "--salts", saltsJson, "--out", launchJson, ...ackLeft]), /FEE_FIELDS_AT_ZERO/, "build-launch on a waived plan that names a feeTx (HH1)");
   else refused(toolRun("build-launch", ["--plan", write("plan-fee-is-payout.json", { ...plan, payoutWallet: FEE_WALLET }), "--salts", saltsJson, "--out", launchJson, ...ackLeft]), /FEE_WALLET/, "build-launch on a plan whose payout wallet is the fee wallet (R9-05)");
   refused(toolRun("build-launch", ["--plan", write("plan-othername.json", { ...plan, name: `${NAME}!` }), "--salts", saltsJson, "--out", launchJson, ...ackLeft]), /SALTS_MISMATCH/, "build-launch with salts mined for another name");
   const built = toolRun("build-launch", ["--plan", planFile(), "--salts", saltsJson, "--out", launchJson, "--approve-json", approveJson, "--builder-json", builderJson, ...ackLeft]);
@@ -617,12 +682,12 @@ async function main() {
   await fuel(lateHolder.address);
   await tx(lateHolder.address, KAIRO, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [mig, lateAmount] }), "approve exactly the late deposit");
   const deadline = (await client.getBlock()).timestamp + 600n;
-  const tooGreedy = await send(lateHolder.address, mig, mcall("lateDepositAndClaim", [lateAmount, lateHolder.balance, lateHolder.proof, BigInt(lq.minUsdcOut), BigInt(lq.payout) + 1n, deadline]));
+  const tooGreedy = await send(lateHolder.address, mig, mcall("lateDepositAndClaim", [lateAmount, lateHolder.balance, lateHolder.proof, eligibilityOf(lateHolder.address), BigInt(lq.minUsdcOut), BigInt(lq.payout) + 1n, deadline]));
   assert(tooGreedy.status === "reverted", "a late claim asking one raw unit more than the quote's payout should revert");
   log("   REFUSED as it should be: a late claim with minNewOut one raw unit above the quoted payout reverted");
   const lateBefore = await bal(launch.token, lateHolder.address);
   const penaltyBefore = await mread<bigint>(mig, "totalPenaltyHeld");
-  const lateRx = await tx(lateHolder.address, mig, mcall("lateDepositAndClaim", [lateAmount, lateHolder.balance, lateHolder.proof, BigInt(lq.minUsdcOut), BigInt(lq.minNewOut), deadline]), "the late claim");
+  const lateRx = await tx(lateHolder.address, mig, mcall("lateDepositAndClaim", [lateAmount, lateHolder.balance, lateHolder.proof, eligibilityOf(lateHolder.address), BigInt(lq.minUsdcOut), BigInt(lq.minNewOut), deadline]), "the late claim");
   const latePaid = (await bal(launch.token, lateHolder.address)) - lateBefore;
   const penalty = (await mread<bigint>(mig, "totalPenaltyHeld")) - penaltyBefore;
   log(`   ${lateHolder.address} late-claimed ${fmt(lateAmount, 18)} KAIRO: paid ${fmt(latePaid, 18)} (quote ${fmt(BigInt(lq.payout), 18)}, minNewOut ${fmt(BigInt(lq.minNewOut), 18)}), penalty kept ${fmt(penalty, 18)}, in ${lateRx.transactionHash}`);
@@ -633,7 +698,7 @@ async function main() {
   await raw("evm_mine", []);
   await fuel(tooLate.address);
   await tx(tooLate.address, KAIRO, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [mig, tooLate.balance] }), "approve");
-  const after90 = await send(tooLate.address, mig, mcall("lateDepositAndClaim", [tooLate.balance, tooLate.balance, tooLate.proof, 0n, 1n, (await client.getBlock()).timestamp + 600n]));
+  const after90 = await send(tooLate.address, mig, mcall("lateDepositAndClaim", [tooLate.balance, tooLate.balance, tooLate.proof, eligibilityOf(tooLate.address), 0n, 1n, (await client.getBlock()).timestamp + 600n]));
   assert(after90.status === "reverted", "a late claim after day 90 should revert");
   log(`   REFUSED as it should be: ${tooLate.address}'s late claim after day 90 reverted (R-7 needs now < burnAt)`);
   refused(toolRun("late-quote", ["--migration", mig, "--amount", "1000000000000000000", "--block", (await client.getBlockNumber({ cacheTime: 0 })).toString()]), /claim window closed/, "late-quote past day 90");

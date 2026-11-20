@@ -6,6 +6,7 @@
  */
 import { encodeAbiParameters, getAddress, keccak256, parseAbi, type Address, type Hex, type PublicClient } from "viem";
 import { withRetry } from "./lib.js";
+import { isHeadStale, MAX_HEAD_AGE_SECONDS } from "./head-age.js";
 import { ARC_PINS, ARC_PORTAL, portalPinProblem } from "./migration-checks.js";
 import { isPinnedMigration, notPinned } from "./migration-code.js";
 import { readPoolState } from "./pool-state.js";
@@ -23,7 +24,7 @@ export const LATE_MIGRATION_ABI = parseAbi([
   "function newToken() view returns (address)",
   "function latePenaltyBps() view returns (uint16)",
   "function newTokenPoolKey() view returns (address currency0, address currency1, uint24 fee, int24 tickSpacing, address hooks)",
-  "function lateDepositAndClaim(uint256 amount, uint256 snapshotBalance, bytes32[] proof, uint256 minUsdcOut, uint256 minNewOut, uint256 deadline)",
+  "function lateDepositAndClaim(uint256 amount, uint256 snapshotBalance, bytes32[] proof, (uint256 amount, bytes32[] proof)[] eligibility, uint256 minUsdcOut, uint256 minNewOut, uint256 deadline)",
 ]);
 const HOOK = parseAbi(["function buyTaxBps() view returns (uint16)", "function currentSurchargeBps(address origin, bool isBuy) view returns (uint256)"]);
 const EXTSLOAD = parseAbi(["function extsload(bytes32 slot) view returns (bytes32)"]);
@@ -36,14 +37,14 @@ const BITMAP_OFFSET = 5n;
 
 export class LateQuoteRefused extends Error {}
 
-export const MAX_HEAD_AGE_SECONDS = 60n;
+export { MAX_HEAD_AGE_SECONDS }; // R10-09: the one rule, src/head-age.ts. Re-exported for the page (migrate-web/src/lib/late.ts).
 /**
  * Tools audit round 2, L-4: on Arc a quote for sending needs a fresh head, whatever --block says. It used to be checked only without
  * --block, so `--block <head>` on an hour-stale endpoint printed minimums from old state, labelled "(head)". --rehearsal output is
  * marked NOT FOR SENDING, and a local chain's is too.
  */
 export function staleHeadProblem(a: { chainId: number; headAge: bigint; rehearsal: boolean }): string | null {
-  if (a.chainId !== 5042 || a.rehearsal || a.headAge <= MAX_HEAD_AGE_SECONDS) return null;
+  if (a.chainId !== 5042 || a.rehearsal || !isHeadStale(a.headAge)) return null;
   return `the endpoint's head is ${a.headAge} seconds old, so these wouldn't be today's numbers`;
 }
 

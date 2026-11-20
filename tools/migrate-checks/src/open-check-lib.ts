@@ -116,6 +116,12 @@ export interface OtherLp {
   excludedOwnerPositions: Array<{ tokenId: bigint; owner: Address; kairo: bigint }>;
   /** What the snapshot's operator stated by hand as unexplained in the pool (--ack-pool-unexplained-raw), or null. */
   statedByHand: bigint | null;
+  /**
+   * The dead-address ruling (owner, 2026-11-20): KAIRO in the pool's direct positions owned by 0x...dEaD. It gets no credit and counts as
+   * excluded in the pool's account. The figure is the snapshot's (valued by the pool's own burn, read from dEaD); this check holds the
+   * account's sum, not each position.
+   */
+  deadDirect?: bigint;
 }
 export interface Snapshot {
   chainId: number;
@@ -139,6 +145,8 @@ export interface Snapshot {
   unvaluable: Array<{ tokenId: bigint; owner: Address; reason: string }>;
 }
 
+/** R10-24: a whole number as migrate-snapshot writes a stated figure: "0", or digits with no leading zero. */
+export const CANONICAL_DECIMAL = /^(0|[1-9][0-9]*)$/;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const bad = (code: OpenCode, why: string): never => {
   throw new OpenRefused(code, why);
@@ -204,7 +212,17 @@ export function parseSnapshot(text: string): Snapshot {
   const account = lp.poolAccount;
   if (account !== undefined && account !== null && !isObject(account)) bad("SNAPSHOT_FILE", "otherLp.poolAccount must be an object or null");
   const statedText = isObject(account) ? account.statedByHand : null;
+  // R10-24: migrate-snapshot normalises --ack-pool-unexplained-raw before writing it, so the figure is canonical decimal digits:
+  // "0", or digits with no leading zero, no sign, no space. Exactly that form is accepted; " 007" or "7 " is a file nobody wrote.
+  if (statedText !== null && statedText !== undefined && (typeof statedText !== "string" || !CANONICAL_DECIMAL.test(statedText))) bad("SNAPSHOT_FILE", `otherLp.poolAccount.statedByHand must be canonical decimal digits in a string (no leading zero, sign or space), as migrate-snapshot writes it: got ${JSON.stringify(statedText)}`);
   const statedByHand = statedText === null || statedText === undefined ? null : raw("otherLp.poolAccount.statedByHand", statedText);
+  const ddp = lp.deadDirectPositions ?? [];
+  if (!Array.isArray(ddp)) bad("SNAPSHOT_FILE", "otherLp.deadDirectPositions must be an array");
+  const deadDirect = (ddp as unknown[]).reduce<bigint>((sum, d, i) => {
+    if (!isObject(d)) return bad("SNAPSHOT_FILE", `otherLp.deadDirectPositions[${i}] isn't an object`);
+    if (typeof d.owner !== "string" || d.owner.toLowerCase() !== "0x000000000000000000000000000000000000dead") return bad("SNAPSHOT_FILE", `otherLp.deadDirectPositions[${i}] isn't owned by the dead address: only dEaD's direct positions are skipped by ruling`);
+    return sum + raw(`otherLp.deadDirectPositions[${i}].kairo`, d.kairo);
+  }, 0n);
   const rec = o.reconciled;
   if (!isObject(rec)) return bad("SNAPSHOT_FILE", "reconciled must be an object");
   const uv = o.unvaluable ?? [];
@@ -227,7 +245,7 @@ export function parseSnapshot(text: string): Snapshot {
     totalSupply: raw("totalSupply", o.totalSupply),
     holders,
     excluded,
-    otherLp: { decision: lp.decision as OtherLp["decision"], pool: addr("otherLp.pool", lp.pool), positionManager: addr("otherLp.positionManager", lp.positionManager), kairoOutsideExcluded: raw("otherLp.kairoOutsideExcluded", lp.kairoOutsideExcluded), positions, credits, excludedOwnerPositions, statedByHand },
+    otherLp: { decision: lp.decision as OtherLp["decision"], pool: addr("otherLp.pool", lp.pool), positionManager: addr("otherLp.positionManager", lp.positionManager), kairoOutsideExcluded: raw("otherLp.kairoOutsideExcluded", lp.kairoOutsideExcluded), positions, credits, excludedOwnerPositions, statedByHand, deadDirect },
     reconciled: { addresses: count("reconciled.addresses", rec.addresses), logs: count("reconciled.logs", rec.logs) },
     unvaluable,
   };
@@ -428,13 +446,17 @@ export const POOL_DUST_RAW = 10n ** 12n;
  * supply check can't see it (the pool's excluded row would absorb it). A figure the operator stated by hand passes only if it is
  * exactly this one, and is returned so it is printed.
  */
-export function checkPoolAccount(lp: Pick<OtherLp, "positions" | "excludedOwnerPositions" | "statedByHand">, a: { poolBalance: bigint; protocolFees: bigint }): { positionsTotal: bigint; unexplained: bigint; stated: boolean } {
-  const positionsTotal = [...lp.positions, ...lp.excludedOwnerPositions].reduce((s, p) => s + p.kairo, 0n);
+export function checkPoolAccount(lp: Pick<OtherLp, "positions" | "excludedOwnerPositions" | "statedByHand"> & { deadDirect?: bigint }, a: { poolBalance: bigint; protocolFees: bigint }, unvaluable: readonly bigint[] = []): { positionsTotal: bigint; unexplained: bigint; stated: boolean } {
+  // The dead-address ruling: dEaD's direct positions count as excluded, so they are explained, never unexplained.
+  const positionsTotal = [...lp.positions, ...lp.excludedOwnerPositions].reduce((s, p) => s + p.kairo, 0n) + (lp.deadDirect ?? 0n);
   const unexplained = a.poolBalance - positionsTotal - a.protocolFees;
   if (unexplained < 0n) bad("SNAPSHOT_LP_CHAIN", `the listed positions (${positionsTotal}) and protocol fees (${a.protocolFees}) come to more than the pool holds (${a.poolBalance})`);
   if (unexplained <= POOL_DUST_RAW) return { positionsTotal, unexplained, stated: false };
   if (lp.statedByHand === unexplained) return { positionsTotal, unexplained, stated: true };
-  return bad("SNAPSHOT_LP_CHAIN", `POOL_UNEXPLAINED: the pool holds ${unexplained} raw beyond every listed position and its protocol fees${lp.statedByHand === null ? "" : `, and the snapshot stated ${lp.statedByHand} by hand`}. A position left out of the file, and its owner, would be missing`);
+  // R10-07: the figure is KAIRO sent straight to the pool plus the KAIRO of every unvaluable position (listed at 0, credited 0). Those
+  // are named, because a figure that includes them is not a direct transfer, and acknowledging it needs an owner ruling first.
+  const uv = unvaluable.length === 0 ? "" : ` It includes the KAIRO of the unvaluable positions ${[...unvaluable].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0)).join(", ")}, listed at 0 and credited 0: their LP gets nothing unless the owner rules otherwise, and that ruling comes before any figure is stated by hand.`;
+  return bad("SNAPSHOT_LP_CHAIN", `POOL_UNEXPLAINED: the pool holds ${unexplained} raw beyond every listed position and its protocol fees${lp.statedByHand === null ? "" : `, and the snapshot stated ${lp.statedByHand} by hand`}. It is KAIRO sent straight to the pool plus any position the snapshot couldn't value; a position left out of the file, and its owner, would be missing too.${uv}`);
 }
 
 /** The chain's totalSupply at the snapshot block must be the recorded one. */

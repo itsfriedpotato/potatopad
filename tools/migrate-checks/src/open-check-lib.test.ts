@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { decodeFunctionData, getAddress, type Address, type Hex } from "viem";
-import { ARC_V3_POSITION_MANAGER, checkBalances, checkLpAgainstChain, checkOpenCall, checkOpened, checkOtherLp, checkPoolAccount, checkSnapshot, checkSupply, checkUri, isRevert, NPM_ABI, openDepositsData, OpenRefused, OpenSimFailed, parseSnapshot, POOL_DUST_RAW, positionValueCalls, proofVerifies, standardLeaf, standardRoot, type LpReading, type OtherLp } from "./open-check-lib.js";
+import { ARC_V3_POSITION_MANAGER, CANONICAL_DECIMAL, checkBalances, checkLpAgainstChain, checkOpenCall, checkOpened, checkOtherLp, checkPoolAccount, checkSnapshot, checkSupply, checkUri, isRevert, NPM_ABI, openDepositsData, OpenRefused, OpenSimFailed, parseSnapshot, POOL_DUST_RAW, positionValueCalls, proofVerifies, standardLeaf, standardRoot, type LpReading, type OtherLp } from "./open-check-lib.js";
 import type { SafeTx } from "./safe-tx.js";
 
 const fixture = JSON.parse(readFileSync(new URL("../../../contracts-migrate/test/fixtures/merkle-parity.json", import.meta.url), "utf8")) as { chainId: number; token: string; snapshotBlock: string; root: Hex; holderCount: number; includedTotal: string; excludedTotal: string; totalSupply: string; holders: Array<{ address: string; balance: string; proof: Hex[] }> };
@@ -268,4 +268,29 @@ test("R9-23: a credited position worth 0 needs no credit, as migrate-snapshot's 
   const other = getAddress(fixture.holders[1].address);
   const lp: OtherLp = { decision: "include", pool: getAddress(NONE_LP.pool), positionManager: ARC_V3_POSITION_MANAGER, kairoOutsideExcluded: 7n, positions: [{ tokenId: 1n, owner: holder, kairo: 7n, credited: true }, { tokenId: 2n, owner: other, kairo: 0n, credited: true }], credits: new Map([[holder, 7n]]), excludedOwnerPositions: [], statedByHand: null };
   checkOtherLp(lp, new Set([holder, other]));
+});
+
+// ---- Review 10
+
+test("R10-24: statedByHand is accepted only in the canonical form migrate-snapshot writes", () => {
+  const base = JSON.parse(withRound8()) as Record<string, unknown>;
+  const lpBase = { ...NONE_LP, excludedOwnerPositions: [] as unknown[] };
+  const file = (statedByHand: unknown) => JSON.stringify({ ...base, otherLp: { ...lpBase, poolAccount: { statedByHand } } });
+  for (const [text, value] of [["0", 0n], ["7", 7n], ["1000000000001", 1_000_000_000_001n]] as const) assert.equal(parseSnapshot(file(text)).otherLp.statedByHand, value, text);
+  for (const text of ["007", "00", " 7", "7 ", "+7", "-7", "7e3", "0x7", "", "7.0", "1_000"]) assert.throws(() => parseSnapshot(file(text)), (e: unknown) => refused("SNAPSHOT_FILE")(e) && /canonical decimal/.test(String(e)), JSON.stringify(text));
+  assert.equal(CANONICAL_DECIMAL.test("10"), true);
+});
+
+test("R10-07: POOL_UNEXPLAINED says what the figure is and names the unvaluable positions, whose LP is credited 0", () => {
+  const lp = { positions: [{ tokenId: 9n, owner: getAddress("0x00000000000000000000000000000000000000a1"), kairo: 0n, credited: true }, { tokenId: 3n, owner: getAddress("0x00000000000000000000000000000000000000a2"), kairo: 0n, credited: true }], excludedOwnerPositions: [], statedByHand: null };
+  const at = { poolBalance: 2n * POOL_DUST_RAW, protocolFees: 0n };
+  assert.throws(() => checkPoolAccount(lp, at, [9n, 3n]), (e: unknown) => refused("SNAPSHOT_LP_CHAIN")(e) && /KAIRO sent straight to the pool plus any position the snapshot couldn't value/.test(String(e)) && /unvaluable positions 3, 9, listed at 0 and credited 0/.test(String(e)) && /ruling comes before any figure is stated by hand/.test(String(e)));
+  // Without unvaluable positions, the figure is still described, and no position is named.
+  assert.throws(() => checkPoolAccount(lp, at), (e: unknown) => /KAIRO sent straight to the pool/.test(String(e)) && !/unvaluable positions/.test(String(e)));
+});
+
+test("dead-address ruling (owner, 2026-11-20): dEaD's direct positions in the pool count as excluded, so they aren't unexplained", () => {
+  const lp = { positions: [], excludedOwnerPositions: [{ tokenId: 1n, owner: getAddress("0x0000000000000000000000000000000000000001"), kairo: 100n }], statedByHand: null };
+  assert.throws(() => checkPoolAccount(lp, { poolBalance: 100n + 5_000_000_000_000_000_000n, protocolFees: 0n }), /POOL_UNEXPLAINED/);
+  assert.deepEqual(checkPoolAccount({ ...lp, deadDirect: 5_000_000_000_000_000_000n }, { poolBalance: 100n + 5_000_000_000_000_000_000n, protocolFees: 0n }), { positionsTotal: 100n + 5_000_000_000_000_000_000n, unexplained: 0n, stated: false });
 });

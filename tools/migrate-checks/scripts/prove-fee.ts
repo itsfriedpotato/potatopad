@@ -221,8 +221,8 @@ async function main() {
     const l = await launchFile(0n, true);
     const passed = check(l.file, { feeTx });
     assert(passed.status === 0, `the launch: exit ${passed.status}, ${passed.stderr.slice(0, 300)}`);
-    assert(passed.stdout.includes(`Fee: 2.5% (250 bps) to ${FEE_WALLET}. It left the Safe in ${feeTx}: exactly ${(Number(fee) / 1e6).toString()} USDC to the plan's fee wallet.`), "the summary should state the fee was traced");
-    assert(passed.stdout.split("\n").includes(`Fee: 2.5% (250 bps) to ${FEE_WALLET}`), "the fee line isn't printed on its own line");
+    assert(passed.stdout.includes(`Migration fee: 2.5% (250 bps) to ${FEE_WALLET}. It left the Safe in ${feeTx}: exactly ${(Number(fee) / 1e6).toString()} USDC to the plan's fee wallet.`), "the summary should state the fee was traced");
+    assert(passed.stdout.split("\n").includes(`Migration fee: 2.5% (250 bps) to ${FEE_WALLET}`), "the fee line isn't printed on its own line");
     const landed = await r.safeCall(safe, plain(portal, l.data, 0, 0n, l.safeTxGas));
     const plan = tool("plan-step10", ["--migration", mig, "--new-token", l.token, "--new-tokens-held", (await balance(l.token, safe)).toString(), "--safe", safe, "--portal", portal, "--migration-deploy-tx", deployTx, "--sale-tx", sale.transactionHash, "--launch-tx", landed.transactionHash]);
     assert(plan.status === 0 && plan.stdout.includes("PLAN OK"), `plan: exit ${plan.status}, ${plan.stderr.slice(0, 300)}`);
@@ -318,24 +318,24 @@ async function main() {
   };
   const plannerHeld = async (token: Address, launchTx: Hex, plan: Record<string, unknown>) => tool("plan-step10", ["--migration", mig, "--new-token", token, "--new-tokens-held", (await balance(token, safe)).toString(), "--safe", safe, "--portal", portal, "--migration-deploy-tx", deployTx, "--sale-tx", sale.transactionHash, "--launch-tx", launchTx, "--plan", write(plan)]);
 
-  await scenario("HH1-1 feeBps 0 end to end: step 7 is refused as FEE_WAIVED, the launch spends every raw unit the sale paid, and plan-step10 says PLAN OK", async () => {
+  await scenario("HH1-1 feeBps 0 end to end: step 7 is refused as FEE_IS_ZERO, the launch spends every raw unit the sale paid, and plan-step10 says PLAN OK", async () => {
     const expected = tool("check-launch", ["--fee-expected", "--plan", write(waivedPlan())]);
-    refused(expected, "FEE_WAIVED", "--fee-expected");
-    assert(expected.stderr.includes("there is no step 7"), `the refusal should say there is no step 7: ${expected.stderr.slice(0, 300)}`);
-    refused(step7(flatFee(transferData(FEE_WALLET, fee)), { feeBps: 0, feeWallet: undefined }), "FEE_WAIVED", "--step7");
+    refused(expected, "FEE_IS_ZERO", "--fee-expected");
+    assert(expected.stderr.includes("step 7 does not exist"), `the refusal should say there is no step 7: ${expected.stderr.slice(0, 300)}`);
+    refused(step7(flatFee(transferData(FEE_WALLET, fee)), { feeBps: 0, feeWallet: undefined }), "FEE_IS_ZERO", "--step7");
     const l = await launchFile(0n, true);
     const passed = tool("check-launch", ["--tx", l.file, "--plan", write(waivedPlan())]);
     assert(passed.status === 0 && passed.stdout.includes("CHECK-LAUNCH OK"), `the launch: exit ${passed.status}, ${passed.stderr.slice(0, 300)}`);
-    assert(passed.stdout.split("\n").includes("Fee: WAIVED (0 bps)"), "the fee line isn't printed on its own line");
+    assert(passed.stdout.split("\n").includes("Migration fee: none (0 bps), so there is no step 7"), "the fee line isn't printed on its own line");
     assert(passed.stdout.includes("The fee is waived, so all of it goes in"), "the summary should say all of the sale goes in");
     // Built as if 2.5% had been taken, with that 2.5% stated as left in the Safe: refused, because a waived fee means the launch takes it all.
     const short = await launchFile(fee);
-    refused(tool("check-launch", ["--tx", short.file, "--plan", write(waivedPlan()), "--ack-usdc-left", fee.toString()]), "FEE_WAIVED_USDC_OUT", "a waived launch that leaves 2.5% behind");
+    refused(tool("check-launch", ["--tx", short.file, "--plan", write(waivedPlan()), "--ack-usdc-left", fee.toString()]), "USDC_NOT_FROM_SALE", "a zero-fee launch that leaves 2.5% behind (HH2: one rule at every fee)");
     const landed = await r.safeCall(safe, plain(portal, l.data, 0, 0n, l.safeTxGas));
     assert(landed.status === "success", "the launch");
     const plan = await plannerHeld(l.token, landed.transactionHash, waivedPlan());
     assert(plan.status === 0 && plan.stdout.includes("PLAN OK"), `plan: exit ${plan.status}, ${plan.stderr.slice(0, 300)}`);
-    assert(plan.stdout.split("\n").some((x) => x.trim() === "Fee: WAIVED (0 bps)"), "plan-step10 didn't print the fee line");
+    assert(plan.stdout.split("\n").some((x) => x.trim() === "Migration fee: none (0 bps), so there is no step 7"), "plan-step10 didn't print the fee line");
   });
 
   await scenario("HH1-2 feeBps 500 end to end: --fee-expected writes exactly 5%, step 7 passes, the launch and plan-step10 pass; 250's amount is refused", async () => {
@@ -343,7 +343,7 @@ async function main() {
     const expectedFile = join(tmp, "expected500.json");
     const expected = tool("check-launch", ["--fee-expected", "--plan", write(planObject({ feeBps: 500 })), "--json", expectedFile]);
     assert(expected.status === 0, `--fee-expected: exit ${expected.status}, ${expected.stderr.slice(0, 240)}`);
-    assert(expected.stdout.split("\n").includes(`Fee: 5% (500 bps) to ${FEE_WALLET}`), "no fee line");
+    assert(expected.stdout.split("\n").includes(`Migration fee: 5% (500 bps) to ${FEE_WALLET}`), "no fee line");
     assert(JSON.parse(readFileSync(expectedFile, "utf8")).data === transferData(FEE_WALLET, fee500), "--fee-expected wrote something other than 5%");
     refused(step7(flatFee(transferData(FEE_WALLET, fee)), { feeBps: 500 }), "FEE_WRONG_AMOUNT", "the 2.5% amount under a 5% plan");
     const ok = step7(flatFee(transferData(FEE_WALLET, fee500)), { feeBps: 500 });
@@ -372,8 +372,8 @@ async function main() {
     const feeTx = await pay(FEE_WALLET, fee);
     const l = await launchFile(0n, true);
     refused(tool("check-launch", ["--tx", l.file, "--plan", write(waivedPlan())]), "FEE_WAIVED_USDC_OUT", "the waived plan");
-    refused(tool("check-launch", ["--tx", l.file, "--plan", write(waivedPlan({ feeWallet: FEE_WALLET, feeTx }))]), "FEE_WAIVED_BUT_STATED", "a waived plan naming the fee wallet and feeTx");
-    refused(tool("check-launch", ["--tx", l.file, "--plan", write(waivedPlan({ feeTx }))]), "FEE_WAIVED_BUT_STATED", "a waived plan naming feeTx");
+    refused(tool("check-launch", ["--tx", l.file, "--plan", write(waivedPlan({ feeWallet: FEE_WALLET, feeTx }))]), "FEE_FIELDS_AT_ZERO", "a waived plan naming the fee wallet and feeTx");
+    refused(tool("check-launch", ["--tx", l.file, "--plan", write(waivedPlan({ feeTx }))]), "FEE_FIELDS_AT_ZERO", "a waived plan naming feeTx");
     // Paid and stated as paid, it passes.
     const passed = check(l.file, { feeTx });
     assert(passed.status === 0, `the paid plan: exit ${passed.status}, ${passed.stderr.slice(0, 300)}`);
@@ -383,7 +383,7 @@ async function main() {
     const l = await launchFile();
     const { feeBps: _b, ...noBps } = planObject();
     void _b;
-    for (const [plan, c] of [[noBps, "FEE_NOT_STATED"], [planObject({ feeBps: 501 }), "FEE_ABOVE_CAP"], [planObject({ feeBps: -1 }), "FEE_INVALID"], [planObject({ feeBps: 2.5 }), "FEE_INVALID"], [planObject({ feeBps: "250" }), "FEE_INVALID"]] as const) {
+    for (const [plan, c] of [[noBps, "FEE_FIELDS_AT_ZERO"], [planObject({ feeBps: 501 }), "FEE_BPS_OUT_OF_RANGE"], [planObject({ feeBps: -1 }), "FEE_BPS_OUT_OF_RANGE"], [planObject({ feeBps: 2.5 }), "FEE_BPS_OUT_OF_RANGE"], [planObject({ feeBps: "250" }), "FEE_BPS_OUT_OF_RANGE"]] as const) {
       refused(tool("check-launch", ["--tx", l.file, "--plan", write(plan)]), c, `--tx, ${c}`);
       refused(tool("check-launch", ["--fee-expected", "--plan", write(plan)]), c, `--fee-expected, ${c}`);
       refused(tool("bundle-sell", bundleArgs(["--plan", write(plan)])), c, `bundle-sell, ${c}`);
@@ -392,17 +392,17 @@ async function main() {
 
   await scenario("HH1-6 (tools audit round 1, M-2) the fee announced at step 4 is required after step 3, and a plan edited to another fee is refused", async () => {
     const l = await launchFile();
-    refused(tool("check-launch", ["--tx", l.file, "--plan", write(planObject())], { noAnnounce: true }), "FEE_NOT_ANNOUNCED", "check-launch --tx without --announced-fee-bps");
-    refused(tool("check-launch", ["--fee-expected", "--plan", write(planObject({ feeBps: 500 })), "--announced-fee-bps", "250"]), "FEE_CHANGED", "step 7 on a plan edited from the announced 2.5% to 5%");
-    refused(tool("check-launch", ["--tx", l.file, "--plan", write(waivedPlan()), "--announced-fee-bps", "250"]), "FEE_CHANGED", "a plan edited from the announced 2.5% to waived");
-    refused(tool("bundle-sell", bundleArgs(["--plan", write(planObject()), "--announced-fee-bps", "0"])), "FEE_CHANGED", "bundle-sell, announced waived, plan 2.5%");
-    refused(tool("bundle-sell", bundleArgs(["--plan", write(planObject())]), { noAnnounce: true }), "FEE_NOT_ANNOUNCED", "bundle-sell without it");
+    refused(tool("check-launch", ["--tx", l.file, "--plan", write(planObject())], { noAnnounce: true }), "FEE_BPS_REQUIRED", "check-launch --tx without --fee-bps");
+    refused(tool("check-launch", ["--fee-expected", "--plan", write(planObject({ feeBps: 500 })), "--fee-bps", "250"]), "FEE_BPS_MISMATCH", "step 7 on a plan edited from the announced 2.5% to 5%");
+    refused(tool("check-launch", ["--tx", l.file, "--plan", write(waivedPlan()), "--fee-bps", "250"]), "FEE_BPS_MISMATCH", "a plan edited from the announced 2.5% to waived");
+    refused(tool("bundle-sell", bundleArgs(["--plan", write(planObject()), "--fee-bps", "0"])), "FEE_BPS_MISMATCH", "bundle-sell, announced waived, plan 2.5%");
+    refused(tool("bundle-sell", bundleArgs(["--plan", write(planObject())]), { noAnnounce: true }), "FEE_BPS_REQUIRED", "bundle-sell without it");
     // Tools audit round 2, L-4: build-launch and plan-step10 too, end to end.
-    refused(tool("build-launch", ["--plan", write(planObject()), "--salts", write({}), "--out", join(tmp, "x.json"), "--announced-fee-bps", "500"]), "FEE_CHANGED", "build-launch");
-    refused(tool("build-launch", ["--plan", write(planObject()), "--salts", write({}), "--out", join(tmp, "x.json")], { noAnnounce: true }), "FEE_NOT_ANNOUNCED", "build-launch without it");
+    refused(tool("build-launch", ["--plan", write(planObject()), "--salts", write({}), "--out", join(tmp, "x.json"), "--fee-bps", "500"]), "FEE_BPS_MISMATCH", "build-launch");
+    refused(tool("build-launch", ["--plan", write(planObject()), "--salts", write({}), "--out", join(tmp, "x.json")], { noAnnounce: true }), "FEE_BPS_REQUIRED", "build-launch without it");
     const p10 = ["--migration", mig, "--new-token", USDC, "--new-tokens-held", "1", "--safe", safe, "--portal", portal, "--migration-deploy-tx", deployTx, "--sale-tx", sale.transactionHash, "--launch-tx", sale.transactionHash, "--plan", write(planObject())];
-    refused(tool("plan-step10", [...p10, "--announced-fee-bps", "0"]), "FEE_CHANGED", "plan-step10");
-    refused(tool("plan-step10", p10, { noAnnounce: true }), "FEE_NOT_ANNOUNCED", "plan-step10 without it");
+    refused(tool("plan-step10", [...p10, "--fee-bps", "0"]), "FEE_BPS_MISMATCH", "plan-step10");
+    refused(tool("plan-step10", p10, { noAnnounce: true }), "FEE_BPS_REQUIRED", "plan-step10 without it");
   });
 
   await scenario("HH1-7 (tools audit round 1, M-1) waived: a USDC transfer out after the sale is stated exactly and the Safe made whole, and only then does the launch pass", async () => {
@@ -410,7 +410,7 @@ async function main() {
     const l = await launchFile(0n, true);
     // Out, not stated: refused. Stated, but the launch takes 5 USDC less than the sale: refused, whatever else is stated.
     refused(tool("check-launch", ["--tx", l.file, "--plan", write(waivedPlan())]), "FEE_WAIVED_USDC_OUT", "unstated");
-    refused(tool("check-launch", ["--tx", l.file, "--plan", write(waivedPlan()), "--ack-usdc-out", `${out}:5000000`, "--ack-usdc-vs-sale=-5000000"]), "FEE_WAIVED_USDC_OUT", "stated, not made whole");
+    refused(tool("check-launch", ["--tx", l.file, "--plan", write(waivedPlan()), "--ack-usdc-out", `${out}:5000000`, "--ack-usdc-vs-sale=-5000000"]), "USDC_NOT_FROM_SALE", "stated, not made whole (HH2: the shortfall is refused by the one spend rule)");
     refused(tool("check-launch", ["--tx", l.file, "--plan", write(waivedPlan()), "--ack-usdc-out", `${out}:4999999`]), "FEE_WAIVED_USDC_OUT", "stated with the wrong amount");
     // A fee paid under a waived plan can't be stated away either: the money is gone.
     // Made whole: the 5 USDC comes back, the launch is rebuilt for the whole sale, and with the transfer stated it passes, and step 9 plans.

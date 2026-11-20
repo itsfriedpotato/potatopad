@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
@@ -85,7 +85,12 @@ test("M1.10 audit round 2 (M-1): once the snapshot block is set, the page says n
 });
 
 test("M1.10b audit round 4 (M-1): the PRD's step 4 announcement, made after the snapshot, never says to move KAIRO before the snapshot", () => {
-  const prd = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../../docs/migrate/ARGUS_MIGRATE_PRD_FINAL_v2.0_2026-11-18.md"), "utf8");
+  // R10-28: the newest PRD, whatever its version, not v2.0 by name.
+  const dir = join(dirname(fileURLToPath(import.meta.url)), "../../../docs/migrate");
+  const versions = readdirSync(dir).filter((f) => /^ARGUS_MIGRATE_PRD_FINAL_v\d+\.\d+_\d{4}-\d{2}-\d{2}\.md$/.test(f)).map((f) => ({ f, v: f.match(/_v(\d+)\.(\d+)_/)!.slice(1).map(Number) }));
+  versions.sort((x, y) => x.v[0] - y.v[0] || x.v[1] - y.v[1]);
+  expect(versions.length).toBeGreaterThan(1);
+  const prd = readFileSync(join(dir, versions[versions.length - 1].f), "utf8");
   const start = prd.indexOf("\n4. **Announce:**");
   const end = prd.indexOf("\n5-6. ", start);
   expect(start).toBeGreaterThan(0);

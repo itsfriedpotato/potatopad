@@ -12,7 +12,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { getAddress, type Address } from "viem";
-import { applyReview, parseReview } from "./classify-holders.js";
+import { applyReview, CLASSES, eip7702Delegate, labelUnlisted, parseReview, parseSnapshotFolder } from "./classify-holders.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const review = parseReview(readFileSync(join(here, "../holder-review.kairo.csv"), "utf8"));
@@ -87,4 +87,62 @@ test("R9-18: every caller of clientOrSkip exits non-zero and says so when ARC_RP
     assert.notEqual(r.status, 0, `${f} exited ${r.status} without ARC_RPC_URL`);
     assert.match(r.stdout + r.stderr, /ARC_RPC_URL is not set, so nothing was measured/, f);
   }
+});
+
+// ---- Review 10
+
+/** 0x50Cb: 52,556,327.41 KAIRO, an included key-held wallet (no code), proven not a pool or locker. */
+const HOLDER_50CB = getAddress("0x50Cb023F47433D4089949c44DB29cE5348585c57");
+const BAL_50CB = 52_556_327_408_258_974_622_215_191n;
+
+test("R10-03: a review row not among the contract holders is labelled from the snapshot folder; 0x50Cb comes out included", () => {
+  const safe = getAddress("0x00000000000000000000000000000000000000c1");
+  const pool = EXCLUDED_POOLS[0];
+  const folder = parseSnapshotFolder({
+    holderContracts: `address,balance\n${safe},7\n`,
+    snapshot: `address,balance\n${HOLDER_50CB},${BAL_50CB}\n${safe},7\n`,
+    excluded: `address,balance,reason\n${pool},99,prediction-market AMM, W6\n`,
+  });
+  assert.deepEqual(folder.contracts, [[safe, 7n]]);
+  const reviewed = new Map([
+    [HOLDER_50CB, { class: "PROVEN NOT A POOL OR LOCKER", reason: "EOA: no code" }],
+    [pool, { class: "PROVEN POOL OR LOCKER", reason: "AMM: by hand" }],
+    [NOW_ZERO, { class: "PROVEN NOT A POOL OR LOCKER", reason: "router: by hand" }],
+    [safe, { class: "PROVEN NOT A POOL OR LOCKER", reason: "Safe: by hand" }],
+  ]);
+  const evidence = folder.contracts.map(([address]) => ({ address, class: "AMBIGUOUS", reason: "no positive signal from this tool" }));
+  const { notHolders } = applyReview(evidence, reviewed);
+  assert.deepEqual(new Set(notHolders), new Set([HOLDER_50CB, pool, NOW_ZERO]));
+  const labels = new Map(labelUnlisted(notHolders, folder).map((u) => [u.address, u]));
+  assert.deepEqual(labels.get(HOLDER_50CB), { address: HOLDER_50CB, label: "INCLUDED WITH NO CODE", balance: BAL_50CB });
+  assert.deepEqual(labels.get(pool), { address: pool, label: "EXCLUDED", balance: 99n, reason: "prediction-market AMM, W6" });
+  assert.deepEqual(labels.get(NOW_ZERO), { address: NOW_ZERO, label: "NOT A HOLDER" });
+});
+
+test("R10-03: the folder's files must be from one run", () => {
+  const a = getAddress("0x00000000000000000000000000000000000000c1");
+  const ok = { holderContracts: `address,balance\n${a},7\n`, snapshot: `address,balance\n${a},7\n`, excluded: "address,balance,reason\n" };
+  assert.equal(parseSnapshotFolder(ok).included.get(a), 7n);
+  assert.throws(() => parseSnapshotFolder({ ...ok, holderContracts: `address,balance\n${a},8\n` }), /aren't from one run/);
+  assert.throws(() => parseSnapshotFolder({ ...ok, snapshot: "address,balance\n" }), /doesn't list it/);
+  assert.throws(() => parseSnapshotFolder({ ...ok, excluded: `address,balance,reason\n${a},1,x\n` }), /both snapshot.csv and excluded.csv/);
+  assert.throws(() => parseSnapshotFolder({ ...ok, snapshot: `address,amount\n${a},7\n` }), /header/);
+  assert.throws(() => parseSnapshotFolder({ ...ok, snapshot: `address,balance\n${a},7\n${a},7\n` }), /twice/);
+});
+
+test("R10-22: a review class that isn't one of the three is refused", () => {
+  const header = "address,class,identity,evidence";
+  const a = "0x3f0fa3ba79e1e58d831cd2d8d0fadeca7cc9aac1";
+  for (const c of CLASSES) assert.equal(parseReview(`${header}\n${a},${c},x,"y"`).get(getAddress(a))!.class, c);
+  for (const c of ["PROVEN POOL", "proven pool or locker", "PROVEN NOT A POOL OR LOCKER ", "EXCLUDE"]) assert.throws(() => parseReview(`${header}\n${a},${c},x,"y"`), /isn't one of/, c);
+  assert.throws(() => applyReview([], new Map([[getAddress(a), { class: "INCLUDE", reason: "r" }]])), /isn't one of/);
+});
+
+test("R10-22: EIP-7702 code is read without regard to case", () => {
+  const delegate = "63c0c19a282a1b52b07dd5a65b58948a07dae32b";
+  assert.equal(eip7702Delegate(`0xef0100${delegate}`), getAddress(`0x${delegate}`));
+  assert.equal(eip7702Delegate(`0xEF0100${delegate.toUpperCase()}`), getAddress(`0x${delegate}`));
+  assert.equal(eip7702Delegate(`0xef0100${delegate}00`), null, "24 bytes isn't a delegation");
+  assert.equal(eip7702Delegate("0x6080"), null);
+  assert.equal(eip7702Delegate(undefined), null);
 });

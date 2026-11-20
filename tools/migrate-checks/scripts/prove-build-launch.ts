@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decodeFunctionData, encodeFunctionData, getAddress, parseAbi, type Address, type Hex } from "viem";
 import { PORTAL_LAUNCH } from "../src/check-launch-lib.js";
-import { ARC_TX_GAS_CAP, safeExecutionOutcome, type SafeCall } from "../src/safe-tx.js";
+import { ARC_TX_GAS_CAP, MAX_SAFE_TX_GAS, safeExecutionOutcome, type SafeCall } from "../src/safe-tx.js";
 import { assert, endRig, ERC20, FEE_WALLET, KAIRO, SAFE_ABI, startRig, STRANGER } from "./arc-rig.js";
 import { TEAM, USDC } from "./portal9-line.js";
 
@@ -61,9 +61,10 @@ async function main() {
   ok(tool("build-launch", ["--mine-salts", "--plan", write(fallback), "--out", join(tmp, "fallback-salts.json"), "--ack-old-symbol"]), /STATED BY HAND: --ack-old-symbol[\s\S]*SALTS WRITTEN/, "KAIRO's own name and ticker with --ack-old-symbol: mined, and the statement printed (R9-05 fallback)");
   refused(tool("build-launch", ["--mine-salts", "--plan", write(plan), "--out", join(tmp, "x.json"), "--ack-old-symbol"]), "OLD_SYMBOL_ACK_MISMATCH", "--ack-old-symbol on a plan that isn't the old token's name and ticker");
   refused(tool("build-launch", ["--mine-salts", "--plan", write({ ...fallback, symbol: `${oldSymbol}\u200b` }), "--out", join(tmp, "x.json"), "--ack-old-symbol"]), "OLD_SYMBOL_ACK_MISMATCH", "--ack-old-symbol on the old ticker with a zero-width space");
-  refused(tool("build-launch", ["--mine-salts", "--plan", write({ ...plan, payoutWallet: undefined }), "--out", join(tmp, "x.json")]), "PLAN_FILE", "build-launch on a plan without the payout wallet (R9-05)");
-  refused(tool("build-launch", ["--mine-salts", "--plan", write({ ...plan, payoutWallet: FEE_WALLET }), "--out", join(tmp, "x.json")]), "FEE_WALLET", "build-launch on a plan whose payout wallet is the fee wallet (R9-05)");
-  refused(tool("build-launch", ["--mine-salts", "--plan", write({ ...plan, payoutWallet: safe }), "--out", join(tmp, "x.json")]), "PLAN_FILE", "build-launch on a plan naming the Safe as payout wallet (Z1)");
+  // R10-17: mining needs only the Safe, the name, the symbol (with the quote and taxes fixed), so a plan without the payout wallet mines.
+  // The payout wallet's own refusals (R9-05 missing, the fee wallet, Z1 the Safe) belong to the build and to check-launch: the unit
+  // tests in src/check-launch-lib.test.ts and src/build-launch-lib.test.ts hold them.
+  ok(tool("build-launch", ["--mine-salts", "--plan", write({ ...plan, payoutWallet: undefined }), "--out", join(tmp, "nopayout-salts.json")]), /SALTS WRITTEN/, "build-launch --mine-salts on a plan without the payout wallet (R10-17: not needed to mine)");
 
   // ---- steps 5 and 6: bundle-sell's batch, through the real Safe
   await r.passWindow();
@@ -83,12 +84,12 @@ async function main() {
     const waivedSnap = (await r.raw("evm_snapshot", [])) as Hex;
     const waived: Record<string, unknown> = { ...plan, feeBps: 0 };
     delete waived.feeWallet;
-    refused(tool("check-launch", ["--fee-expected", "--plan", write(waived)]), "FEE_WAIVED", "HH1: --fee-expected on a waived plan (there is no step 7)");
-    refused(tool("build-launch", ["--plan", write({ ...waived, feeWallet: FEE_WALLET }), "--salts", salts, "--out", join(tmp, "w.json")]), "FEE_WAIVED_BUT_STATED", "HH1: build-launch on a waived plan naming a fee wallet");
+    refused(tool("check-launch", ["--fee-expected", "--plan", write(waived)]), "FEE_IS_ZERO", "HH1: --fee-expected on a waived plan (there is no step 7)");
+    refused(tool("build-launch", ["--plan", write({ ...waived, feeWallet: FEE_WALLET }), "--salts", salts, "--out", join(tmp, "w.json")]), "FEE_FIELDS_AT_ZERO", "HH1: build-launch on a waived plan naming a fee wallet");
     const wLaunch = join(tmp, "w-launch.json");
     const wApprove = join(tmp, "w-approve.json");
     const wBuilt = ok(tool("build-launch", ["--plan", write(waived), "--salts", salts, "--out", wLaunch, "--approve-json", wApprove]), /BUILD-LAUNCH OK/, "HH1: build-launch on a waived plan, straight after the sale");
-    assert(wBuilt.stdout.split("\n").includes("Fee: WAIVED (0 bps)"), "build-launch didn't print the waived fee line");
+    assert(wBuilt.stdout.split("\n").includes("Migration fee: none (0 bps), so there is no step 7"), "build-launch didn't print the waived fee line");
     const wApproveT = JSON.parse(readFileSync(wApprove, "utf8"));
     const wSpend = BigInt(decodeFunctionData({ abi: ERC20, data: wApproveT.data }).args[1] as bigint);
     assert(wSpend === proceeds, `HH1: the waived launch spends ${wSpend}, and the sale paid ${proceeds}: all of it must go in`);
@@ -129,7 +130,7 @@ async function main() {
   const approveT = JSON.parse(readFileSync(approveJson, "utf8"));
   const safeTxGas = BigInt(launchT.safeTxGas);
   const measured = BigInt(/the launch used (\d+) gas with safeTxGas 0/.exec(built.stdout)![1]);
-  assert(safeTxGas === (measured * 12_000n + 9_999n) / 10_000n && safeTxGas + 400_000n <= ARC_TX_GAS_CAP, `safeTxGas ${safeTxGas} isn't ceil(1.2 x ${measured}) within the cap`);
+  assert(safeTxGas === (measured * 12_000n + 9_999n) / 10_000n && safeTxGas <= MAX_SAFE_TX_GAS, `safeTxGas ${safeTxGas} isn't ceil(1.2 x ${measured}) within the cap`);
   const nonce = await client.readContract({ address: safe, abi: SAFE_ABI, functionName: "nonce" });
   assert(BigInt(approveT.nonce) === nonce && BigInt(launchT.nonce) === nonce + 1n, "the approval comes first, at the Safe's next nonce, and the launch after it");
   const params = decodeFunctionData({ abi: PORTAL_LAUNCH, data: launchT.data }).args[0];

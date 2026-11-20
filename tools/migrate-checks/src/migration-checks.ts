@@ -25,6 +25,12 @@ const LINE = parseAbi(["function lineControl() view returns (address)", "functio
 const DAY = 86_400n;
 /** Ruling V3's bounds, as in the deploy script. */
 const V3_BOUNDS = { depositDuration: [DAY, 60n * DAY], claimDuration: [30n * DAY, 365n * DAY], cancelGrace: [7n * DAY, 90n * DAY] } as const;
+/**
+ * R10-21: on Arc the three durations are the PRD's exactly, as the deploy script pins them (R9-08: ARC_DEPOSIT_DURATION,
+ * ARC_CLAIM_DURATION, ARC_CANCEL_GRACE in contracts-migrate/script/DeployArgusMigration.s.sol). A value inside V3's bounds can still be
+ * a typo (15 days). A unit test holds these equal to the script's.
+ */
+export const ARC_DURATIONS = { depositDuration: 1_209_600n, claimDuration: 7_776_000n, cancelGrace: 2_592_000n } as const;
 /** What R-13's deploy script pins on Arc. Read back here, because the bytecode check masks the immutables. */
 export const ARC_PINS = { oldToken: getAddress("0x3EAd4E80e9e5bC0e01682D7Ee74C4881b040D3EA"), quoteToken: getAddress("0x3600000000000000000000000000000000000000"), sourcePool: getAddress("0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db"), poolManager: getAddress("0x8366a39CC670B4001A1121B8F6A443A643e40951"), latePenaltyBps: 2500 };
 
@@ -107,6 +113,8 @@ async function arcImmutablesProblem(read: Read, migration: Address): Promise<str
   for (const [name, [min, max]] of Object.entries(V3_BOUNDS)) {
     const value = await read<bigint>(migration, MIGRATION, name);
     if (value < min || value > max) return `MIGRATION_IMMUTABLES: ${name} ${value} is outside ruling V3's ${min} to ${max}. A short claim window burns claims early`;
+    const pin = ARC_DURATIONS[name as keyof typeof ARC_DURATIONS];
+    if (value !== pin) return `MIGRATION_IMMUTABLES: ${name} ${value} is not the ${pin} s the deploy script pins on Arc (R9-08, R10-21: 14, 90 and 30 days)`;
   }
   return null;
 }
@@ -143,7 +151,7 @@ export async function migrationSummary(m: Pick<DeployedMigration, "client" | "ch
     `  owner ${owner}, pendingOwner ${pendingOwner}, oldToken ${oldToken}, quoteToken ${quoteToken}, sourcePool ${sourcePool}`,
     `  latePenaltyBps ${penalty}. PRD: 2500.`,
     `  depositDuration ${days(deposit)}. PRD: 14 days.`,
-    `  claimDuration ${days(claim)}. PRD: 90 days. Ruling V3 only bounds it to 30 to 365, so nothing here refuses a wrong value inside that.`,
+    `  claimDuration ${days(claim)}. PRD: 90 days.${chainId === 5042 ? " On Arc the tools refuse any other value (R10-21), as the deploy script does." : " Off Arc ruling V3 only bounds it to 30 to 365, so nothing here refuses a wrong value inside that."}`,
     `  cancelGrace ${days(grace)}. PRD: 30 days.`,
     `  Portal ${portal}.`,
   ];

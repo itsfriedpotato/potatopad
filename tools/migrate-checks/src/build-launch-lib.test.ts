@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { concatHex, getAddress, getContractAddress, keccak256, type Address, type Hex } from "viem";
 import { checkLaunchTerms, decodeLaunchCall, type LaunchPlan, type LaunchRead } from "./check-launch-lib.js";
-import { ARC_HOOK_FACTORY, BuildRefused, firstHookSalt, flatTxJson, hookAddress, hookFlagsOk, launchData, launchParamsFrom, mineLaunchSalts, minTokensOutFor, parseSalts, partsSaltFor, saltsJson, saltsMismatch, tokenSaltAt, type SaltInputs, type SaltReads } from "./build-launch-lib.js";
+import { ARC_HOOK_FACTORY, BuildRefused, firstHookSalt, flatTxJson, hookAddress, hookFlagsOk, launchData, launchParamsFrom, mineLaunchSalts, minTokensOutFor, parseSaltPlan, parseSalts, partsSaltFor, saltsJson, saltsMismatch, tokenSaltAt, type SaltInputs, type SaltReads } from "./build-launch-lib.js";
 import { parseSafeTxFile } from "./safe-tx.js";
 
 const a = (n: number) => getAddress(`0x${n.toString(16).padStart(40, "0")}`);
@@ -100,4 +100,44 @@ test("R9-19: fork transactions are sent with gas 16,777,216, and a receipt over 
   assert.equal(BigInt(forkSim.FORK_TX_GAS), 16_777_216n);
   assert.doesNotThrow(() => forkSim.assertWithinGasCap({ gasUsed: 16_777_216n, transactionHash: `0x${"0".repeat(64)}` }));
   assert.throws(() => forkSim.assertWithinGasCap({ gasUsed: 16_777_217n, transactionHash: `0x${"0".repeat(64)}` }), forkSim.ForkFailed);
+});
+
+// ---- Review 10
+import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parsePlan } from "./check-launch-lib.js";
+import { TSX_NODE } from "../scripts/children.js";
+
+test("R10-17: --mine-salts reads only the Safe, the name and the symbol; parsePlan would refuse the same file", () => {
+  const minimal = JSON.stringify({ safe: SAFE, name: "Kairo Reborn", symbol: "KAIROR" });
+  assert.deepEqual(parseSaltPlan(minimal), { safe: SAFE, name: "Kairo Reborn", symbol: "KAIROR" });
+  assert.throws(() => parsePlan(minimal), "the step-8 plan needs far more");
+  // A full plan, or one that's partly written, still gives the same three.
+  assert.deepEqual(parseSaltPlan(JSON.stringify({ safe: SAFE.toLowerCase(), name: "Kairo Reborn", symbol: "KAIROR", feeBps: 250, migration: a(9) })), { safe: SAFE, name: "Kairo Reborn", symbol: "KAIROR" });
+  for (const o of [{ name: "N", symbol: "S" }, { safe: SAFE, symbol: "S" }, { safe: SAFE, name: "N" }, { safe: SAFE, name: "", symbol: "S" }, { safe: "0xF5a088fd51f93f798AD3f11e13B737DeD990eeEB", name: "N", symbol: "S" }]) assert.throws(() => parseSaltPlan(JSON.stringify(o)), code("PLAN_FILE"), JSON.stringify(o));
+  assert.throws(() => parseSaltPlan(`{"safe":"${SAFE}","name":"N","symbol":"S","symbol":"T"}`), code("PLAN_FILE"), "a repeated key");
+  assert.throws(() => parseSaltPlan("[]"), code("PLAN_FILE"));
+  assert.throws(() => parseSaltPlan("no"), code("PLAN_FILE"));
+});
+
+const here = dirname(fileURLToPath(import.meta.url));
+const buildLaunch = readFileSync(join(here, "build-launch.ts"), "utf8");
+function runBuildLaunchOffline(args: string[]) {
+  const env = { ...process.env };
+  delete env.ARC_RPC_URL;
+  return spawnSync(process.execPath, [...TSX_NODE, "src/build-launch.ts", ...args], { cwd: resolve(here, ".."), env, encoding: "utf8" });
+}
+
+test("R10-19: build-launch has no --nonce, and writes the approval as a transaction-builder export too", () => {
+  const r = runBuildLaunchOffline(["--plan", "p.json", "--out", "o.json", "--nonce", "7"]);
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /Unknown option '--nonce'/);
+  assert.match(runBuildLaunchOffline(["--plan", "p.json", "--out", "o.json", "--approve-builder-json", "a.json"]).stderr, /ARC_RPC_URL is not set/, "--approve-builder-json parses");
+  assert.match(buildLaunch, /values\["approve-builder-json"\]\) writeFileSync\(values\["approve-builder-json"\], txBuilderJson\(/);
+});
+
+test("R10-18: build-launch's header says the deadline runs from its read, and to rebuild after the approval executes", () => {
+  assert.match(buildLaunch, /R10-18, THE DEADLINE[\s\S]*THIS RUN'S READ, not at signing[\s\S]*RE-RUN build-launch/);
 });

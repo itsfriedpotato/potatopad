@@ -5,7 +5,8 @@
  * this proof's own chain; the planner itself no longer looks anvil up on PATH).
  * prove:own-launch runs the same planner on an Arc fork, with chain 5042's pins and the real Portal 9 line.
  */
-import { withAnnouncedFee } from "./announced-fee.js";
+import { withFeeBps } from "./fee-flag.js";
+import { step9Args, stubCheckpointAtSale } from "./checkpoint-stub.js";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -13,6 +14,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { LAUNCH_SELECTOR } from "../src/own-launch.js";
+import { ARC_TX_GAS_CAP } from "../src/safe-tx.js";
 import { stopChild, TSX_NODE } from "./children.js";
 import { createPublicClient, encodeAbiParameters, encodeFunctionData, getAddress, http, keccak256, parseAbi, type Abi, type Address, type Hex, type PublicClient } from "viem";
 
@@ -75,16 +77,19 @@ async function startAnvil(extra: string[]) {
   return { rpc, client };
 }
 
+/** R10-20: every proof send carries at most Arc's per-transaction cap, 16,777,216 gas, not 30,000,000: nothing passes here that Arc can't mine. */
+const TX_GAS = `0x${ARC_TX_GAS_CAP.toString(16)}`;
+
 function chain(client: PublicClient) {
   const raw = (method: string, params: unknown[]) => client.request({ method: method as never, params: params as never });
   const tx = async (from: Address, to: Address | null, data: Hex) => {
-    const hash = (await raw("eth_sendTransaction", [{ from, ...(to ? { to } : {}), data, gas: "0x1C9C380" }])) as Hex;
+    const hash = (await raw("eth_sendTransaction", [{ from, ...(to ? { to } : {}), data, gas: TX_GAS }])) as Hex;
     const receipt = await client.waitForTransactionReceipt({ hash, timeout: 120_000 });
     assert(receipt.status === "success", `tx to ${to} reverted`);
     return receipt;
   };
   const tryTx = async (from: Address, to: Address, data: Hex) => {
-    const hash = (await raw("eth_sendTransaction", [{ from, to, data, gas: "0x1C9C380" }])) as Hex;
+    const hash = (await raw("eth_sendTransaction", [{ from, to, data, gas: TX_GAS }])) as Hex;
     return (await client.waitForTransactionReceipt({ hash, timeout: 120_000 })).status === "success";
   };
   const deploy = async (a: { abi: Abi; bytecode: { object: Hex } }, args: unknown[]) => {
@@ -166,7 +171,9 @@ function plainAnvil(): string {
 const forkBinary = plainAnvil();
 function planner(rpc: string | undefined, args: string[], env: Record<string, string> = {}) {
   const full = args.includes("--preflight") || args.includes("--plan") ? args : [...args, "--plan", noModulesPlan];
-  const r = spawnSync(process.execPath, [...TSX_NODE, "src/plan-step10.ts", ...withAnnouncedFee("plan-step10", full)], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc, ARC_ANVIL: forkBinary, ...env }, encoding: "utf8" });
+    // HH3: the sale-block checkpoint step 9 needs, as a stub on this fork (checkpoint-stub.ts).
+    { const s9 = step9Args(full); if (s9 && rpc) stubCheckpointAtSale(rpc, s9.migration, s9.saleTx); }
+  const r = spawnSync(process.execPath, [...TSX_NODE, "src/plan-step10.ts", ...withFeeBps("plan-step10", full)], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc, ARC_ANVIL: forkBinary, ...env }, encoding: "utf8" });
   if (rpc) assert(!(r.stdout + r.stderr).includes(rpc), "the RPC URL reached the output");
   return r;
 }
@@ -461,13 +468,13 @@ async function main() {
       return path;
     };
     const ok = (await withdrawnMigration(client));
-    for (const [o, line, name] of [[{ feeBps: 0 }, "Fee: WAIVED (0 bps)", "0"], [{ feeBps: 250, feeWallet: FW }, `Fee: 2.5% (250 bps) to ${FW}`, "250"], [{ feeBps: 500, feeWallet: FW }, `Fee: 5% (500 bps) to ${FW}`, "500"]] as const) {
+    for (const [o, line, name] of [[{ feeBps: 0 }, "Migration fee: none (0 bps), so there is no step 7", "0"], [{ feeBps: 250, feeWallet: FW }, `Migration fee: 2.5% (250 bps) to ${FW}`, "250"], [{ feeBps: 500, feeWallet: FW }, `Migration fee: 5% (500 bps) to ${FW}`, "500"]] as const) {
       const r = planner(rpc, [...baseArgs(ok.mig, ok.newT, HELD), "--plan", planWith(o, name)]);
       assert(r.status === 0 && /PLAN OK/.test(r.stdout), `feeBps ${name}: ${r.status} ${r.stderr}`);
       assert(r.stdout.split("\n").includes(line), `feeBps ${name}: the fee line wasn't printed on its own line`);
       pass(`HH1: feeBps ${name}: PLAN OK, and the fee printed on its own line`);
     }
-    for (const [o, c, name] of [[{ feeWallet: FW }, "FEE_NOT_STATED", "no feeBps"], [{ feeBps: 501, feeWallet: FW }, "FEE_ABOVE_CAP", "501"], [{ feeBps: -1, feeWallet: FW }, "FEE_INVALID", "-1"], [{ feeBps: 2.5, feeWallet: FW }, "FEE_INVALID", "2.5"], [{ feeBps: 0, feeWallet: FW }, "FEE_WAIVED_BUT_STATED", "0 with a fee wallet"], [{ feeBps: 0, feeTx: `0x${"ab".repeat(32)}` }, "FEE_WAIVED_BUT_STATED", "0 with a feeTx"]] as const) {
+    for (const [o, c, name] of [[{ feeWallet: FW }, "FEE_FIELDS_AT_ZERO", "no feeBps (HH2: 0) but a fee wallet"], [{ feeBps: 501, feeWallet: FW }, "FEE_BPS_OUT_OF_RANGE", "501"], [{ feeBps: -1, feeWallet: FW }, "FEE_BPS_OUT_OF_RANGE", "-1"], [{ feeBps: 2.5, feeWallet: FW }, "FEE_BPS_OUT_OF_RANGE", "2.5"], [{ feeBps: 0, feeWallet: FW }, "FEE_FIELDS_AT_ZERO", "0 with a fee wallet"], [{ feeBps: 0, feeTx: `0x${"ab".repeat(32)}` }, "FEE_FIELDS_AT_ZERO", "0 with a feeTx"]] as const) {
       const r = planner(rpc, [...baseArgs(ok.mig, ok.newT, HELD), "--plan", planWith(o, `bad-${c}-${name.replace(/\W/g, "")}`)]);
       assert(r.status === 2 && r.stderr.includes(c), `${name}: ${r.status} ${r.stderr}`);
       pass(`HH1: a plan with ${name}: refused, ${c}`);

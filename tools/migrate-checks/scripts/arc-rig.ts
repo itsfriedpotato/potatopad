@@ -12,7 +12,8 @@
  * real Safe's live modules, read at the fork block, unless the call passes its own --plan or { noPlan: true }; it prints that it did.
  * Prerequisite: `forge build` in contracts-migrate, and arc-anvil at ~/.arc-foundry/v0.8.0-2/bin (or ARC_ANVIL).
  */
-import { withAnnouncedFee } from "./announced-fee.js";
+import { withFeeBps } from "./fee-flag.js";
+import { step9Args, stubCheckpointAtSale } from "./checkpoint-stub.js";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -50,7 +51,7 @@ const SAFE_FACTORY = getAddress("0xa6B71E26C5e0845f74c812102Ca7114b6a896AB2");
 export const SAFE_L2_141 = getAddress("0x29fcB43b46531BcA003ddC8FCB67FFE91900C762");
 export const SAFE_L2_130 = getAddress("0x3E5c63644E683549055b9Be8653de26E0B4CD36E");
 export const SAFE_L2_150 = getAddress("0xEdd160fEBBD92E350D4D398fb636302fccd67C7e");
-export const DEPOSIT_WINDOW = 86_400n; // the least ruling V3 allows
+export const DEPOSIT_WINDOW = 1_209_600n; // R10-21: the Arc pin (14 days), the only deposit window the tools accept on chain 5042
 const ZERO = "0x0000000000000000000000000000000000000000" as Address;
 export const ERC20 = parseAbi(["function approve(address,uint256) returns (bool)", "function allowance(address,address) view returns (uint256)", "function balanceOf(address) view returns (uint256)", "function transfer(address,uint256) returns (bool)"]);
 const SAFE_SETUP = parseAbi(["function setup(address[] owners, uint256 threshold, address to, bytes data, address fallbackHandler, address paymentToken, uint256 payment, address paymentReceiver)"]);
@@ -174,7 +175,10 @@ export async function startRig() {
     const needsPlan = SAFE_TX_TOOLS.has(script) && !args.includes("--plan") && !args.includes("--preflight") && !args.includes("--rehearsal") && !o.noPlan;
     const planned = needsPlan ? [...args, "--plan", planFile] : args;
     // Tools audit round 1, M-2: the announced fee, as the plan in use states it, unless the case is about leaving it out.
-    const full = o.noAnnounce ? planned : withAnnouncedFee(script, planned);
+    const full = o.noAnnounce ? planned : withFeeBps(script, planned);
+    // HH3: step 9 needs the sale-block checkpoint; these proofs aren't about it, so a stub root is written on the fork (checkpoint-stub.ts).
+    const step9 = script === "plan-step10" ? step9Args(full) : null;
+    if (step9) stubCheckpointAtSale(rpcUrl, step9.migration, step9.saleTx);
     const r = spawnSync(process.execPath, [...TSX_NODE, `src/${script}.ts`, ...full], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpcUrl }, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
     assert(!(r.stdout + r.stderr).includes(upstream), "the upstream URL reached the output");
     return r;

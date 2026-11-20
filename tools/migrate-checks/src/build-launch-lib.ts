@@ -28,7 +28,7 @@ export const RUNBOOK_TAX_BPS = 100;
 
 export class BuildRefused extends Error {
   constructor(
-    readonly code: "SALTS_FILE" | "SALTS_MISMATCH" | "SALTS_USED" | "HOOK_SALT" | "MINER_DISAGREES" | "NO_OPENING_BUY",
+    readonly code: "SALTS_FILE" | "SALTS_MISMATCH" | "SALTS_USED" | "HOOK_SALT" | "MINER_DISAGREES" | "NO_OPENING_BUY" | "PLAN_FILE",
     message: string,
   ) {
     super(`${code}: ${message}`);
@@ -122,6 +122,38 @@ export async function mineLaunchSalts(reads: SaltReads, a: SaltInputs, o: { skip
     return { ...a, portal: getAddress(a.portal), hookFactory: getAddress(a.hookFactory), launcher: getAddress(a.launcher), quote: getAddress(a.quote), tokenSalt, partsSalt, hookSalt: mined.hookSalt, token, escrow, hook: mined.hook, initCodeHash };
   }
   throw new BuildRefused("SALTS_USED", "a thousand token salts in a row were used or skipped");
+}
+
+// ---- what mining reads from the plan
+
+/** R10-17: the only plan fields the salts depend on. The quote (USDC) and the taxes (RUNBOOK_TAX_BPS) are the runbook's, not the plan's. */
+export interface SaltPlan {
+  safe: Address;
+  name: string;
+  symbol: string;
+}
+
+/**
+ * R10-17: `--mine-salts` reads the plan's safe, name and symbol and nothing else, so salts can be mined as soon as those three are
+ * settled, long before the step-8 plan (payout wallet, fee, sale) exists. Any other field may be there or not; the build at step 8 reads
+ * the whole plan with parsePlan. A repeated key is still refused, as everywhere.
+ */
+export function parseSaltPlan(text: string): SaltPlan {
+  const no = (why: string): never => {
+    throw new BuildRefused("PLAN_FILE", why);
+  };
+  const repeated = repeatedJsonKey(text);
+  if (repeated !== null) no(`the plan states ${JSON.stringify(repeated)} more than once`);
+  let o: Record<string, unknown>;
+  try {
+    o = JSON.parse(text);
+  } catch {
+    return no("the plan isn't JSON");
+  }
+  if (typeof o !== "object" || o === null || Array.isArray(o)) return no("the plan isn't a JSON object");
+  const str = (k: string): string => (typeof o[k] === "string" && (o[k] as string).length > 0 ? (o[k] as string) : no(`${k} must be a non-empty string: mining salts needs the Safe, the name and the symbol`));
+  const safe = typeof o.safe === "string" && isAddress(o.safe, { strict: true }) ? getAddress(o.safe) : no("safe must be an address, with a valid checksum if it's mixed case");
+  return { safe, name: str("name"), symbol: str("symbol") };
 }
 
 // ---- the salts file the operator keeps between mining and step 8

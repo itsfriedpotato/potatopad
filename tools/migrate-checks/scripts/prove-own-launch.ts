@@ -7,7 +7,8 @@
  * The planner is pointed at this fork as if it were Arc. Everything is sent to the local fork, and ARC_RPC_URL only serves
  * reads to it. Prerequisite: `forge build` in contracts-migrate, and arc-anvil at ~/.arc-foundry/v0.8.0-2/bin (or ARC_ANVIL).
  */
-import { withAnnouncedFee } from "./announced-fee.js";
+import { withFeeBps } from "./fee-flag.js";
+import { step9Args, stubCheckpointAtSale } from "./checkpoint-stub.js";
 import { feeOf } from "../src/fee.js";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -47,7 +48,7 @@ const SAFE_L2_150 = getAddress("0xEdd160fEBBD92E350D4D398fb636302fccd67C7e");
 const SAFE_150 = getAddress("0xFf51A5898e281Db6DfC7855790607438dF2ca44b");
 const MULTISEND_CALL_ONLY_150 = getAddress("0xA83c336B20401Af773B6219BA5027174338D1836");
 const OPENING_BUY = 47_000_000_000n;
-const DEPOSIT_WINDOW = 86_400n; // the least ruling V3 allows, and the planner holds chain 5042 to V3
+const DEPOSIT_WINDOW = 1_209_600n; // R10-21: the Arc pin (14 days); the planner holds chain 5042 to the deploy script's exact durations
 const ZERO = "0x0000000000000000000000000000000000000000" as Address;
 const LAUNCH_TUPLE = "(string name,string symbol,bytes32 tokenSalt,bytes32 hookSalt,bytes32 partsSalt,uint16 buyTaxBps,uint16 sellTaxBps,uint16[4] alloc,address quote,(uint8 mode,address wallet,(address wallet,uint16 bps)[] split,bytes32 provider,uint256 subject) payout,address[] snipeList,uint256 openingBuyQuote,address openingBuyRecipient,uint256 minTokensOut,(uint16 lockBps,uint32 firstUnlockAfter,uint32 interval,uint16 count) devLock,uint256 maxSeedQuote,bytes32 expectedTermsHash,uint256 deadline,uint256 maxLaunchFee)";
 
@@ -214,7 +215,9 @@ async function main() {
     const full = args.includes("--preflight") || args.includes("--plan") ? args : [...args, "--plan", planFile];
     // R9-18: the tools refuse a head over 60 s old; an empty block stamped now first (toNow), as Arc always has a recent one.
     await toNow();
-    const r = spawnSync(process.execPath, [...TSX_NODE, "src/plan-step10.ts", ...withAnnouncedFee("plan-step10", full)], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
+    // HH3: the sale-block checkpoint step 9 needs, as a stub on this fork (checkpoint-stub.ts).
+    { const s9 = step9Args(full); if (s9) stubCheckpointAtSale(rpc, s9.migration, s9.saleTx); }
+    const r = spawnSync(process.execPath, [...TSX_NODE, "src/plan-step10.ts", ...withFeeBps("plan-step10", full)], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
     assert(!(r.stdout + r.stderr).includes(upstream), "the upstream URL reached the output");
     return r;
   };

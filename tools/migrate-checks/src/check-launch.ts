@@ -26,7 +26,7 @@
  * --approve and --tx need all of it, and repeat the fee wallet's checks against the payout wallet.
  *
  * HH1 (PRD v2.1): the fee is the plan's required feeBps, 0 to 500 (src/fee.ts). Every mode prints it on its own line. With feeBps 0
- * the fee is waived: --fee-expected and --step7 refuse FEE_WAIVED (there is no step 7), and --approve and --tx refuse any USDC
+ * the fee is waived: --fee-expected and --step7 refuse FEE_IS_ZERO (there is no step 7), and --approve and --tx refuse any USDC
  * Transfer out of the Safe from the sale's transaction through the read block (FEE_WAIVED_USDC_OUT); the launch spends all the sale paid.
  *
  * Exit codes: 0 every check passed; 1 bad input or RPC failure; 2 refused, with a named reason; 3 the simulation disagreed.
@@ -34,21 +34,20 @@
  */
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { createPublicClient, decodeEventLog, formatUnits, getAddress, http, keccak256, parseAbi, toBytes, type Address, type Hex, type PublicClient } from "viem";
+import { createPublicClient, formatUnits, getAddress, http, parseAbi, type Address, type Hex, type PublicClient } from "viem";
 import { execThroughSafe, ForkFailed, measureThroughSafe, startFork, stopFork } from "./fork-sim.js";
+import { headAgeSeconds, isHeadStale } from "./head-age.js";
+import { checkLaunchOnFork, readQuoteRegistry } from "./launch-fork-check.js";
 import { safeMessage, withRetry } from "./lib.js";
 import { openingBuyCurve } from "./launch-curve.js";
-import { approveSpend, checkApproveCall, checkFeeCall, checkFeeTransfer, checkLaunchSimulation, checkLaunchSymbol, checkLaunchTerms, checkUsdcBeforeFee, decodeLaunchCall, feeTransferData, LaunchRefused, LaunchSimFailed, parseFeePlan, parsePlan, type FeePlan, type LaunchPlan, type LaunchStated } from "./check-launch-lib.js";
-import { checkAnnouncedFee, FeeRefused, feeLine, feeOf, feePercent, parseUsdcOutAck, requirePaidFee, type StatedOut } from "./fee.js";
+import { approveSpend, checkApproveCall, checkFeeCall, checkFeeTransfer, checkLaunchSymbol, checkLaunchTerms, checkUsdcBeforeFee, decodeLaunchCall, feeTransferData, LaunchRefused, LaunchSimFailed, parseFeePlan, parsePlan, type FeePlan, type LaunchPlan, type LaunchStated } from "./check-launch-lib.js";
+import { checkFeeBpsFlag, FeeRefused, feeHeadline, feeLine, feeOf, feePercent, parseUsdcOutAck, requirePaidFee, type StatedOut } from "./fee.js";
 import { logsOf, readFeeSettled, readSale, readSymbolContext } from "./launch-reads.js";
 import { ARC_PORTAL, migrationProblem, migrationSummary } from "./migration-checks.js";
 import { modulesLines, ModulesRefused, requireStatedModules } from "./safe-modules.js";
-import { checkDevBuySpend, checkOwnLaunch, LAUNCHED_TOPIC, OwnLaunchRefused, PORTAL_EVENTS, type LaunchRecord } from "./own-launch.js";
 import { ARC_TX_GAS_CAP, parseSafeTxFile, readSafeTxHash, SAFE_ABI, safeExecutionOutcome, safeTxGasProblem, TxFileRefused, type SafeTx } from "./safe-tx.js";
-import { checkHoldingsComplete, MIN_SAFE_SUPPLY_BPS, PlanRefused } from "./step10-plan.js";
+import { PlanRefused } from "./step10-plan.js";
 
-/** R9-18: the head must be at most a minute old, as --block may lag it by about a minute. */
-const MAX_HEAD_AGE_SECONDS = 60n;
 /** --block may be this far behind the head: about a minute on Arc. */
 const MAX_BLOCKS_BEHIND = 120n;
 const PHASE_WITHDRAWN = 2;
@@ -60,9 +59,7 @@ const PORTAL = parseAbi([
   "function quoteRegistry() view returns (address)",
   "function launches(address token) view returns ((address hook, address escrow, address locker, address quote, bytes32 poolId, uint256 positionId, int24 tickStart, int24 tickBond, bool tokenIsToken0))",
 ]);
-const REGISTRY = parseAbi(["function isQuoteSymbol(bytes32) view returns (bool)", "function decimals(address) view returns (uint8)"]);
 const ERC20 = parseAbi(["function balanceOf(address) view returns (uint256)", "function allowance(address,address) view returns (uint256)", "function approve(address,uint256) returns (bool)", "function totalSupply() view returns (uint256)"]);
-const HOOK = parseAbi(["function bonded() view returns (bool)"]);
 const POOL_TOKEN0 = parseAbi(["function token0() view returns (address)"]);
 
 async function main(): Promise<number> {
@@ -71,7 +68,7 @@ async function main(): Promise<number> {
     const path = arg === "--json" ? process.argv[i + 1] : arg.startsWith("--json=") ? arg.slice("--json=".length) : undefined;
     if (path) rmSync(path, { force: true });
   });
-  const { values } = parseArgs({ options: { tx: { type: "string" }, approve: { type: "string" }, step7: { type: "string" }, "fee-expected": { type: "boolean" }, plan: { type: "string" }, block: { type: "string" }, "safe-tx-gas": { type: "string" }, "ack-old-symbol": { type: "boolean" }, "ack-usdc-left": { type: "string" }, "ack-usdc-vs-sale": { type: "string" }, "ack-sale-below-withdrawn": { type: "string" }, "ack-safe-supply-bps": { type: "string" }, json: { type: "string" }, "announced-fee-bps": { type: "string" }, "ack-usdc-out": { type: "string", multiple: true } } });
+  const { values } = parseArgs({ options: { tx: { type: "string" }, approve: { type: "string" }, step7: { type: "string" }, "fee-expected": { type: "boolean" }, plan: { type: "string" }, block: { type: "string" }, "safe-tx-gas": { type: "string" }, "ack-old-symbol": { type: "boolean" }, "ack-usdc-left": { type: "string" }, "ack-usdc-vs-sale": { type: "string" }, "ack-sale-below-withdrawn": { type: "string" }, "ack-safe-supply-bps": { type: "string" }, json: { type: "string" }, "fee-bps": { type: "string" }, "ack-usdc-out": { type: "string", multiple: true } } });
   const url = process.env.ARC_RPC_URL;
   if (!url) throw new Error("ARC_RPC_URL is not set, so nothing was checked. Do not sign");
   if (!values.plan) throw new Error("--plan is required");
@@ -93,8 +90,9 @@ async function main(): Promise<number> {
   const plan: FeePlan = step8 ? parsePlan(planText) : parseFeePlan(planText);
   // HH1: a waived fee has no step 7. Refused before anything is read.
   // Tools audit round 1, M-2: the fee holders were told, typed from the announcement, must be the plan's. Round 3 (Info): checked before
-  // FEE_WAIVED, so a plan edited from a paid announcement to 0 is FEE_CHANGED, not "go to step 8".
-  checkAnnouncedFee(plan.feeBps, values["announced-fee-bps"]);
+  // FEE_IS_ZERO, so a plan edited from a paid announcement to 0 is FEE_BPS_MISMATCH, not "go to step 8".
+  checkFeeBpsFlag(plan.feeBps, values["fee-bps"]);
+  console.log(feeHeadline(plan.feeBps)); // HH2: the first line
   const paid = step8 ? null : requirePaidFee(plan);
   // Round 1, M-1: a waived fee's known USDC transfers out of the Safe, each stated exactly (the Safe must still hold the whole sale).
   const statedOut: StatedOut[] = (values["ack-usdc-out"] ?? []).map(parseUsdcOutAck);
@@ -105,8 +103,8 @@ async function main(): Promise<number> {
   const chainId = await withRetry(() => client.getChainId());
   if (chainId !== 5042) throw new Error(`chain id ${chainId} is not Arc mainnet 5042`);
   const head = await withRetry(() => client.getBlock());
-  const headAge = BigInt(Math.floor(Date.now() / 1000)) - head.timestamp;
-  if (headAge > MAX_HEAD_AGE_SECONDS) throw new LaunchRefused("MIGRATION", `STALE_HEAD: the endpoint's head is ${headAge} seconds old, so this isn't the current block`);
+  const headAge = headAgeSeconds(head.timestamp);
+  if (isHeadStale(headAge)) throw new LaunchRefused("MIGRATION", `STALE_HEAD: the endpoint's head is ${headAge} seconds old, so this isn't the current block`);
   const block = values.block === undefined ? head.number : BigInt(values.block);
   if (block > head.number) throw new Error(`block ${block} is beyond the head ${head.number}`);
   if (head.number - block > MAX_BLOCKS_BEHIND) throw new LaunchRefused("MIGRATION", `STALE_READ: block ${block} is ${head.number - block} behind the head, and the limit is ${MAX_BLOCKS_BEHIND}`);
@@ -185,7 +183,7 @@ async function main(): Promise<number> {
   if (portalOf(full, migrationPortal) !== null) throw new LaunchRefused("NOT_PORTAL", portalOf(full, migrationPortal)!);
   // R9-14: a symbol holders could misread is refused before anything is signed, the approval included.
   const { oldSymbolStated } = checkLaunchSymbol(full.symbol, { ...(await readSymbolContext(client, oldToken, USDC, block)), name: full.name, ackOldSymbol: values["ack-old-symbol"] });
-  if (oldSymbolStated) console.log(`STATED BY HAND: --ack-old-symbol. The owner's R9-05 fallback: the new token launches under the old token's own name ${JSON.stringify(full.name)} and symbol ${JSON.stringify(full.symbol)}, so holders see two tokens that read alike. Only LOOKS_LIKE_OLD was waived. An open question for M.`);
+  if (oldSymbolStated) console.log(`STATED BY HAND: --ack-old-symbol. The owner's R9-05 fallback: the new token launches under the old token's own name ${JSON.stringify(full.name)} and symbol ${JSON.stringify(full.symbol)}, so holders see two tokens that read alike. Only LOOKS_LIKE_OLD was waived. M's ruling GG2 (2026-11-19) accepted this fallback.`);
   if (values.approve !== undefined && ackSupply !== undefined) throw new Error("--ack-safe-supply-bps is about the launch, not the approval");
   if (values.approve !== undefined) return approveMode(client, full, { chainId, block, head, safeNonce, url, sourcePool, oldToken, quoteToken, withdrawn, deposited, ackSold, stated, leftText, saleText, file: values.approve, json: values.json, statedOut });
 
@@ -194,10 +192,10 @@ async function main(): Promise<number> {
   const portal = tx.to;
   const pr = <T>(functionName: string, args: readonly unknown[]) => withRetry(() => client.readContract({ address: portal, abi: PORTAL, functionName: functionName as never, args: args as never, blockNumber: block }) as Promise<T>);
   const usdcRead = <T>(functionName: string, args: readonly unknown[]) => withRetry(() => client.readContract({ address: USDC, abi: ERC20, functionName: functionName as never, args: args as never, blockNumber: block }) as Promise<T>);
-  const [terms, safeUsdc, allowance, registry, token] = await Promise.all([pr<readonly [Hex, bigint, number, bigint, bigint]>("previewTerms", [p.quote, p.buyTaxBps, p.sellTaxBps, p.alloc]), usdcRead<bigint>("balanceOf", [plan.safe]), usdcRead<bigint>("allowance", [plan.safe, portal]), pr<Address>("quoteRegistry", []), pr<Address>("predictToken", [plan.safe, p.tokenSalt, p.name, p.symbol])]);
+  const [terms, safeUsdc, allowance, token] = await Promise.all([pr<readonly [Hex, bigint, number, bigint, bigint]>("previewTerms", [p.quote, p.buyTaxBps, p.sellTaxBps, p.alloc]), usdcRead<bigint>("balanceOf", [plan.safe]), usdcRead<bigint>("allowance", [plan.safe, portal]), pr<Address>("predictToken", [plan.safe, p.tokenSalt, p.name, p.symbol])]);
   const [termsHash, seed, treasuryBps, launchFee, priceUsed] = terms;
-  const reg = <T>(functionName: string, args: readonly unknown[]) => withRetry(() => client.readContract({ address: registry, abi: REGISTRY, functionName: functionName as never, args: args as never, blockNumber: block }) as Promise<T>);
-  const [isQuoteSymbol, decimals] = await Promise.all([reg<boolean>("isQuoteSymbol", [keccak256(toBytes(p.symbol))]), reg<number>("decimals", [USDC])]);
+  // R10-16: the registry reads build-launch makes too (src/launch-fork-check.ts).
+  const { isQuoteSymbol, decimals } = await readQuoteRegistry(client, portal, p.symbol, USDC, block);
   const sale = await readSale(client, plan, block, { sourcePool, oldToken, quoteToken, withdrawn, deposited, ackSold });
   const saleProceeds = sale.proceeds;
   // HH1: a paid fee is read from step 7's receipt; a waived one means no USDC left the Safe since the sale.
@@ -218,23 +216,9 @@ async function main(): Promise<number> {
   const outcome = safeExecutionOutcome(receipt, plan.safe);
   if (outcome === "reverted") throw new LaunchSimFailed("SIM_REVERTED", `the launch reverted on the fork, in the Safe's real execTransaction with safeTxGas ${tx.safeTxGas} (gas used ${receipt.gasUsed}). Do not sign`);
   if (outcome === "failed-inside") throw new LaunchSimFailed("SIM_SAFE_FAILED", `the Safe logged ExecutionFailure with safeTxGas ${tx.safeTxGas}: the outer call succeeded, the launch inside it failed, and the nonce would be used. Do not sign`);
-  const launchLogs = receipt.logs.filter((l) => getAddress(l.address) === portal && l.topics[0] === LAUNCHED_TOPIC);
-  if (launchLogs.length !== 1) throw new LaunchSimFailed("SIM_NOT_ONE_LAUNCH", `the transaction emitted ${launchLogs.length} Launched events from the Portal`);
-  const launched = decodeEventLog({ abi: PORTAL_EVENTS, eventName: "Launched", topics: launchLogs[0].topics as [Hex, ...Hex[]], data: launchLogs[0].data, strict: true }).args;
-  const simToken = getAddress(launched.token);
-  const record = await fork.client.readContract({ address: portal, abi: PORTAL, functionName: "launches", args: [simToken] });
-  const simPhase = await fork.client.readContract({ address: plan.migration, abi: MIGRATION, functionName: "phase" });
-  const mined = await fork.client.getBlock({ blockNumber: receipt.blockNumber });
-  const evidence = checkOwnLaunch({ tx: { hash: receipt.transactionHash, status: receipt.status, blockNumber: receipt.blockNumber, timestamp: mined.timestamp, from: execution.from, to: plan.safe, input: execution.input, logs: logsOf(receipt.logs) }, owner: plan.safe, portal, quoteToken: USDC, newToken: simToken, record: record as LaunchRecord, phaseAtLaunchBlock: simPhase });
-  if (simToken !== getAddress(token)) throw new LaunchSimFailed("SIM_HOLDINGS", `the launch created ${simToken}, and predictToken said ${token}`);
-  const tok = <T>(functionName: string, args: readonly unknown[] = []) => fork.client.readContract({ address: simToken, abi: ERC20, functionName: functionName as never, args: args as never }) as Promise<T>;
-  const [tokensHeld, supply, usdcAfter, bonded, allowanceAfter] = await Promise.all([tok<bigint>("balanceOf", [plan.safe]), tok<bigint>("totalSupply"), fork.client.readContract({ address: USDC, abi: ERC20, functionName: "balanceOf", args: [plan.safe] }), fork.client.readContract({ address: evidence.hook, abi: HOOK, functionName: "bonded" }), fork.client.readContract({ address: USDC, abi: ERC20, functionName: "allowance", args: [plan.safe, portal] })]);
-  checkLaunchSimulation({ launcher: evidence.launcher, creator: evidence.creator, recipient: evidence.openingBuy.recipient, tokensOut: evidence.openingBuy.tokensOut, usdcAfter, tokensHeld, bonded }, { safe: plan.safe, payoutWallet: full.payoutWallet, minTokensOut: p.minTokensOut, curveTokensOut: curve.tokensOut, dust: math.left });
-  // What step 9 will hold this launch to, so that a pass here can't become a refusal there for good.
-  if (stated.usdcVsSale === undefined) checkDevBuySpend(saleProceeds, evidence.spent, undefined, plan.feeBps);
-  const shareBps = (tokensHeld * 10_000n) / supply;
-  if (ackSupply === undefined && shareBps < MIN_SAFE_SUPPLY_BPS) throw new PlanRefused(`the Safe would hold ${shareBps} bps of the new token's supply, below ${MIN_SAFE_SUPPLY_BPS}. Low turnout does this honestly: PRD section 1 has no minimum. If this is really all of it, state it with --ack-safe-supply-bps ${shareBps}, here and at plan-step10`);
-  const supplyBps = checkHoldingsComplete(tokensHeld, supply, ackSupply);
+  // R10-16: one Launched event, the own-launch check, the predicted token, checkLaunchSimulation, the dev-buy spend and the supply share,
+  // the same code build-launch runs before it prints BUILD-LAUNCH OK.
+  const { evidence, token: simToken, tokensHeld, usdcAfter, allowanceAfter, supplyBps } = await checkLaunchOnFork({ client: fork.client, receipt, from: execution.from, input: execution.input, portal, quote: USDC, migration: plan.migration, predictedToken: token, outcome: { expected: { safe: plan.safe, payoutWallet: full.payoutWallet, minTokensOut: p.minTokensOut, curveTokensOut: curve.tokensOut, dust: math.left }, saleProceeds, feeBps: plan.feeBps, usdcVsSale: stated.usdcVsSale, ackSupply } });
   const safeTxHash = await readSafeTxHash(client, plan.safe, tx, tx.nonce ?? safeNonce, block);
 
   // ---- the summary
