@@ -181,3 +181,14 @@ On `feat/argus-migrate-m18`, from `d086e0e7`. Report: `docs/migrate/M1_10_REPORT
 - **Re-run from clean:** page unit 96, tsc clean, build passed, Playwright 21 of 21 twice with 0 skipped, screenshots kept out of `docs/migrate/ui/`. Tools unit 317.
 - **Hand-off v3.1** for Potato, outside the repo, at `outputs/argus/ARGUS_MIGRATE_HANDOFF_2026-11-19.md`. One doc-audit round: 7 reported; 3 real, fixed; 4 were wrong line reads by the auditor.
 - **Still before any deposit:** Q11, O3, O14, O4, O12 and R9-19's two Safe web-app tests.
+## 2026-11-19: Argus Migrate M1.11 (HH1, the configurable fee)
+
+On `feat/argus-migrate-m18`, from `86d8a10c`. Report: `docs/migrate/M1_11_REPORT.md`. PRD v2.1.
+
+- **NOT READY TO PUSH.** The last audit round in both code scopes (tools, page) found a Medium. Each is fixed with a fail-before test (`3b60a294`, `5fbde279`) and is unreviewed after the 3-round limit. Everything else holds.
+- Contract sha256 `d2aa158d…fcbb` at the start and the end; `contracts-migrate/script` unchanged. Nothing deployed, broadcast or pushed. No key used. Mainnet read only through `ARC_RPC_URL`, never written down.
+- **HH1:** every plan states a required `feeBps`, 0 to 500, with no default. 0 waives the fee: there is no step 7 and no fee wallet, and no USDC may leave the Safe between the sale and the launch. The fee lives in a shared `src/fee.ts`. Every signing tool prints the fee line. After step 3, `--announced-fee-bps` locks the fee. The page requires `VITE_FEE_BPS`, and `check:fee` ties the build to the plan and the announcement. No fixed fee is left (`git grep`: 7 hits, all examples or records).
+- **Tests from clean:** forge 222 passed, 0 skipped (fork lane). Unit 333, 53 and 105; tsc clean in all three. Every proof passed (prove:fee 32). Playwright 23 of 23 twice, 0 skipped. `npm run demo` reached DEMO READY. `rehearse:live --fee-bps 0` PASSED at block 32,113,230 (launch at 67.78% of the cap) after a harness fix (`7df53dfd`).
+- **Audits:** tools 2 M, then 1 M, then 1 M (conditional); page 1 M, 1 M, 1 M. Each Medium was fixed with a fail-before test.
+- **Hand-off v3.2** for Potato, outside the repo, at `outputs/argus/ARGUS_MIGRATE_HANDOFF_2026-11-19_v2.md`. One doc-audit round; its findings are fixed.
+- **Still before any deposit:** KAIRO's `feeBps` (O17, the Argus team), O3 if the fee is paid, Q11, O14, O4, O12, and R9-19's two Safe web-app tests.
