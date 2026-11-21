@@ -206,3 +206,41 @@ On `feat/argus-migrate-m18`, from `11dc7c30` (the HH1 run, superseded). Report: 
 - **Deferred to the C2 session:** rehearse:live at block 32,119,482 and with `--fee-bps 250`; C2 changes every late figure.
 - **Not proven:** the checkpoint is the balance at the end of the sale's block, so a same-block sell-and-buy-back around the sale keeps a full limit; the next session moves it to each address's lowest balance up to the sale's first transaction (Andrew's recommended fix). Also: the dEaD direct-position valuation against a real position, and `--move-safe-usdc-out` (R10-30) in a run.
 - **Hand-off v3.2 (HH2/HH3/HH4)** for Potato, outside the repo, at `outputs/argus/ARGUS_MIGRATE_HANDOFF_2026-11-20.md`. It opens NOT READY FOR LAUNCH. The 11-19 and 11-19_v2 hand-offs are unchanged.
+## 2026-11-21: Argus Migrate M1.12 (HH5: C2 fixed with a late reserve; HH6: the lowest-balance checkpoint)
+
+On `feat/argus-migrate-m18`, from `32a53fd8`. Report: `docs/migrate/M1_12_REPORT.md`. PRD v2.2 (v2.1 kept).
+
+- **NOT READY FOR LAUNCH, NOT PUSHED.** The contract changed. Andrew's audit round on this head must pass before anything is deployed.
+- Contract sha256 `fc2b0960…edead` → `cfcc00430d3712317869fdcde96d9e39ebbbfddde24b9c58aa48b18e35d1320c`. Runtime 16,762 → 13,144 bytes.
+- Nothing was deployed, broadcast, signed or pushed, and no key was used. Mainnet was read only through `ARC_RPC_URL`, on forks only, and the URL was never written down.
+- **HH5 (C2):**
+  - `depositNewToken` computes `rate = floor(C·1e18/(D+L))`, and the stated rate must equal it.
+  - It sets `outstanding = D·rate` and `lateReserve = L·rate`.
+  - A late claim pays a fixed 75% of the on-time rate from the reserve and sends the KAIRO to dEaD. There are no swaps, no min-outs and no deadline.
+  - `addEligibilityRoot` takes `lateTotal`, which may not rise.
+  - `burnAll` burns the unclaimed reserve.
+- **HH6 (C1):**
+  - `checkpoint --sale-tx` takes each holder's lowest KAIRO from `withdrawDeposits`' block to the sale's first log, plus deposits, capped by the snapshot and by earlier roots.
+  - M1.11's same-block gap is closed.
+  - HH3's append-only roots are kept, as the deliberate variant for Andrew (O18).
+- **Tests from clean at `0ca0ef81`:**
+  - forge 250 passed, 0 failed, 0 skipped (16 suites, fork lane).
+  - Unit tests: tools 363, snapshot 81, page 112. tsc is clean in all three and the page build passed.
+  - Playwright 29.
+  - Every `prove:*` passed.
+- **rehearse:live:**
+  - A (fee 0, block 32,112,712): PASSED.
+  - B (fee 0, block 32,119,482): PASSED.
+  - C (fee 250, block 32,119,482): PASSED on the second attempt. The first attempt stopped on an endpoint 'receipt not found' for a mined Mint (M1.8's flake); no code changed.
+  - A and B match to the raw unit: KAIRO emitted no log between the two blocks.
+  - The B table is 1.03/1.11/1.15/1.16/1.16 on time and 0.77/0.84/0.86/0.87/none late. Each figure rounds to Review 10's, so nothing differs by more than rounding.
+- **Audits, two rounds per scope:**
+  - Contract: 0 High, 0 Medium. The Lows are owner-only and recorded in PRD AR-16, for Andrew.
+  - Tools and page, round 1: 1 Medium (the sell-floor fallback couldn't be signed), fixed with a fail-before test.
+  - Tools and page, round 2: Lows only, fixed or logged.
+- **Hand-off v3.3** for Potato is outside the repo, at `outputs/argus/ARGUS_MIGRATE_HANDOFF_2026-11-21.md`. It opens NOT READY FOR LAUNCH. v3.2 is unchanged.
+- **Not proven:**
+  - LP price moves inside the sale's block without a manager touch.
+  - The sell-floor fallback end to end; it is unit-proven only.
+  - A real Safe signature.
+  - `measure:z3`, and the HH5 mutant group (checked, not run).
