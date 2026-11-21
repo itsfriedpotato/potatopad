@@ -13,7 +13,7 @@
  * never needs proving. This module checks one against the chain's own facts, and builds and checks the Safe's addEligibilityRoot.
  * Browser-safe: viem only (migrate-web imports it for the late claim).
  */
-import { concatHex, decodeFunctionData, encodeAbiParameters, encodeFunctionData, getAddress, isAddress, keccak256, parseAbi, parseAbiParameters, toHex, type Address, type Hex } from "viem";
+import { concatHex, decodeFunctionData, toEventSelector, encodeAbiParameters, encodeFunctionData, getAddress, isAddress, keccak256, parseAbi, parseAbiParameters, toHex, type Address, type Hex } from "viem";
 import { repeatedJsonKey } from "./safe-modules.js";
 import { refundProblem, type SafeTx } from "./safe-tx.js";
 
@@ -305,4 +305,26 @@ export function checkAddRootCall(tx: SafeTx, expected: { migration: Address; roo
   if (args[1] !== expected.checkpointBlock) bad("CALLDATA_BLOCK", `the calldata says checkpoint block ${args[1]}, and the checkpoint is at ${expected.checkpointBlock}`);
   if (args[2] !== expected.lateTotal) bad("CALLDATA_LATE_TOTAL", `the calldata states lateTotal ${args[2]}, and recomputed from the checkpoint's leaves and the migration's deposits it is ${expected.lateTotal}. The reserve is sized from it: a lower one shorts late claimers, a higher one dilutes everyone`);
   if (tx.data.toLowerCase() !== addEligibilityRootData(expected.root, expected.checkpointBlock, expected.lateTotal).toLowerCase()) bad("NON_CANONICAL_CALLDATA", "the calldata decodes to the right values but isn't their canonical encoding, so the bytes signed aren't the bytes checked");
+}
+
+// ---- the Safe's sale, as both tools identify it (Tools audit round 1, M-1)
+
+const TRANSFER_TOPIC = toEventSelector("Transfer(address,address,uint256)");
+const DEPOSITS_WITHDRAWN_TOPIC = toEventSelector("DepositsWithdrawn(address,uint256)");
+const addrTopic = (t: Hex | undefined) => (t === undefined ? null : getAddress(`0x${t.slice(26)}`));
+
+/**
+ * Tools audit round 1, M-1: one predicate for "the Safe's sale", the same rule tools/migrate-snapshot checkpoint applies. A successful
+ * transaction that moves the old token from the migration's owner to its sourcePool, in which the deposits were withdrawn (bundle-sell)
+ * or before whose block they already were (the sell-floor fallback: the migration was Withdrawn at the end of the block before). Returns
+ * why it isn't the sale, or null.
+ */
+export function saleProblem(r: { status: string; logs: ReadonlyArray<{ address: Address; topics: readonly Hex[] }> }, c: { migration: Address; owner: Address; sourcePool: Address; oldToken: Address; phaseBeforeSaleBlock: number }): string | null {
+  if (r.status !== "success") return "it reverted";
+  const sold = r.logs.some((l) => getAddress(l.address) === getAddress(c.oldToken) && l.topics[0] === TRANSFER_TOPIC && l.topics.length === 3 && addrTopic(l.topics[1]) === getAddress(c.owner) && addrTopic(l.topics[2]) === getAddress(c.sourcePool));
+  if (!sold) return `it moves no ${c.oldToken} from the migration's owner ${c.owner} to its sourcePool ${c.sourcePool}`;
+  const withdrewHere = r.logs.some((l) => getAddress(l.address) === getAddress(c.migration) && l.topics[0] === DEPOSITS_WITHDRAWN_TOPIC);
+  const withdrawnBefore = c.phaseBeforeSaleBlock === 2;
+  if (!withdrewHere && !withdrawnBefore) return `the migration's deposits weren't withdrawn in it or before its block (phase ${c.phaseBeforeSaleBlock} at the end of the block before)`;
+  return null;
 }

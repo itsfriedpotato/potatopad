@@ -37,8 +37,8 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { createPublicClient, getAddress, http, isAddress, isHex, parseAbi, parseAbiItem, toEventSelector, type Address, type Hex, type PublicClient } from "viem";
 import { buildCheckpoint, FolderError, parsePreviousCheckpoint, parseSnapshotFolder } from "./checkpoint-lib.js";
-import { computeCredits, ERC20, LOG_BATCH, mcRead, RPC_BATCH, TRANSFER, type Credited } from "./credit.js";
-import { applyTransfers, checkedBatchFetch, checkedLogFetch, DecisionNeeded, fetchRangesBatched, normaliseRaw, ReplayError, safeMessage, SelfCheckError, withRetry, type TransferLike } from "./lib.js";
+import { computeCredits, ERC20, LOG_BATCH, mcRead, MULTICALL_BATCH, RPC_BATCH, TRANSFER, type Credited } from "./credit.js";
+import { applyTransfers, checkedBatchFetch, checkedLogFetch, createBatcher, DecisionNeeded, fetchRangesBatched, MULTICALL3, multicall3Send, normaliseRaw, ReplayError, safeMessage, SelfCheckError, withRetry, type TransferLike } from "./lib.js";
 import { lowestWalletBalances, lpByOwner, touchedBeforeSale, windowCredit, type ManagerLog, type SaleCut } from "./window.js";
 
 const MIGRATION = parseAbi([
@@ -202,17 +202,18 @@ async function main(): Promise<void> {
     .filter((l) => getAddress(l.address) === folder.token && l.topics[0] === TRANSFER_TOPIC && l.topics.length === 3)
     .map((l) => ({ from: addrTopic(l.topics[1])!, to: addrTopic(l.topics[2])!, value: BigInt(l.data), blockNumber: saleBlock, logIndex: l.logIndex!, transactionHash: l.transactionHash! }));
   for (const l of receipt.logs) if (!blockLogs.some((b) => b.logIndex === l.logIndex && b.transactionHash?.toLowerCase() === saleTx)) throw new ReplayError(`getLogs for block ${saleBlock} is missing the sale's log ${l.logIndex}`);
-  const managerLogs: ManagerLog[] =
-    cfg.lpPool === "none"
+  const asManagerLog = (l: { blockNumber: bigint | null; logIndex: number | null; topics: readonly Hex[] }): ManagerLog => {
+    const t = l.topics[0];
+    const kind = t === DECREASE_TOPIC ? "decrease" : t === COLLECT_TOPIC ? "collect" : t === TRANSFER_TOPIC && l.topics.length === 4 ? "transfer" : "other";
+    return { blockNumber: l.blockNumber!, logIndex: l.logIndex!, kind, tokenId: kind === "transfer" ? word(l.topics[3]) : kind === "other" ? null : word(l.topics[1]) };
+  };
+  // Tools audit round 1, L-1: every manager log in the window, not only the sale's block (earlier blocks in --chunk ranges).
+  const earlierManagerLogs =
+    cfg.lpPool === "none" || windowStart >= saleBlock
       ? []
-      : blockLogs
-          .filter((l) => getAddress(l.address) === cfg.positionManager)
-          .map((l) => {
-            const t = l.topics[0];
-            const kind = t === DECREASE_TOPIC ? "decrease" : t === COLLECT_TOPIC ? "collect" : t === TRANSFER_TOPIC && l.topics.length === 4 ? "transfer" : "other";
-            return { blockNumber: saleBlock, logIndex: l.logIndex!, kind, tokenId: kind === "transfer" ? word(l.topics[3]) : kind === "other" ? null : word(l.topics[1]) } as ManagerLog;
-          });
-  const touched = touchedBeforeSale(managerLogs, cut);
+      : await fetchRangesBatched(windowStart, saleBlock - 1n, chunk, LOG_BATCH, checkedLogFetch((from, to) => batchClient.getLogs({ address: cfg.positionManager, fromBlock: from, toBlock: to }), (l) => asManagerLog(l as never)));
+  const managerLogs: ManagerLog[] = cfg.lpPool === "none" ? [] : [...earlierManagerLogs, ...blockLogs.filter((l) => getAddress(l.address) === cfg.positionManager).map((l) => asManagerLog(l as never))];
+  const touched = touchedBeforeSale(managerLogs, cut, windowStart);
   // Proof the sale block's Transfer set is whole: replayed in full on top of the end of the block before, every snapshot account it
   // touches must equal balanceOf at the end of the sale's block.
   {
@@ -220,12 +221,16 @@ async function main(): Promise<void> {
     applyTransfers(full, pre.logs);
     applyTransfers(full, saleBlockTransfers);
     const inSnap = new Set(folder.accounts.map(([a]) => a));
-    const hit = [...new Set(saleBlockTransfers.flatMap((t) => [getAddress(t.from), getAddress(t.to)]))].filter((a) => inSnap.has(a));
-    const onChain = await Promise.all(hit.map((a) => withRetry(`balanceOf ${a} ${saleBlock}`, () => client.readContract({ address: folder.token, abi: ERC20, functionName: "balanceOf", args: [a], blockNumber: saleBlock }))));
+    // Tools audit round 1, L-2: every snapshot account, not only those the returned logs mention, so a transaction whose logs the endpoint
+    // dropped whole can't leave its sender's low too high. Through Multicall3 at the end of the sale's block.
+    void inSnap;
+    const hit = folder.accounts.map(([a]) => a);
+    const saleMc = createBatcher(multicall3Send(async (data) => (await client.call({ to: MULTICALL3, data, blockNumber: saleBlock })).data), MULTICALL_BATCH);
+    const onChain = await Promise.all(hit.map((a) => withRetry(`balanceOf ${a} ${saleBlock}`, mcRead<bigint>(saleMc, folder.token, ERC20, "balanceOf", [a]))));
     hit.forEach((a, i) => {
       if ((full.get(a) ?? 0n) !== onChain[i]) throw new SelfCheckError(`RECONCILE FAILED: ${a} replays to ${full.get(a) ?? 0n} at the end of the sale's block ${saleBlock}, and balanceOf is ${onChain[i]}: the block's logs are incomplete`);
     });
-    console.log(`sale block:         ${saleBlockTransfers.length} KAIRO transfers, ${saleBlockTransfers.filter((t) => t.logIndex < cut.firstLogIndex).length} before the sale; ${hit.length} snapshot accounts touched, every one equal to balanceOf at the end of the block; ${touched.size} LP positions touched before the sale (credited 0 there)`);
+    console.log(`sale block:         ${saleBlockTransfers.length} KAIRO transfers, ${saleBlockTransfers.filter((t) => t.logIndex < cut.firstLogIndex).length} before the sale; every one of the ${hit.length} snapshot accounts equal to balanceOf at the end of the block; ${touched.size} LP positions touched before the sale (credited 0 there)`);
   }
 
   const accounts = folder.accounts.map(([a]) => a);
@@ -233,7 +238,8 @@ async function main(): Promise<void> {
   const wallet = lowestWalletBalances({ accounts, start: walletStart, logs: windowLogs, windowStart, cut });
   const w = windowCredit({ accounts, wallet, lpStart: lpOf(startRun), lpBeforeSale: lpOf(pre, touched) });
 
-  // deposited + lateDeposited for every account, at the sale's block (deposits closed before withdrawDeposits, so these are final).
+  // deposited + lateDeposited for every account, read at the end of the block before the sale's (pre's batcher). They equal the sale
+  // block's: a deposit needs now < depositEnd and withdrawDeposits now >= depositEnd, and lateDeposited is 0 before Claiming.
   const reads = await Promise.all(accounts.flatMap((a) => [withRetry(`deposited ${a}`, mcRead<bigint>(pre.mc, migration, MIGRATION, "deposited", [a])), withRetry(`lateDeposited ${a}`, mcRead<bigint>(pre.mc, migration, MIGRATION, "lateDeposited", [a]))]));
   const deposits = new Map(accounts.map((a, i) => [a, { deposited: reads[2 * i], lateDeposited: reads[2 * i + 1] }] as const));
   const depositedTotal = reads.reduce((s, v) => s + v, 0n);

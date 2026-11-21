@@ -184,4 +184,22 @@ test("HH6: a log outside the window, a repeated log, or a balance going negative
   assert.throws(() => lowestWalletBalances({ ...base, logs: [t(A, POOL, 1n, 160n, 0), t(A, POOL, 1n, 160n, 0)] }), (e: unknown) => e instanceof ReplayError && /two logs/.test(String(e)));
   assert.throws(() => lowestWalletBalances({ ...base, logs: [t(A, POOL, 11n, 160n, 0)] }), (e: unknown) => e instanceof ReplayError && /negative/.test(String(e)));
   assert.throws(() => touchedBeforeSale([{ blockNumber: 199n, logIndex: 0, kind: "decrease", tokenId: 1n }], CUT), (e: unknown) => e instanceof ReplayError);
+  assert.throws(() => touchedBeforeSale([{ blockNumber: 149n, logIndex: 0, kind: "decrease", tokenId: 1n }], CUT, 150n), (e: unknown) => e instanceof ReplayError);
+});
+
+test("tools audit round 1, L-1: an LP holder who removes liquidity, sells, rebuys and re-adds inside a multi-block window loses it", () => {
+  // A holds wallet 50 and position 9 worth 100 at the window start (block 150) and again at the end of block 199. At block 170 the
+  // manager logs DecreaseLiquidity and Collect for 9; A sells the 100, buys it back, and re-adds at block 180.
+  const positions = [{ tokenId: 9n, owner: A, amount: 100n, ownerExcluded: false }];
+  const managerLogs: ManagerLog[] = [
+    { blockNumber: 170n, logIndex: 0, kind: "decrease", tokenId: 9n },
+    { blockNumber: 170n, logIndex: 1, kind: "collect", tokenId: 9n },
+    { blockNumber: 180n, logIndex: 0, kind: "other", tokenId: null },
+  ];
+  // Fail before: only the sale's block was read, so the position kept its whole credit.
+  const before = windowCredit({ accounts: [A], wallet: new Map([[A, 50n]]), lpStart: lpByOwner(positions), lpBeforeSale: lpByOwner(positions, touchedBeforeSale(managerLogs.filter((l) => l.blockNumber === SALE_BLOCK), CUT, 150n)) });
+  assert.equal(before.credited.get(A), 150n);
+  // Pass after: touched anywhere in the window, credited 0 before the sale. A held at least 50 throughout.
+  const after = windowCredit({ accounts: [A], wallet: new Map([[A, 50n]]), lpStart: lpByOwner(positions), lpBeforeSale: lpByOwner(positions, touchedBeforeSale(managerLogs, CUT, 150n)) });
+  assert.equal(after.credited.get(A), 50n);
 });

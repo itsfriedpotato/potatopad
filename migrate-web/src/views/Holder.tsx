@@ -5,7 +5,7 @@ import { LateQuoteRefused, quoteLateClaim } from "@tools/late-quote-lib.js";
 import { latePayout, lateShare, payoutProblem, staleDataSentence } from "../lib/late";
 import { TICK_MS, isRateLimited, nextTickMs, verifyRound } from "../lib/poll";
 import { multicallProblem, takeRateLimited } from "../lib/arc";
-import { checkpointUrl, KEEP_KAIRO_WARNING, lateLimit, limitSentence, NO_CHECKPOINT_YET, type LateLimit } from "../lib/eligibility";
+import { checkpointUrl, KEEP_KAIRO_WARNING, KEEP_LP_WARNING, lateLimit, limitSentence, NO_CHECKPOINT_YET, type LateLimit } from "../lib/eligibility";
 import { LP_CREDIT_WARNING, lateRateSentence, sharedRateWarning, feeWarning, usdcFlowWarning, deadlineDay, withdrawDeadlineText, withdrawDeadlineWarning } from "../lib/wording";
 import { newSymbolCheck, newTokenLabel, revealSymbol } from "../lib/token-label";
 import { contractHolderWarning, isContractHolder } from "../lib/contract-holder";
@@ -352,6 +352,7 @@ function Warnings({ m, config }: { m: MigrationState; config: PageConfig }) {
         <li>{config.carryOverText}.</li>
         <li data-testid="w9">You can deposit up to your snapshot balance.</li>
         <li data-testid="keep-kairo-warning">{KEEP_KAIRO_WARNING}</li>
+        <li data-testid="keep-lp-warning">{KEEP_LP_WARNING}</li>
         <li data-testid="shared-rate">{sharedRateWarning(lateShare(m.latePenaltyBps), Number(m.claimDuration / 86_400n))}</li>
         <li>If you don't deposit, you get less: a late claim pays {lateShare(m.latePenaltyBps)} of the on-time rate, and only until the claim window closes.</li>
         <li data-testid="fee">{feeWarning(config.feeBps)}</li>
@@ -362,7 +363,11 @@ function Warnings({ m, config }: { m: MigrationState; config: PageConfig }) {
         <li>From the Safe's withdrawal until it deposits the new token, the Portal 9 admin Safe holds the depositors' value. Nothing on chain forces that deposit (AR-1).</li>
         <li data-testid="withdraw-deadline-warning">{withdrawDeadlineWarning(day, staleOpens === null ? null : utc(staleOpens))}</li>
         <li data-testid="aa4">
-          Late claims pay {config.lateRateText}. The {penalty} penalty stays in the contract and burns with everything else; nobody can withdraw it.
+          {/* Tools audit round 1, L-4: once the rate is fixed on chain, the sentence is the chain's, not the build-time estimate. */}
+          {m.rateWad > 0n && m.fresh
+            ? `Late claims pay ${lateShare(m.latePenaltyBps)} of the on-time rate: ${fmt((m.rateWad * BigInt(10_000 - m.latePenaltyBps)) / 10_000n, m.fresh.decimals, freshLabel(m))} per whole ${m.old.symbol} (on time: ${fmt(m.rateWad, m.fresh.decimals, freshLabel(m))}), fixed when claims opened.`
+            : `Late claims pay ${config.lateRateText}.`}{" "}
+          The {penalty} penalty stays in the contract and burns with everything else; nobody can withdraw it.
         </li>
       </ul>
     </section>

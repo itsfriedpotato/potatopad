@@ -15,8 +15,8 @@
  * that only lasts inside one transaction.
  *
  * The LP half is valued by the manager's own exit (eth_call), which only runs at a block boundary. So "immediately before the sale"
- * is the end of the block before the sale's block, with one correction read from logs: a position the manager touched in the sale's
- * block before the sale (DecreaseLiquidity, Collect or an ERC-721 Transfer of the position) is credited 0 there. What is NOT seen
+ * is the end of the block before the sale's block, with one correction read from logs: a position the manager touched anywhere in the
+ * window before the sale (DecreaseLiquidity, Collect or an ERC-721 Transfer of the position) is credited 0 there. What is NOT seen
  * inside the sale's block: a price move from swaps before the sale, which changes how much KAIRO an untouched position holds; a
  * position minted or increased there (it can only raise a value, and the window takes the lowest). See M1_12_REPORT.md "Not proven".
  */
@@ -75,12 +75,16 @@ export interface ManagerLog {
   tokenId: bigint | null;
 }
 
-/** The positions the manager touched before the sale, in the sale's block: credited 0 immediately before the sale. */
-export function touchedBeforeSale(logs: readonly ManagerLog[], cut: SaleCut): Set<bigint> {
+/**
+ * The positions the manager touched inside the window before the sale (Tools audit round 1, L-1: anywhere in the window, not only in the
+ * sale's block): credited 0 immediately before the sale. LP is valued at two points only, so a position removed and re-added between them
+ * would otherwise keep its credit. `logs` are every manager log from the window's first block through the sale's block.
+ */
+export function touchedBeforeSale(logs: readonly ManagerLog[], cut: SaleCut, windowStart: bigint = cut.saleBlock): Set<bigint> {
   const out = new Set<bigint>();
   for (const l of logs) {
-    if (l.blockNumber !== cut.saleBlock) throw new ReplayError(`WINDOW: a manager log at block ${l.blockNumber} was given for the sale's block ${cut.saleBlock}`);
-    if (l.logIndex >= cut.firstLogIndex || l.kind === "other") continue;
+    if (l.blockNumber < windowStart || l.blockNumber > cut.saleBlock) throw new ReplayError(`WINDOW: a manager log at block ${l.blockNumber} is outside the window ${windowStart}..${cut.saleBlock}`);
+    if (!before(l, cut) || l.kind === "other") continue;
     if (l.tokenId === null) throw new ReplayError(`WINDOW: a ${l.kind} log at index ${l.logIndex} has no token id`);
     out.add(l.tokenId);
   }

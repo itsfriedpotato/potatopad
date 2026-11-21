@@ -91,6 +91,9 @@ async function main(): Promise<number> {
     withRetry(() => client.readContract({ address: q.newToken, abi: ERC20, functionName: "symbol", blockNumber })),
   ]);
   const old = (v: bigint) => `${formatUnits(v, oldDecimals)} ${oldSymbol}`;
+  // From the contract's own penalty, not a constant: 75% on Arc, where 2,500 bps is pinned.
+  const keep = 10_000 - q.latePenaltyBps;
+  const share = keep % 100 === 0 ? `${keep / 100}%` : `${(keep / 100).toFixed(2)}%`;
   const fresh = (v: bigint) => `${formatUnits(v, newDecimals)} ${newSymbol}`;
   if (values.rehearsal) console.log("REHEARSAL. NOT FOR SENDING.");
   if (chainId === 31337) console.log("CHAIN 31337. NOT FOR SENDING.");
@@ -99,7 +102,7 @@ async function main(): Promise<number> {
   console.log(`in        ${old(amount)}, sent to 0x000000000000000000000000000000000000dEaD by the claim`);
   console.log(`rate      ${q.rateWad} per 1e18 old on time (the same for every KAIRO held through the sale); late: ${q.lateRateWad} (${10_000 - q.latePenaltyBps} of 10,000)`);
   console.log(`draw      ${fresh(q.gross)} from the late reserve (${fresh(q.lateReserve)} left)`);
-  console.log(`payout    You will receive ${fresh(q.payout)}, 75% of the on-time rate. Fixed: no swap, no price, no slippage.`);
+  console.log(`payout    You will receive ${fresh(q.payout)}, ${share} of the on-time rate. Fixed: no swap, no price, no slippage.`);
   console.log(`penalty   ${fresh(q.penalty)} stays in the contract and burns at day 90`);
   console.log(`\nUntil burnAt ${q.burnAt}; after it the claim is refused and burnAll burns what is left.`);
 

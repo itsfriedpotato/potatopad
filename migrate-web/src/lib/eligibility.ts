@@ -15,6 +15,8 @@ import { plainText } from "./text";
 export const NO_CHECKPOINT_YET = "Late claims open after the team publishes the pre-sale balance check.";
 /** HH3: shown on the deposit page and in the warnings, from the announcement's own words. */
 export const KEEP_KAIRO_WARNING = "Keep your KAIRO in your snapshot wallet until the migration sale. Moving or selling it before then lowers what you can late-claim.";
+/** Tools audit round 1, L-5 (AR-15): what lowers an LP's quota. */
+export const KEEP_LP_WARNING = "If you hold KAIRO in a Uniswap V3 position: removing liquidity, collecting fees or moving the position between the withdrawal of deposits and the migration sale counts that position as 0 for late claims, and its KAIRO amount moves with the price.";
 
 /** Where checkpoint `index`'s proofs are published: beside the snapshot's proofs.json. */
 export function checkpointUrl(snapshotUrl: string, index: number): string {

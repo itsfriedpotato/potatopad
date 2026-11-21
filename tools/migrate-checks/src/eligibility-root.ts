@@ -32,7 +32,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { createPublicClient, decodeEventLog, getAddress, http, isAddress, parseAbi, type Address, type Hex, type PublicClient } from "viem";
-import { addEligibilityRootData, checkAddRootCall, checkCheckpointAgainstChain, checkCheckpointCoversSnapshot, checkNoQuotaRises, ELIGIBILITY_ABI, EligibilityRefused, lateLimitOf, lateTotalOf, parseCheckpoint, type Checkpoint } from "./eligibility.js";
+import { addEligibilityRootData, saleProblem, checkAddRootCall, checkCheckpointAgainstChain, checkCheckpointCoversSnapshot, checkNoQuotaRises, ELIGIBILITY_ABI, EligibilityRefused, lateLimitOf, lateTotalOf, parseCheckpoint, type Checkpoint } from "./eligibility.js";
 import { execThroughSafe, ForkFailed, startFork, stopFork } from "./fork-sim.js";
 import { safeMessage, withRetry } from "./lib.js";
 import { migrationProblem, migrationSummary } from "./migration-checks.js";
@@ -61,6 +61,8 @@ const MIGRATION = parseAbi([
   "function lateDeposited(address) view returns (uint256)",
   "event DepositsWithdrawn(address indexed to, uint256 amount)",
 ]);
+
+const SALE_VIEWS = parseAbi(["function owner() view returns (address)", "function sourcePool() view returns (address)", "function phase() view returns (uint8)"]);
 
 class SimFailed extends Error {}
 
@@ -132,16 +134,14 @@ async function main(): Promise<number> {
   // HH6: every checkpoint is built at the Safe's sale: the file's saleTx, first log index and block are the receipt's.
   if (checkpoint.saleTx !== (values["sale-tx"] as string).toLowerCase()) throw new EligibilityRefused("CHECKPOINT_BLOCK", `the file was built at sale ${checkpoint.saleTx}, and --sale-tx is ${values["sale-tx"]}`);
   const sale = await withRetry(() => client.getTransactionReceipt({ hash: values["sale-tx"] as Hex }));
-  if (sale.status !== "success") throw new EligibilityRefused("CHECKPOINT_BLOCK", `--sale-tx ${values["sale-tx"]} reverted`);
-  const withdrew = sale.logs.some((l) => {
-    if (getAddress(l.address) !== migration) return false;
-    try {
-      return decodeEventLog({ abi: MIGRATION, eventName: "DepositsWithdrawn", topics: l.topics as [Hex, ...Hex[]], data: l.data, strict: true }).args.to !== undefined;
-    } catch {
-      return false;
-    }
-  });
-  if (!withdrew) throw new EligibilityRefused("CHECKPOINT_BLOCK", `--sale-tx ${values["sale-tx"]} has no DepositsWithdrawn from the migration, so it isn't the Safe's sale`);
+  // Tools audit round 1, M-1: the same sale rule as the checkpoint tool, so the sell-floor fallback (withdrawn alone, earlier) passes too.
+  const [saleOwner, saleSourcePool, phaseBefore] = await Promise.all([
+    withRetry(() => client.readContract({ address: migration, abi: SALE_VIEWS, functionName: "owner", blockNumber: sale.blockNumber })),
+    withRetry(() => client.readContract({ address: migration, abi: SALE_VIEWS, functionName: "sourcePool", blockNumber: sale.blockNumber })),
+    withRetry(() => client.readContract({ address: migration, abi: SALE_VIEWS, functionName: "phase", blockNumber: sale.blockNumber - 1n })),
+  ]);
+  const notSale = saleProblem({ status: sale.status, logs: sale.logs.map((l) => ({ address: getAddress(l.address), topics: l.topics as Hex[] })) }, { migration, owner: getAddress(saleOwner), sourcePool: getAddress(saleSourcePool), oldToken: getAddress(oldToken), phaseBeforeSaleBlock: Number(phaseBefore) });
+  if (notSale) throw new EligibilityRefused("CHECKPOINT_BLOCK", `--sale-tx ${values["sale-tx"]} isn't the Safe's sale: ${notSale}`);
   if (sale.blockNumber !== checkpoint.checkpointBlock) throw new EligibilityRefused("CHECKPOINT_BLOCK", `the checkpoint must be at the sale's block ${sale.blockNumber}, and the file is at ${checkpoint.checkpointBlock}`);
   const firstLog = Math.min(...sale.logs.map((l) => l.logIndex));
   if (firstLog !== checkpoint.saleFirstLogIndex) throw new EligibilityRefused("CHECKPOINT_BLOCK", `the sale's first log is index ${firstLog}, and the file's replay stopped at ${checkpoint.saleFirstLogIndex}`);
@@ -152,6 +152,7 @@ async function main(): Promise<number> {
   let latestLate: bigint | null = null;
   for (const [i, p] of previous.entries()) {
     const [r, b, l] = await m<readonly [Hex, bigint, bigint]>("eligibilityRoots", [BigInt(i)]);
+    if (p.saleTx !== checkpoint.saleTx) throw new EligibilityRefused("CHECKPOINT_ROOT", `--previous number ${i} was built at sale ${p.saleTx}, and this checkpoint at ${checkpoint.saleTx}`);
     if (p.rootIndex !== BigInt(i) || BigInt(r) !== BigInt(p.root) || b !== p.checkpointBlock) throw new EligibilityRefused("CHECKPOINT_ROOT", `--previous number ${i} is root ${p.root} at index ${p.rootIndex}, and the chain's root ${i} is ${r}`);
     latestLate = l;
   }

@@ -3,8 +3,8 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { getAddress, keccak256, type Address, type Hex } from "viem";
-import { addEligibilityRootData, checkAddRootCall, checkCheckpointAgainstChain, checkCheckpointCoversSnapshot, checkNoQuotaRises, checkpointEntry, ELIGIBILITY_TAG, EligibilityRefused, eligibilityLeaf, eligibilityProofVerifies, eligibilityRootOf, lateAvailable, lateLimitOf, lateTotalOf, parseCheckpoint } from "./eligibility.js";
+import { getAddress, keccak256, toEventSelector, type Address, type Hex } from "viem";
+import { addEligibilityRootData, checkAddRootCall, checkCheckpointAgainstChain, checkCheckpointCoversSnapshot, checkNoQuotaRises, checkpointEntry, ELIGIBILITY_TAG, EligibilityRefused, eligibilityLeaf, eligibilityProofVerifies, eligibilityRootOf, lateAvailable, lateLimitOf, lateTotalOf, parseCheckpoint, saleProblem } from "./eligibility.js";
 import type { SafeTx } from "./safe-tx.js";
 
 const a = (n: number) => getAddress(`0x${n.toString(16).padStart(40, "0")}`);
@@ -180,4 +180,25 @@ test("HH6: no quota rises above the snapshot or an earlier root", () => {
   const lower = parseCheckpoint(file({}, 0n, ENTRIES.map((e) => (e.address === a(0xa3) ? { ...e, amount: 249n } : e))));
   assert.throws(() => checkNoQuotaRises(c, snap, [lower]), code("QUOTA_RISES"));
   assert.doesNotThrow(() => checkNoQuotaRises(lower, snap, [c]));
+});
+
+test("tools audit round 1, M-1: the sell-floor fallback's sale (withdrawn alone, earlier) is the Safe's sale; the old rule refused it", () => {
+  const SAFE = a(0x5afe);
+  const POOL = a(0x9001);
+  const word = (x: Address) => `0x${x.slice(2).toLowerCase().padStart(64, "0")}` as Hex;
+  const transfer = (from: Address, to: Address) => ({ address: TOKEN, topics: [toEventSelector("Transfer(address,address,uint256)"), word(from), word(to)] as Hex[] });
+  const withdrawn = { address: MIG, topics: [toEventSelector("DepositsWithdrawn(address,uint256)"), word(SAFE)] as Hex[] };
+  const facts = (phaseBeforeSaleBlock: number) => ({ migration: MIG, owner: SAFE, sourcePool: POOL, oldToken: TOKEN, phaseBeforeSaleBlock });
+  const fallback = { status: "success", logs: [transfer(SAFE, POOL)] };
+  // M1.12 before the fix: eligibility-root wanted DepositsWithdrawn inside the sale's own receipt, so this real sale was refused.
+  const oldRule = (r: typeof fallback) => r.logs.some((l) => getAddress(l.address) === MIG && l.topics[0] === toEventSelector("DepositsWithdrawn(address,uint256)"));
+  assert.equal(oldRule(fallback), false, "fail before: the old rule refuses the fallback sale");
+  assert.equal(saleProblem(fallback, facts(2)), null, "pass after: Withdrawn at the end of the block before, and the owner's KAIRO went to the pool");
+  // The bundled sale still passes; Open before it is right there, since it withdraws itself.
+  assert.equal(saleProblem({ status: "success", logs: [withdrawn, transfer(SAFE, POOL)] }, facts(1)), null);
+  // Not the sale: the withdraw alone (no sale), a transfer from someone else, a revert, or a sale while still Open with no withdraw in it.
+  assert.match(saleProblem({ status: "success", logs: [withdrawn] }, facts(1)) ?? "", /moves no/);
+  assert.match(saleProblem({ status: "success", logs: [transfer(a(0xbad), POOL)] }, facts(2)) ?? "", /moves no/);
+  assert.match(saleProblem({ status: "reverted", logs: [transfer(SAFE, POOL)] }, facts(2)) ?? "", /reverted/);
+  assert.match(saleProblem(fallback, facts(1)) ?? "", /weren't withdrawn/);
 });
