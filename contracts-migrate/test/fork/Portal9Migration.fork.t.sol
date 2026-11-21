@@ -28,11 +28,14 @@ interface IPool6909 {
     function balanceOf(address owner, uint256 id) external view returns (uint256);
 }
 
-/// @notice PRD v1.4 section 8's integration test: the whole migration on an Arc fork at the M1.1 pin. Real KAIRO, its real
-///         pool, the real router, Arc's real PoolManager and PositionManager, and the Portal 9 line deployed from the pinned
+/// @notice PRD v2.2's integration test: the whole migration on an Arc fork at the M1.8 pin, under HH5 and HH6. Real KAIRO, its
+///         real pool, the real router, Arc's real PoolManager and PositionManager, and the Portal 9 line deployed from the pinned
 ///         bytecode with a real launch and a real opening buy. USDC moves through the repo's measured shim, because Arc's
 ///         precompile can't run under forge. Depositors' balances are written with `deal`: the point is the size of the
 ///         sale, and no set of real holders can be made to deposit on a fork without knowing them all.
+///
+///         Every test here runs one forge block from withdrawDeposits to the checkpoint, so "the sale's block" is the block the
+///         Safe sells in, and a trade before or after the sale in it is exactly HH6's in-block case.
 contract Portal9MigrationForkTest is Portal9Line {
     address internal constant KAIRO = 0x3EAd4E80e9e5bC0e01682D7Ee74C4881b040D3EA;
     address internal constant KAIRO_POOL = 0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db;
@@ -42,17 +45,19 @@ contract Portal9MigrationForkTest is Portal9Line {
     /// fee: step 7 is the Safe's own transfer and exists only when feeBps > 0. test_fork_fullMigration_feeBps250 keeps the
     /// configured path proven.
     uint256 internal feeBps;
+    uint256 internal constant ALICE_SNAP = 700_000_000e18;
+    uint256 internal constant BOB_SNAP = 100_000_000e18;
+    uint256 internal constant CAROL_SNAP = 10_000_000e18;
     uint256 internal constant DAVE_SNAP = 5_000_000e18;
     uint256 internal constant ERIN_SNAP = 4_000_000e18;
-
-    uint256 internal constant ALICE_DEPOSIT = 700_000_000e18;
-    uint256 internal constant BOB_DEPOSIT = 100_000_000e18;
-    uint256 internal constant CAROL_SNAP = 10_000_000e18;
+    uint256 internal constant SNAP_TOTAL = ALICE_SNAP + BOB_SNAP + CAROL_SNAP + DAVE_SNAP + ERIN_SNAP;
 
     address internal alice = makeAddr("alice");
     address internal bob = makeAddr("bob");
+    /// HH5: carol holds through the sale and late-claims.
     address internal carol = makeAddr("carol");
-    /// HH3 (C1): dave sells everything before the sale and buys back after it; erin sells half and keeps half.
+    /// HH6: dave sells everything in the sale's block before the Safe's sale and buys back after it; erin sells half before the sale
+    /// and buys back after it too.
     address internal dave = makeAddr("dave");
     address internal erin = makeAddr("erin");
     address internal feeWallet = makeAddr("feeWallet");
@@ -62,10 +67,16 @@ contract Portal9MigrationForkTest is Portal9Line {
     MockWallet internal safe;
     ArgusMigration internal mig;
     bytes32[] internal leaves;
-    /// HH3: the one checkpoint, at the end of the block holding the Safe's sale (the runbook default).
-    address[] internal eAccounts;
+    address[5] internal all;
+    uint256[5] internal snapOf;
+    /// HH6: balances at the window start (withdrawDeposits, this block) and immediately before the Safe's sale.
+    uint256[5] internal atWindowStart;
+    uint256[5] internal beforeSale;
+    uint256[5] internal endOfSaleBlock;
+    /// The one checkpoint (runbook default), and its lateTotal.
     uint256[] internal eAmounts;
     bytes32[] internal eLeaves;
+    uint256 internal lateTotal;
     address internal token;
     address internal hook;
 
@@ -84,6 +95,8 @@ contract Portal9MigrationForkTest is Portal9Line {
         _useLiveLine();
         safe = new MockWallet();
         mig = new ArgusMigration(KAIRO, USDC, KAIRO_POOL, address(portal9), address(safe), 14 days, 90 days, 2_500, 30 days);
+        all = [alice, bob, carol, dave, erin];
+        snapOf = [ALICE_SNAP, BOB_SNAP, CAROL_SNAP, DAVE_SNAP, ERIN_SNAP];
     }
 
     function _skipUnlessForked() internal {
@@ -94,66 +107,45 @@ contract Portal9MigrationForkTest is Portal9Line {
         return MerkleHelper.proof(leaves, i);
     }
 
-    /// HH3: `who`'s leaf and proof in the checkpoint.
-    function _elig(address who) internal view returns (ArgusMigration.EligibilityProof[] memory e) {
+    /// `who`'s leaf and proof in the checkpoint.
+    function _elig(uint256 i) internal view returns (ArgusMigration.EligibilityProof[] memory e) {
         e = new ArgusMigration.EligibilityProof[](1);
-        for (uint256 i; i < eAccounts.length; i++) {
-            if (eAccounts[i] == who) {
-                e[0] = ArgusMigration.EligibilityProof({amount: eAmounts[i], proof: MerkleHelper.proof(eLeaves, i)});
-                return e;
-            }
-        }
-        revert("not in the checkpoint");
+        e[0] = ArgusMigration.EligibilityProof({amount: eAmounts[i], proof: MerkleHelper.proof(eLeaves, i)});
     }
 
-    /// HH3 runbook: after the sale's block, the Safe uploads a checkpoint of every snapshot account at the end of that block:
-    /// its KAIRO plus what it had deposited by then. Built here from live state, as tools/migrate-snapshot checkpoint does.
-    function _checkpointAtTheSale() internal {
-        uint64 saleBlock = uint64(block.number);
-        address[5] memory all = [alice, bob, carol, dave, erin];
-        bytes32 tag = mig.ELIGIBILITY_TAG();
-        for (uint256 i; i < all.length; i++) {
-            uint256 a = IERC20(KAIRO).balanceOf(all[i]) + mig.deposited(all[i]);
-            eAccounts.push(all[i]);
-            eAmounts.push(a);
-            eLeaves.push(MerkleHelper.eligibilityLeaf(tag, 0, all[i], a));
+    function _balances() internal view returns (uint256[5] memory b) {
+        for (uint256 i; i < 5; i++) {
+            b[i] = IERC20(KAIRO).balanceOf(all[i]);
         }
-        vm.roll(block.number + 1);
-        safe.exec(address(mig), abi.encodeCall(mig.addEligibilityRoot, (MerkleHelper.root(eLeaves), saleBlock)));
-        assertEq(mig.eligibilityRootCount(), 1);
     }
 
-    /// Open, deposit, withdraw. Alice and Bob deposit on time, Carol doesn't.
-    function _depositPhase() internal {
-        leaves.push(MerkleHelper.leaf(alice, ALICE_DEPOSIT));
-        leaves.push(MerkleHelper.leaf(bob, BOB_DEPOSIT));
-        leaves.push(MerkleHelper.leaf(carol, CAROL_SNAP));
-        leaves.push(MerkleHelper.leaf(dave, DAVE_SNAP));
-        leaves.push(MerkleHelper.leaf(erin, ERIN_SNAP));
-        deal(KAIRO, alice, ALICE_DEPOSIT);
-        deal(KAIRO, bob, BOB_DEPOSIT);
-        deal(KAIRO, carol, CAROL_SNAP);
-        deal(KAIRO, dave, DAVE_SNAP);
-        deal(KAIRO, erin, ERIN_SNAP);
-        assertEq(IERC20(KAIRO).balanceOf(alice), ALICE_DEPOSIT, "deal reached KAIRO's balance slot");
+    /// Open, deposit `onTime[i]` of each snapshot balance, withdraw. The window starts here (withdrawDeposits' block).
+    function _depositPhase(uint256[5] memory onTime) internal {
+        for (uint256 i; i < 5; i++) {
+            leaves.push(MerkleHelper.leaf(all[i], snapOf[i]));
+            deal(KAIRO, all[i], snapOf[i]);
+        }
+        assertEq(IERC20(KAIRO).balanceOf(alice), ALICE_SNAP, "deal reached KAIRO's balance slot");
         safe.exec(address(mig), abi.encodeCall(mig.openDeposits, (MerkleHelper.root(leaves), uint64(LIVE_BLOCK), "fork")));
-        vm.startPrank(alice);
-        IERC20(KAIRO).approve(address(mig), ALICE_DEPOSIT);
-        mig.deposit(ALICE_DEPOSIT, ALICE_DEPOSIT, _proof(0));
-        vm.stopPrank();
-        vm.startPrank(bob);
-        IERC20(KAIRO).approve(address(mig), BOB_DEPOSIT);
-        mig.deposit(BOB_DEPOSIT, BOB_DEPOSIT, _proof(1));
-        vm.stopPrank();
+        for (uint256 i; i < 5; i++) {
+            if (onTime[i] == 0) continue;
+            vm.startPrank(all[i]);
+            IERC20(KAIRO).approve(address(mig), onTime[i]);
+            mig.deposit(onTime[i], snapOf[i], _proof(i));
+            vm.stopPrank();
+        }
         vm.warp(mig.depositEnd());
         safe.exec(address(mig), abi.encodeCall(mig.withdrawDeposits, (address(safe))));
-        assertEq(IERC20(KAIRO).balanceOf(address(safe)), ALICE_DEPOSIT + BOB_DEPOSIT);
         assertEq(IERC20(KAIRO).balanceOf(address(mig)), 0);
+        atWindowStart = _balances();
     }
 
-    /// Runbook step 6, and step 7 only when feeBps > 0 (HH2): the Safe sells everything through the router, then the
-    /// checkpoint at the sale's block is uploaded (HH3).
-    function _sellAndTakeFee() internal returns (uint256 net) {
+    /// Runbook step 6 inside one block: dave dumps all and erin half before the Safe's sale (their trades precede it in the block),
+    /// the Safe sells everything, dave buys back after the sale. Then step 6a, the checkpoint by HH6's rule, and step 7 if feeBps > 0.
+    function _saleBlock() internal returns (uint256 net) {
+        _swap(dave, KAIRO, USDC, DAVE_SNAP);
+        _swap(erin, KAIRO, USDC, ERIN_SNAP / 2);
+        beforeSale = _balances();
         uint256 amount = IERC20(KAIRO).balanceOf(address(safe));
         safe.exec(KAIRO, abi.encodeCall(IERC20.approve, (SWAP_ROUTER, amount)));
         bytes memory out = safe.exec(
@@ -166,12 +158,41 @@ contract Portal9MigrationForkTest is Portal9Line {
         uint256 recovered = abi.decode(out, (uint256));
         console2.log("USDC recovered from the real pool", recovered);
         assertEq(IERC20(KAIRO).balanceOf(address(safe)), 0);
-        assertEq(IERC20(USDC).balanceOf(address(safe)), recovered);
+        // After the sale, same block: dave buys back with everything his dump got him, at the crashed price.
+        uint256 daveBack = _swap(dave, USDC, KAIRO, IERC20(USDC).balanceOf(dave));
+        console2.log("dave bought back after the sale, KAIRO", daveBack);
+        assertGt(daveBack, DAVE_SNAP, "the sale crashed the price: dave holds more KAIRO than he dumped");
+        _swap(erin, USDC, KAIRO, IERC20(USDC).balanceOf(erin));
+        endOfSaleBlock = _balances();
         _checkpointAtTheSale();
         uint256 fee = recovered * feeBps / 10_000;
         if (fee != 0) safe.exec(USDC, abi.encodeCall(IERC20.transfer, (feeWallet, fee)));
         net = recovered - fee;
         assertEq(IERC20(USDC).balanceOf(address(safe)), net, feeBps == 0 ? "fee 0: all of the sale goes to the launch" : "less the fee");
+    }
+
+    /// HH6, as tools/migrate-snapshot checkpoint computes it: the lowest wallet balance from the window start to the sale (here the
+    /// two points, since this test knows every transfer in its window), plus the on-time deposit, capped at the snapshot amount.
+    /// HH5: lateTotal = the sum of max(0, amount - deposited).
+    function _checkpointAtTheSale() internal {
+        uint64 saleBlock = uint64(block.number);
+        bytes32 tag = mig.ELIGIBILITY_TAG();
+        for (uint256 i; i < 5; i++) {
+            uint256 low = atWindowStart[i] < beforeSale[i] ? atWindowStart[i] : beforeSale[i];
+            uint256 a = low + mig.deposited(all[i]);
+            if (a > snapOf[i]) a = snapOf[i];
+            eAmounts.push(a);
+            eLeaves.push(MerkleHelper.eligibilityLeaf(tag, 0, all[i], a));
+            lateTotal += a - mig.deposited(all[i]);
+        }
+        // The M1.11 rule (end of the sale's block) would have given dave his whole snapshot back.
+        assertGe(endOfSaleBlock[3], DAVE_SNAP, "the end-of-block rule would credit dave in full");
+        assertEq(eAmounts[3], 0, "HH6: dave held nothing between the window start and the sale");
+        assertEq(eAmounts[4], ERIN_SNAP / 2, "HH6: erin held half");
+        assertEq(eAmounts[2], CAROL_SNAP, "carol held through it");
+        vm.roll(block.number + 1);
+        safe.exec(address(mig), abi.encodeCall(mig.addEligibilityRoot, (MerkleHelper.root(eLeaves), saleBlock, lateTotal)));
+        assertEq(mig.latestLateTotal(), lateTotal);
     }
 
     /// A holder's own sale of KAIRO for USDC on the real pool, or the reverse.
@@ -185,9 +206,9 @@ contract Portal9MigrationForkTest is Portal9Line {
     }
 
     /// Runbook step 8 (Y3, Y4): one launch, with all remaining USDC as the opening buy, delivered to the Safe.
-    function _launch(uint256 net, bool tokenBelowUsdc) internal {
+    function _launch(uint256 net, bool tokenBelowUsdc, uint256 minOut) internal {
         (, uint256 seed,,,) = portal9.previewTerms(USDC, 100, 100, [uint16(10_000), 0, 0, 0]);
-        LaunchParams memory p = _launchParams(address(safe), team, net - seed, 900_000_000e18, tokenBelowUsdc);
+        LaunchParams memory p = _launchParams(address(safe), team, net - seed, minOut, tokenBelowUsdc);
         safe.exec(USDC, abi.encodeCall(IERC20.approve, (address(portal9), net)));
         uint256 gasBefore = gasleft();
         bytes memory out = safe.exec(address(portal9), abi.encodeCall(portal9.launch, (p)));
@@ -197,105 +218,133 @@ contract Portal9MigrationForkTest is Portal9Line {
         assertEq(token < USDC, tokenBelowUsdc);
         assertEq(IERC20(USDC).balanceOf(address(safe)), 0, "Y4: no leftover USDC");
         hook = portal9.launches(token).hook;
-
         uint256 got = IERC20(token).balanceOf(address(safe));
         console2.log("opening buy, new tokens", got);
         console2.log("opening buy, bps of supply", got * 10_000 / 1e27);
-        // Uncapped (AF-100): the share follows the USDC the sale recovered, so it moves with the pool. About 95% at M1.1's block
-        // 29,194,401; 92.37% on the live line at LIVE_BLOCK 31,489,000 (M1.8). The floor is the launch's own minTokensOut.
-        assertGe(got, 900_000_000e18, "the opening buy took over 90% of supply, uncapped (AF-100)");
-
-        // Y3: well past the bond, and the opening buy did not latch it.
+        assertGe(got, minOut);
         (, int24 tick) = _slot0(portal9.launches(token).poolId);
         (int24 bondTick,) = IPortal9Hook(hook).bondTickLive();
         assertTrue(USDC < token ? tick <= bondTick : tick >= bondTick, "the opening buy crossed the bond level");
         assertFalse(IPortal9Hook(hook).bonded(), "Y3: the opening buy never latches the bond");
     }
 
-    /// Runbook step 9: every new token the Safe holds, and the rate from that.
-    function _depositNewToken() internal returns (uint256 amount, uint256 rate) {
-        amount = IERC20(token).balanceOf(address(safe));
-        rate = amount * 1e18 / mig.totalDeposited();
-        safe.exec(token, abi.encodeCall(IERC20.approve, (address(mig), amount)));
-        safe.exec(address(mig), abi.encodeCall(mig.depositNewToken, (token, amount, rate)));
+    /// Runbook step 9 under HH5: every new token the Safe holds, at rate floor(C * 1e18 / (D + L)).
+    function _depositNewToken() internal returns (uint256 c, uint256 rate) {
+        c = IERC20(token).balanceOf(address(safe));
+        rate = c * 1e18 / (mig.totalDeposited() + lateTotal);
+        safe.exec(token, abi.encodeCall(IERC20.approve, (address(mig), c)));
+        safe.exec(address(mig), abi.encodeCall(mig.depositNewToken, (token, c, rate)));
+        assertEq(mig.rateWad(), rate);
         assertEq(mig.outstanding(), mig.totalDeposited() * rate / 1e18);
+        assertEq(mig.lateReserve(), lateTotal * rate / 1e18);
         assertEq(IERC20(token).balanceOf(address(safe)), 0);
-        assertEq(IERC20(token).balanceOf(address(mig)), amount);
-        (,,,, address storedHook) = mig.newTokenPoolKey();
-        assertEq(storedHook, hook);
+        assertEq(IERC20(token).balanceOf(address(mig)), c);
     }
 
-    uint256 internal depositedAmount;
+    uint256 internal c_;
     uint256 internal rate_;
 
-    function _fullMigration(bool tokenBelowUsdc) internal {
-        _depositPhase();
-        _launch(_sellAndTakeFee(), tokenBelowUsdc);
-        (depositedAmount, rate_) = _depositNewToken();
+    /// The whole migration at one turnout: alice and bob deposit `aliceIn` and `bobIn`; carol, dave and erin don't.
+    function _fullMigration(bool tokenBelowUsdc, uint256 aliceIn, uint256 bobIn, uint256 minOut) internal {
+        _depositPhase([aliceIn, bobIn, 0, 0, 0]);
+        uint256 turnoutBps = (aliceIn + bobIn) * 10_000 / SNAP_TOTAL;
+        console2.log("turnout, bps of the snapshot", turnoutBps);
+        _launch(_saleBlock(), tokenBelowUsdc, minOut);
+        (c_, rate_) = _depositNewToken();
+        console2.log("rate, new per old (1e18)", rate_);
+        console2.log("D", mig.totalDeposited());
+        console2.log("L", lateTotal);
 
-        // The 3-second surcharge is long over (Y6), and this is a later block.
         vm.warp(block.timestamp + 1 hours);
         vm.roll(block.number + 7_200);
-        assertEq(IPortal9Hook(hook).currentSurchargeBps(carol, true), 0);
 
-        // Claim: Alice claims, Bob never does (AR-6).
+        // On time: alice claims, bob never does (AR-6).
         vm.prank(alice);
         mig.claim();
-        assertEq(IERC20(token).balanceOf(alice), ALICE_DEPOSIT * rate_ / 1e18);
+        assertEq(IERC20(token).balanceOf(alice), aliceIn * rate_ / 1e18);
 
-        uint256 penalty = _lateClaimThroughTheRealPools();
-        _burnAtDay90(penalty);
+        _honestLateClaim();
+        _cappedAttackers();
+        _burnAtDay90(aliceIn, bobIn);
     }
 
-    function _lateClaimThroughTheRealPools() internal returns (uint256 penalty) {
-        uint256 escrowBefore = IPool6909(PM).balanceOf(IPortal9Hook(hook).escrow(), uint256(uint160(USDC)));
-        uint256 poolKairoBefore = IERC20(KAIRO).balanceOf(KAIRO_POOL);
-        uint256 poolUsdcBefore = IERC20(USDC).balanceOf(KAIRO_POOL);
-        uint256 migBefore = IERC20(token).balanceOf(address(mig));
+    /// carol held through the sale: paid exactly 75% of the on-time rate, from the reserve, touching no pool.
+    function _honestLateClaim() internal {
+        uint256 poolKairo = IERC20(KAIRO).balanceOf(KAIRO_POOL);
+        uint256 poolUsdc = IERC20(USDC).balanceOf(KAIRO_POOL);
+        uint256 deadKairo = IERC20(KAIRO).balanceOf(DEAD);
+        uint256 reserve = mig.lateReserve();
+        uint256 outstanding = mig.outstanding();
         vm.startPrank(carol);
         IERC20(KAIRO).approve(address(mig), CAROL_SNAP);
         uint256 gasBefore = gasleft();
-        mig.lateDepositAndClaim(CAROL_SNAP, CAROL_SNAP, _proof(2), _elig(carol), 1, 1, block.timestamp);
-        console2.log("lateDepositAndClaim gas, real pools", gasBefore - gasleft());
+        mig.lateDepositAndClaim(CAROL_SNAP, CAROL_SNAP, _proof(2), _elig(2));
+        console2.log("lateDepositAndClaim gas", gasBefore - gasleft());
         vm.stopPrank();
-
-        uint256 usdcMid = poolUsdcBefore - IERC20(USDC).balanceOf(KAIRO_POOL);
-        uint256 payout = IERC20(token).balanceOf(carol);
-        penalty = IERC20(token).balanceOf(address(mig)) - migBefore;
+        uint256 gross = CAROL_SNAP * rate_ / 1e18;
+        uint256 payout = gross * 7_500 / 10_000;
         console2.log("late: KAIRO in", CAROL_SNAP);
-        console2.log("late: USDC mid", usdcMid);
-        console2.log("late: new gross", payout + penalty);
         console2.log("late: payout", payout);
-        console2.log("late: penalty", penalty);
-        assertGt(usdcMid, 0);
-        assertEq(IERC20(KAIRO).balanceOf(KAIRO_POOL), poolKairoBefore + CAROL_SNAP, "R-7 sold all of it into sourcePool");
-        assertEq(IERC20(KAIRO).balanceOf(address(mig)), 0, "invariant 8");
-        assertEq(IERC20(USDC).balanceOf(address(mig)), 0, "invariant 8");
-        assertEq(payout, (payout + penalty) * 7_500 / 10_000, "75% floor");
-        assertEq(mig.totalPenaltyHeld(), penalty);
-        assertGt(penalty, 0);
-        assertEq(mig.lateDeposited(carol), CAROL_SNAP);
-        // The buy paid the launch's tax, in the quote, booked to the escrow (R-HOOK-3), on the input.
-        uint256 tax = (usdcMid * 100 + 9_999) / 10_000;
-        uint256 toEscrow = IPool6909(PM).balanceOf(IPortal9Hook(hook).escrow(), uint256(uint160(USDC))) - escrowBefore;
-        assertEq(toEscrow, tax, "ceil(gross * 1%), the hook's own formula, all to the escrow with the dividends lane at 0");
-        // A public swap may latch the bond, and this one does: its opening tick is past the level the opening buy left it at.
-        assertTrue(IPortal9Hook(hook).bonded(), "the first public-class swap past the bond latches it");
-        assertGe(IERC20(token).balanceOf(address(mig)), mig.outstanding() + mig.totalPenaltyHeld(), "invariant 7");
+        console2.log("late: penalty", gross - payout);
+        assertEq(IERC20(token).balanceOf(carol), payout, "exactly 75% of the on-time rate");
+        assertEq(mig.totalPenaltyHeld(), gross - payout);
+        assertEq(mig.lateReserve(), reserve - gross);
+        assertEq(mig.outstanding(), outstanding, "on-time untouched");
+        assertEq(IERC20(KAIRO).balanceOf(DEAD), deadKairo + CAROL_SNAP, "carol's KAIRO went to dEaD");
+        assertEq(IERC20(KAIRO).balanceOf(KAIRO_POOL), poolKairo, "no swap: the KAIRO pool is untouched");
+        assertEq(IERC20(USDC).balanceOf(KAIRO_POOL), poolUsdc);
+        assertEq(IERC20(KAIRO).balanceOf(address(mig)), 0);
+        assertEq(IERC20(USDC).balanceOf(address(mig)), 0);
+        assertFalse(IPortal9Hook(hook).bonded(), "no late claim trades on the new pool any more");
     }
 
-    /// Day 90: the penalty and Bob's unclaimed entitlement are burned, by anyone.
-    function _burnAtDay90(uint256 penalty) internal {
+    /// dave (dumped in the sale's block before the sale, bought back after) is held to 0; erin to the half she kept.
+    function _cappedAttackers() internal {
+        (uint256 limit,, uint256 available) = mig.lateClaimLimit(dave, DAVE_SNAP, _proof(3), _elig(3));
+        assertEq(limit, 0);
+        assertEq(available, 0);
+        ArgusMigration.EligibilityProof[] memory ed = _elig(3);
+        bytes32[] memory pd = _proof(3);
+        vm.startPrank(dave);
+        IERC20(KAIRO).approve(address(mig), DAVE_SNAP);
+        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.ExceedsEligibleBalance.selector, 0, 0, DAVE_SNAP));
+        mig.lateDepositAndClaim(DAVE_SNAP, DAVE_SNAP, pd, ed);
+        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.ExceedsEligibleBalance.selector, 0, 0, 1));
+        mig.lateDepositAndClaim(1, DAVE_SNAP, pd, ed);
+        vm.stopPrank();
+
+        uint256 erinKept = ERIN_SNAP / 2;
+        ArgusMigration.EligibilityProof[] memory ee = _elig(4);
+        bytes32[] memory pe = _proof(4);
+        vm.startPrank(erin);
+        IERC20(KAIRO).approve(address(mig), ERIN_SNAP);
+        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.ExceedsEligibleBalance.selector, erinKept, 0, erinKept + 1));
+        mig.lateDepositAndClaim(erinKept + 1, ERIN_SNAP, pe, ee);
+        mig.lateDepositAndClaim(erinKept, ERIN_SNAP, pe, ee);
+        vm.stopPrank();
+        assertEq(IERC20(token).balanceOf(erin), (erinKept * rate_ / 1e18) * 7_500 / 10_000);
+    }
+
+    /// Day 90: bob's unclaimed entitlement, the unclaimed reserve (alice's and dave's unused quota), the penalties and the dust are
+    /// burned, by anyone. Every new token reconciles to the raw unit: C = claimed + paid late + burned.
+    function _burnAtDay90(uint256 aliceIn, uint256 bobIn) internal {
         vm.warp(mig.burnAt());
-        uint256 deadBefore = IERC20(token).balanceOf(DEAD);
         uint256 left = IERC20(token).balanceOf(address(mig));
-        assertEq(left, depositedAmount - ALICE_DEPOSIT * rate_ / 1e18 + penalty);
+        uint256 dust = c_ - mig.totalDeposited() * rate_ / 1e18 - lateTotal * rate_ / 1e18;
+        uint256 onTimeLeft = mig.totalDeposited() * rate_ / 1e18 - aliceIn * rate_ / 1e18;
+        assertGe(onTimeLeft, bobIn * rate_ / 1e18, "bob's entitlement is still there");
+        assertEq(left, onTimeLeft + mig.lateReserve() + mig.totalPenaltyHeld() + dust);
+        uint256 deadBefore = IERC20(token).balanceOf(DEAD);
         console2.log("burned at day 90, new tokens", left);
-        console2.log("of which penalty", penalty);
+        console2.log("of which unclaimed reserve", mig.lateReserve());
+        console2.log("of which penalties", mig.totalPenaltyHeld());
+        console2.log("of which dust", dust);
         mig.burnAll();
-        assertEq(IERC20(token).balanceOf(DEAD), deadBefore + left, "the penalty and everything else, to dEaD");
-        assertEq(IERC20(token).balanceOf(address(mig)), 0, "invariant 9");
-        assertEq(IERC20(KAIRO).balanceOf(address(mig)), 0, "invariant 9");
+        assertEq(IERC20(token).balanceOf(DEAD), deadBefore + left);
+        assertEq(mig.totalClaimed() + mig.totalLatePaid() + left, c_, "every new token: claimed, paid late or burned");
+        assertEq(IERC20(token).balanceOf(address(mig)), 0);
+        assertEq(IERC20(KAIRO).balanceOf(address(mig)), 0);
+        assertEq(mig.lateReserve(), 0);
         assertEq(mig.totalPenaltyHeld(), 0);
         assertEq(uint8(mig.phase()), uint8(ArgusMigration.Phase.Burned));
         assertEq(IERC20(token).balanceOf(address(safe)), 0, "the Safe kept none of it");
@@ -303,126 +352,38 @@ contract Portal9MigrationForkTest is Portal9Line {
 
     function test_fork_fullMigration_usdcIsCurrency0() public {
         _skipUnlessForked();
-        _fullMigration(false);
+        _fullMigration(false, ALICE_SNAP, BOB_SNAP, 1);
     }
 
     function test_fork_fullMigration_usdcIsCurrency1() public {
         _skipUnlessForked();
-        _fullMigration(true);
+        _fullMigration(true, ALICE_SNAP, BOB_SNAP, 1);
+    }
+
+    /// HH5 at about 50% and 10% turnout: the same rate for every KAIRO held through the sale, 75% of it for late claims.
+    function test_fork_HH5_turnout50() public {
+        _skipUnlessForked();
+        _fullMigration(false, ALICE_SNAP / 2 + 10_000_000e18, BOB_SNAP / 2, 1);
+    }
+
+    function test_fork_HH5_turnout10() public {
+        _skipUnlessForked();
+        _fullMigration(false, ALICE_SNAP / 10, BOB_SNAP / 10, 1);
     }
 
     /// HH2: the configured path still works: a 2.5% fee leaves the Safe at step 7 and the launch takes the rest.
     function test_fork_fullMigration_feeBps250() public {
         _skipUnlessForked();
         feeBps = 250;
-        _fullMigration(false);
+        _fullMigration(false, ALICE_SNAP, BOB_SNAP, 1);
         assertGt(IERC20(USDC).balanceOf(feeWallet), 0, "step 7 ran");
     }
 
-    /// HH3 (C1), Review 10's attack on the real pools. dave sells all of his KAIRO before the sale and erin half of hers; the
-    /// sale runs and crashes the price; both buy back cheap after the launch. Each late claim is held to what it still held at
-    /// the end of the sale's block: dave 0, erin half. carol held through the sale and late-claims her whole snapshot balance.
-    function test_fork_C1_dumpBeforeTheSale_buyBackAfter_isCappedByTheCheckpoint() public {
-        _skipUnlessForked();
-        uint256 erinKept = ERIN_SNAP / 2;
-        // The dumps happen after the snapshot, before the Safe's sale: they are what the snapshot can't see.
-        _depositPhaseWithDumps(erinKept);
-        _launch(_sellAndTakeFee(), false);
-        _depositNewToken();
-        vm.warp(block.timestamp + 1 hours);
-        vm.roll(block.number + 7_200);
-        assertEq(eAmounts[3], 0, "dave held nothing at the sale");
-        assertEq(eAmounts[4], erinKept, "erin held half");
-        assertEq(eAmounts[2], CAROL_SNAP, "carol held through it");
-        assertEq(eAmounts[0], ALICE_DEPOSIT, "alice's deposit counts in her checkpoint amount");
-
-        // Both buy back after the sale crashed KAIRO, more than they sold.
-        uint256 daveBack = _swap(dave, USDC, KAIRO, IERC20(USDC).balanceOf(dave));
-        uint256 erinBack = _swap(erin, USDC, KAIRO, IERC20(USDC).balanceOf(erin));
-        console2.log("dave bought back, KAIRO", daveBack);
-        console2.log("erin bought back, KAIRO", erinBack);
-        assertGt(daveBack, DAVE_SNAP, "the sale crashed the price: the old snapshot balance alone would have paid him more");
-
-        ArgusMigration.EligibilityProof[] memory ed = _elig(dave);
-        bytes32[] memory pd = _proof(3);
-        (uint256 limit,, uint256 available) = mig.lateClaimLimit(dave, DAVE_SNAP, pd, ed);
-        assertEq(limit, 0);
-        assertEq(available, 0);
-        vm.startPrank(dave);
-        IERC20(KAIRO).approve(address(mig), DAVE_SNAP);
-        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.ExceedsEligibleBalance.selector, 0, 0, DAVE_SNAP));
-        mig.lateDepositAndClaim(DAVE_SNAP, DAVE_SNAP, pd, ed, 1, 1, block.timestamp);
-        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.ExceedsEligibleBalance.selector, 0, 0, 1));
-        mig.lateDepositAndClaim(1, DAVE_SNAP, pd, ed, 0, 0, block.timestamp);
-        vm.stopPrank();
-
-        ArgusMigration.EligibilityProof[] memory ee = _elig(erin);
-        bytes32[] memory pe = _proof(4);
-        vm.startPrank(erin);
-        IERC20(KAIRO).approve(address(mig), ERIN_SNAP);
-        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.ExceedsEligibleBalance.selector, erinKept, 0, erinKept + 1));
-        mig.lateDepositAndClaim(erinKept + 1, ERIN_SNAP, pe, ee, 1, 1, block.timestamp);
-        mig.lateDepositAndClaim(erinKept, ERIN_SNAP, pe, ee, 1, 1, block.timestamp);
-        vm.stopPrank();
-        assertEq(mig.lateDeposited(erin), erinKept);
-
-        // The honest holder: unaffected.
-        ArgusMigration.EligibilityProof[] memory ec = _elig(carol);
-        vm.startPrank(carol);
-        IERC20(KAIRO).approve(address(mig), CAROL_SNAP);
-        mig.lateDepositAndClaim(CAROL_SNAP, CAROL_SNAP, _proof(2), ec, 1, 1, block.timestamp);
-        vm.stopPrank();
-        assertEq(mig.lateDeposited(carol), CAROL_SNAP);
-        assertGt(IERC20(token).balanceOf(carol), 0);
-    }
-
-    function _depositPhaseWithDumps(uint256 erinKept) internal {
-        // After the snapshot and withdrawDeposits, before the Safe's sale, in the same block: what the snapshot can't see.
-        _depositPhase();
-        _swap(dave, KAIRO, USDC, DAVE_SNAP);
-        _swap(erin, KAIRO, USDC, ERIN_SNAP - erinKept);
-    }
-
-    /// R-7's bounds against the real pools, each one base unit past the truth. The USDC shim's vm.deal isn't journaled, so
-    /// each refusal is wrapped in a state snapshot rather than trusted to unwind.
-    function test_fork_lateClaim_minOutsBindOnTheRealPools() public {
-        _skipUnlessForked();
-        _depositPhase();
-        _launch(_sellAndTakeFee(), false);
-        _depositNewToken();
-        vm.warp(block.timestamp + 1 hours);
-        vm.roll(block.number + 7_200);
-        vm.startPrank(carol);
-        IERC20(KAIRO).approve(address(mig), CAROL_SNAP);
-        bytes32[] memory p = _proof(2);
-        ArgusMigration.EligibilityProof[] memory e = _elig(carol);
-
-        uint256 snap = vm.snapshotState();
-        uint256 poolUsdc = IERC20(USDC).balanceOf(KAIRO_POOL);
-        mig.lateDepositAndClaim(CAROL_SNAP, CAROL_SNAP, p, e, 1, 1, block.timestamp);
-        uint256 usdcMid = poolUsdc - IERC20(USDC).balanceOf(KAIRO_POOL);
-        uint256 payout = IERC20(token).balanceOf(carol);
-        vm.revertToState(snap);
-
-        snap = vm.snapshotState();
-        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.UsdcOutTooLow.selector, usdcMid, usdcMid + 1));
-        mig.lateDepositAndClaim(CAROL_SNAP, CAROL_SNAP, p, e, usdcMid + 1, 1, block.timestamp);
-        vm.revertToState(snap);
-
-        snap = vm.snapshotState();
-        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.NewOutTooLow.selector, payout, payout + 1));
-        mig.lateDepositAndClaim(CAROL_SNAP, CAROL_SNAP, p, e, 1, payout + 1, block.timestamp);
-        vm.revertToState(snap);
-
-        mig.lateDepositAndClaim(CAROL_SNAP, CAROL_SNAP, p, e, usdcMid, payout, block.timestamp);
-        vm.stopPrank();
-        assertEq(IERC20(token).balanceOf(carol), payout, "exactly the bound");
-    }
-
-    /// R-5 against the real Portal: a real token that was never launched is refused, and the launch's own record passes.
+    /// R-5 against the real Portal: a real token that was never launched is refused.
     function test_fork_R5_realPortalRefusesATokenItNeverLaunched() public {
         _skipUnlessForked();
-        _depositPhase();
+        _depositPhase([ALICE_SNAP, BOB_SNAP, 0, 0, 0]);
+        _saleBlock();
         MockERC20 stranger = new MockERC20(18, 0);
         stranger.mint(address(safe), 1e27);
         safe.exec(address(stranger), abi.encodeCall(IERC20.approve, (address(mig), 1e27)));
@@ -433,51 +394,30 @@ contract Portal9MigrationForkTest is Portal9Line {
     /// The key R-5 derives is the key the pool really has: its id is what the Portal recorded and the manager has a live pool.
     function test_fork_R5_derivedKeyIsTheRealPool() public {
         _skipUnlessForked();
-        _depositPhase();
-        _launch(_sellAndTakeFee(), false);
+        _depositPhase([ALICE_SNAP, BOB_SNAP, 0, 0, 0]);
+        _launch(_saleBlock(), false, 1);
         _depositNewToken();
-        (address c0, address c1, uint24 fee, int24 spacing, address hooks) = mig.newTokenPoolKey();
         Portal9LaunchRecord memory r = portal9.launches(token);
-        assertEq(keccak256(abi.encode(c0, c1, fee, spacing, hooks)), r.poolId);
+        (address c0, address c1) = USDC < token ? (USDC, token) : (token, USDC);
+        assertEq(keccak256(abi.encode(V4PoolKey(c0, c1, 0x800000, 200, r.hook))), r.poolId);
         (uint160 sqrtPriceX96,) = _slot0(r.poolId);
         assertGt(sqrtPriceX96, 0, "the PoolManager knows this pool");
         assertGt(_liquidity(r.poolId), 0);
-        assertEq(mig.poolManager(), PM);
     }
 
-    /// Audit round 1, L-2, accepted and pinned here. Nothing stops a late claim inside the launch's 3-second surcharge window.
-    /// There it pays far less than the penalty alone explains, and the claimer's own minNewOut is the only protection. The
-    /// runbook's order makes this hard to reach: the Safe would have to deposit within 3 seconds of launching.
-    function test_fork_L2_surchargeWindow_onlyMinNewOutProtects() public {
+    /// Audit round 1, L-2, closed by HH5: a late claim inside the launch's 3-second surcharge window pays exactly what it pays after
+    /// it. M1.11's late claim bought on the new pool and paid the surcharge; HH5's pays the fixed rate.
+    function test_fork_HH5_surchargeWindow_changesNothing() public {
         _skipUnlessForked();
-        _depositPhase();
-        _launch(_sellAndTakeFee(), false);
-        _depositNewToken();
+        _depositPhase([ALICE_SNAP, BOB_SNAP, 0, 0, 0]);
+        _launch(_saleBlock(), false, 1);
+        (, rate_) = _depositNewToken();
         assertGt(IPortal9Hook(hook).currentSurchargeBps(carol, true), 0, "the window is live");
         vm.startPrank(carol);
         IERC20(KAIRO).approve(address(mig), CAROL_SNAP);
-        bytes32[] memory p = _proof(2);
-        ArgusMigration.EligibilityProof[] memory e = _elig(carol);
-
-        uint256 snap = vm.snapshotState();
-        mig.lateDepositAndClaim(CAROL_SNAP, CAROL_SNAP, p, e, 1, 1, block.timestamp);
-        uint256 inWindow = IERC20(token).balanceOf(carol);
-        vm.revertToState(snap);
-
-        snap = vm.snapshotState();
-        vm.warp(block.timestamp + 3);
-        vm.roll(block.number + 6);
-        mig.lateDepositAndClaim(CAROL_SNAP, CAROL_SNAP, p, e, 1, 1, block.timestamp);
-        uint256 afterWindow = IERC20(token).balanceOf(carol);
-        vm.revertToState(snap);
-        console2.log("payout inside the window", inWindow);
-        console2.log("payout after the window", afterWindow);
-        assertLt(inWindow, afterWindow / 2, "the surcharge costs far more than the penalty");
-
-        // A minimum quoted for after the window refuses the same claim inside it.
-        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.NewOutTooLow.selector, inWindow, afterWindow));
-        mig.lateDepositAndClaim(CAROL_SNAP, CAROL_SNAP, p, e, 1, afterWindow, block.timestamp);
+        mig.lateDepositAndClaim(CAROL_SNAP, CAROL_SNAP, _proof(2), _elig(2));
         vm.stopPrank();
+        assertEq(IERC20(token).balanceOf(carol), (CAROL_SNAP * rate_ / 1e18) * 7_500 / 10_000);
     }
 
     /// Audit round 1, L-1, accepted and pinned here. R-5 proves "a Portal 9 launch quoted in USDC", as the PRD asks, and not
@@ -485,7 +425,8 @@ contract Portal9MigrationForkTest is Portal9Line {
     /// move to Claiming can't be undone. Checking the address against the launch is a runbook step.
     function test_fork_L1_strangersLaunchPassesR5() public {
         _skipUnlessForked();
-        _depositPhase();
+        _depositPhase([ALICE_SNAP, BOB_SNAP, 0, 0, 0]);
+        _saleBlock();
         address stranger = makeAddr("stranger");
         LaunchParams memory q;
         q.name = "Kairo Reborn";
@@ -512,7 +453,7 @@ contract Portal9MigrationForkTest is Portal9Line {
         vm.stopPrank();
 
         safe.exec(fake, abi.encodeCall(IERC20.approve, (address(mig), got)));
-        safe.exec(address(mig), abi.encodeCall(mig.depositNewToken, (fake, got, got * 1e18 / mig.totalDeposited())));
+        safe.exec(address(mig), abi.encodeCall(mig.depositNewToken, (fake, got, got * 1e18 / (mig.totalDeposited() + lateTotal))));
         assertEq(mig.newToken(), fake);
         assertEq(IPortal9Hook(portal9.launches(fake).hook).buyTaxBps(), 1_000);
     }

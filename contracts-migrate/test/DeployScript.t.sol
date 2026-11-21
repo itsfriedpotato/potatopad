@@ -3,7 +3,7 @@ pragma solidity 0.8.26;
 
 import {Test} from "forge-std/Test.sol";
 import {DeployArgusMigration} from "../script/DeployArgusMigration.s.sol";
-import {ArgusMigration} from "../src/ArgusMigration.sol";
+import {ArgusMigration, IArgusPortal9} from "../src/ArgusMigration.sol";
 import {MockERC20} from "./mocks/MockERC20.sol";
 import {MockWallet} from "./mocks/MockWallet.sol";
 import {MockSourcePool, MockPoolManager, MockPortal, MockLineControl} from "./mocks/MockSwapVenues.sol";
@@ -160,7 +160,7 @@ contract DeployScriptTest is Test {
         assertEq(address(m.quoteToken()), address(usdc));
         assertEq(m.sourcePool(), address(pool));
         assertEq(m.portal(), address(portal));
-        assertEq(m.poolManager(), portal.poolManager());
+        assertEq(IArgusPortal9(m.portal()).poolManager(), portal.poolManager());
         assertEq(m.owner(), safe);
         assertEq(m.depositDuration(), 86411);
         assertEq(m.claimDuration(), 2592022);
@@ -245,7 +245,7 @@ contract DeployScriptTest is Test {
         vm.setEnv("MIGRATE_OWNER_SAFE", vm.toString(LIVE_SAFE));
         ArgusMigration m = script.run();
         assertEq(m.portal(), LIVE_PORTAL);
-        assertEq(m.poolManager(), ARC_PM);
+        assertEq(IArgusPortal9(m.portal()).poolManager(), ARC_PM);
         assertEq(m.owner(), LIVE_SAFE);
         // The live line names another Safe: refused, though the env and the pin agree.
         MockPortal(LIVE_PORTAL).setLineControl(address(new MockLineControl(address(0xBEEF))));
@@ -311,7 +311,7 @@ contract DeployScriptTest is Test {
         assertEq(address(m.quoteToken()), ARC_USDC);
         assertEq(m.sourcePool(), KAIRO_POOL);
         assertEq(m.portal(), address(arcPortal));
-        assertEq(m.poolManager(), ARC_PM);
+        assertEq(IArgusPortal9(m.portal()).poolManager(), ARC_PM);
         assertEq(m.owner(), safe);
     }
 

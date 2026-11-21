@@ -9,7 +9,6 @@ import {ArgusMigration} from "../../src/ArgusMigration.sol";
 import {MockERC20} from "../mocks/MockERC20.sol";
 import {MockWallet} from "../mocks/MockWallet.sol";
 import {MockPoolManager, MockPortal} from "../mocks/MockSwapVenues.sol";
-import {ArcShims} from "./ArcUsdcShim.sol";
 import {MerkleHelper} from "../utils/MerkleHelper.sol";
 
 /// @notice PRD section 8 fork lifecycle against the real KAIRO on Arc, when ARC_RPC_URL is set. Read-only: a
@@ -149,36 +148,41 @@ contract ArgusMigrationForkTest is Test {
         assertEq(kairo.balanceOf(address(lifecycleMig)), 0);
     }
 
-    /// HH3: the checkpoint at the end of the current block, from live state: each holder's KAIRO plus its deposit.
+    /// HH3: the checkpoint from live state: each holder's KAIRO plus its deposit, capped at its snapshot balance (HH6). HH5: its
+    /// lateTotal is the sum of max(0, amount - deposited).
     ArgusMigration.EligibilityProof[3] internal lifecycleElig;
+    uint256 internal lateTotal;
 
     function _checkpoint() internal {
         bytes32[] memory el = new bytes32[](3);
         uint256[3] memory amounts;
         for (uint256 i; i < 3; i++) {
             amounts[i] = kairo.balanceOf(holders[i]) + lifecycleMig.deposited(holders[i]);
+            if (amounts[i] > balances[i]) amounts[i] = balances[i];
+            lateTotal += amounts[i] - lifecycleMig.deposited(holders[i]);
             el[i] = MerkleHelper.eligibilityLeaf(lifecycleMig.ELIGIBILITY_TAG(), 0, holders[i], amounts[i]);
         }
         uint64 at = uint64(block.number);
         vm.roll(block.number + 1);
-        safe.exec(address(lifecycleMig), abi.encodeCall(lifecycleMig.addEligibilityRoot, (MerkleHelper.root(el), at)));
+        safe.exec(address(lifecycleMig), abi.encodeCall(lifecycleMig.addEligibilityRoot, (MerkleHelper.root(el), at, lateTotal)));
         for (uint256 i; i < 3; i++) {
             lifecycleElig[i].amount = amounts[i];
             lifecycleElig[i].proof = MerkleHelper.proof(el, i);
         }
     }
 
+    /// HH5: C = 2 * (D + L), so the rate is exactly 2: D * 2 on time, L * 2 reserved for late claims.
     function _depositNewToken() internal {
         _checkpoint();
-        uint256 coverage = lifecycleMig.totalDeposited() * 2;
-        newToken.mint(address(safe), coverage);
-        safe.exec(address(newToken), abi.encodeCall(newToken.approve, (address(lifecycleMig), coverage)));
-        safe.exec(address(lifecycleMig), abi.encodeCall(lifecycleMig.depositNewToken, (address(newToken), coverage, 2e18)));
-        assertEq(lifecycleMig.outstanding(), coverage);
+        uint256 c = (lifecycleMig.totalDeposited() + lateTotal) * 2;
+        newToken.mint(address(safe), c);
+        safe.exec(address(newToken), abi.encodeCall(newToken.approve, (address(lifecycleMig), c)));
+        safe.exec(address(lifecycleMig), abi.encodeCall(lifecycleMig.depositNewToken, (address(newToken), c, 2e18)));
+        assertEq(lifecycleMig.outstanding(), lifecycleMig.totalDeposited() * 2);
+        assertEq(lifecycleMig.lateReserve(), lateTotal * 2);
     }
 
-    /// The V3 leg against the real pool: real KAIRO really sold for the real pool's USDC, with no KAIRO or USDC left over.
-    /// USDC moves through the measured shim, because Arc's precompile can't run under forge.
+    /// HH5: real KAIRO goes from the late claimer to 0x...dEaD, and the real KAIRO pool isn't touched.
     function _claimAndLate() internal {
         vm.prank(holders[0]);
         lifecycleMig.claim();
@@ -187,35 +191,31 @@ contract ArgusMigrationForkTest is Test {
         vm.expectRevert(ArgusMigration.AlreadyClaimed.selector);
         lifecycleMig.claim();
 
-        ArcShims.install();
         bytes32[] memory proof2 = MerkleHelper.proof(lifecycleLeaves, 2);
         uint256 poolKairoBefore = kairo.balanceOf(KAIRO_POOL);
-        uint256 poolUsdcBefore = IERC20(USDC).balanceOf(KAIRO_POOL);
+        uint256 deadBefore = kairo.balanceOf(DEAD);
+        uint256 quota = lifecycleElig[2].amount;
         vm.startPrank(holders[2]);
-        kairo.approve(address(lifecycleMig), balances[2]);
+        kairo.approve(address(lifecycleMig), quota);
         ArgusMigration.EligibilityProof[] memory e2 = new ArgusMigration.EligibilityProof[](1);
         e2[0] = lifecycleElig[2];
-        lifecycleMig.lateDepositAndClaim(balances[2], balances[2], proof2, e2, 1, 0, block.timestamp);
+        lifecycleMig.lateDepositAndClaim(quota, balances[2], proof2, e2);
         vm.stopPrank();
         uint256 lateCredited = lifecycleMig.lateDeposited(holders[2]);
-        assertEq(lateCredited, balances[2]);
-        uint256 usdcSold = poolUsdcBefore - IERC20(USDC).balanceOf(KAIRO_POOL);
-        console2.log("real KAIRO sold into the real pool", lateCredited);
-        console2.log("USDC it really paid out", usdcSold);
-        assertGt(usdcSold, 0, "the pool paid");
-        assertEq(kairo.balanceOf(KAIRO_POOL), poolKairoBefore + lateCredited, "the pool took all of it");
+        assertEq(lateCredited, quota);
+        console2.log("real KAIRO a late claimer sent to dEaD", lateCredited);
+        assertEq(kairo.balanceOf(DEAD), deadBefore + lateCredited, "dEaD took all of it");
+        assertEq(kairo.balanceOf(KAIRO_POOL), poolKairoBefore, "no sale: the pool is untouched");
         assertEq(kairo.balanceOf(address(lifecycleMig)), 0, "no old tokens stay");
-        assertEq(IERC20(USDC).balanceOf(address(lifecycleMig)), 0, "no USDC stays");
-        assertEq(IERC20(USDC).balanceOf(address(pm)), usdcSold, "every unit went to the buy");
-        assertGt(newToken.balanceOf(holders[2]), 0);
-        assertGe(newToken.balanceOf(address(lifecycleMig)), lifecycleMig.outstanding() + lifecycleMig.totalPenaltyHeld(), "on-time reserve intact");
+        assertEq(newToken.balanceOf(holders[2]), lateCredited * 2 * 3 / 4, "75% of the on-time rate");
+        assertEq(newToken.balanceOf(address(lifecycleMig)), lifecycleMig.outstanding() + lifecycleMig.lateReserve() + lifecycleMig.totalPenaltyHeld(), "both ring-fences intact");
     }
 
     /// Holder 1 never claims: AR-6, its entitlement burns.
     function _burn() internal {
         vm.warp(lifecycleMig.burnAt());
         uint256 deadOldBefore = kairo.balanceOf(DEAD);
-        // R-7 keeps no KAIRO any more, so a holder's direct send is what proves burnAll moves real KAIRO to dEaD.
+        // A late claim keeps no KAIRO (HH5 sends it to dEaD at once), so a holder's direct send is what proves burnAll moves real KAIRO.
         vm.prank(holders[0]);
         kairo.transfer(address(lifecycleMig), balances[0] - balances[0] / 2);
         uint256 oldLeft = kairo.balanceOf(address(lifecycleMig));

@@ -10,7 +10,7 @@ import {MockSourcePool, MockPoolManager, MockPortal} from "../mocks/MockSwapVenu
 import {MerkleHelper} from "../utils/MerkleHelper.sol";
 import {MigrationHandler} from "./MigrationHandler.sol";
 
-/// @notice The nine invariants of PRD section 2.4 (v1.4). Each test contract is one token configuration; forge runs
+/// @notice The invariants of PRD section 2.4 (v2.2: items 1 to 9, 3/7/8 restated for HH5, and HH5-a/b/c). Each test contract is one token configuration; forge runs
 ///         each invariant_ function as its own campaign of runs x depth handler calls (foundry.toml).
 abstract contract InvariantBase is StdInvariant, Test {
     address internal constant DEAD = 0x000000000000000000000000000000000000dEaD;
@@ -90,12 +90,12 @@ abstract contract InvariantBase is StdInvariant, Test {
         assertGe(oldT.balanceOf(address(mig)), unrefunded);
     }
 
-    /// Invariant 3. While Claiming, the new-token balance covers `outstanding`, for every sequence including
-    /// late claims. The reserve is also checked against an independent recomputation of what is really owed.
+    /// Invariant 3. While Claiming, the new-token balance covers `outstanding` plus the remaining late reserve, for every sequence
+    /// including late claims (HH5). The on-time share is also checked against an independent recomputation of what is really owed.
     function invariant_3_claimingBalanceCoversOutstanding() public view {
         if (mig.phase() != ArgusMigration.Phase.Claiming) return;
         uint256 balance = newT.balanceOf(address(mig));
-        assertGe(balance, mig.outstanding());
+        assertGe(balance, mig.outstanding() + mig.lateReserve());
         uint256 owedNow;
         for (uint256 i; i < handler.actorCount(); i++) {
             address a = handler.actors(i);
@@ -145,8 +145,7 @@ abstract contract InvariantBase is StdInvariant, Test {
             address r = oldT.recipients(i);
             uint256 got = oldT.grossFromWatched(r);
             if (r == safe) assertEq(got, handler.ghostWithdrawn());
-            else if (r == DEAD) assertEq(got, handler.ghostBurnedOld());
-            else if (r == address(pool)) assertEq(got, handler.ghostSoldToPool());
+            else if (r == DEAD) assertEq(got, handler.ghostBurnedOld() + handler.ghostLateToDead(), "dEaD: the burn and every late claim");
             else {
                 assertGt(handler.snapshotBalance(r), 0, "old token went to an address outside the snapshot");
                 assertEq(got, handler.ghostRefundPaid(r));
@@ -167,25 +166,49 @@ abstract contract InvariantBase is StdInvariant, Test {
         assertEq(newT.grossFromWatched(safe), 0, "owner never takes new tokens back");
     }
 
-    /// Invariant 7. While Claiming, the new-token balance covers outstanding and every penalty held, and the balance is
-    /// exactly what went in less what was paid out, so a penalty can't quietly leave.
+    /// Invariant 7. While Claiming, the new-token balance covers outstanding, the remaining reserve and every penalty held, and the
+    /// balance is exactly what went in less what was paid out, so a penalty can't quietly leave.
     function invariant_7_claimingBalanceCoversOutstandingAndPenalty() public view {
         if (mig.phase() != ArgusMigration.Phase.Claiming) return;
         uint256 balance = newT.balanceOf(address(mig));
-        assertGe(balance, mig.outstanding() + mig.totalPenaltyHeld());
+        assertGe(balance, mig.outstanding() + mig.lateReserve() + mig.totalPenaltyHeld());
         uint256 paidOut = handler.ghostSumClaims();
         for (uint256 i; i < handler.actorCount(); i++) {
             paidOut += handler.ghostLatePaid(handler.actors(i));
         }
-        assertEq(balance + paidOut, mig.newTokenDeposited() + handler.ghostLateGross() + handler.ghostNewDonations(), "conservation");
+        assertEq(balance + paidOut, mig.newTokenDeposited() + handler.ghostNewDonations(), "conservation");
         assertEq(mig.totalPenaltyHeld(), handler.ghostPenalty(), "the counter is what really stayed");
     }
 
-    /// Invariant 8. After every R-7 call the contract holds no more quote and no more old tokens than before. The per-call
-    /// check is in the handler. Here: the only USDC ever on this contract is what someone sent it, and it never moved.
+    /// Invariant 8. After every late claim the contract holds no more quote and no more old tokens than before, and its reserve
+    /// draw is exactly payout plus penalty = floor(credited * rate). The per-call check is in the handler. USDC moves only by
+    /// rescue (HH5).
     function invariant_8_lateClaimsLeaveNothingBehind() public view {
         assertEq(handler.ghostInvariant8Violations(), 0);
-        assertEq(usdc.balanceOf(address(mig)), handler.ghostQuoteDonations());
+        assertEq(usdc.balanceOf(address(mig)), handler.ghostQuoteDonations() - handler.ghostQuoteRescued());
+    }
+
+    /// HH5-a. On-time claimed + owed is exactly floor(D * rate) while Claiming, and never more.
+    function invariant_HH5_onTimeRingFence() public view {
+        if (mig.phase() != ArgusMigration.Phase.Claiming) return;
+        uint256 dRate = Math.mulDiv(mig.totalDeposited(), mig.rateWad(), 1e18);
+        assertEq(mig.totalClaimed() + mig.outstanding(), dRate);
+    }
+
+    /// HH5-b. Late paid + penalty + the remaining reserve is exactly floor(L * rate) while Claiming: late claims never draw more.
+    function invariant_HH5_lateRingFence() public view {
+        if (mig.phase() != ArgusMigration.Phase.Claiming) return;
+        uint256 lRate = Math.mulDiv(mig.lateTotal(), mig.rateWad(), 1e18);
+        assertEq(mig.lateReserveInitial(), lRate);
+        assertEq(mig.totalLatePaid() + mig.totalPenaltyHeld() + mig.lateReserve(), lRate);
+        assertEq(handler.ghostLateGross(), mig.totalLatePaid() + mig.totalPenaltyHeld());
+    }
+
+    /// HH5-c. No honest late claim (inside its limit) was ever refused for want of reserve, whatever roots were added after launch.
+    function invariant_HH5_reserveNeverShort() public view {
+        assertEq(handler.ghostReserveShortfalls(), 0);
+        ArgusMigration.Phase p = mig.phase();
+        if (p == ArgusMigration.Phase.Claiming || p == ArgusMigration.Phase.Burned) assertLe(mig.totalLateDeposited(), mig.lateTotal());
     }
 
     /// Invariant 9. Burned leaves zero balances of the old and new tokens. Only a direct send after the burn can change that.
@@ -194,6 +217,7 @@ abstract contract InvariantBase is StdInvariant, Test {
             assertEq(oldT.balanceOf(address(mig)), handler.ghostAfterBurnOldDonations());
             assertEq(newT.balanceOf(address(mig)), handler.ghostAfterBurnNewDonations());
             assertEq(mig.totalPenaltyHeld(), 0);
+            assertEq(mig.lateReserve(), 0);
         }
     }
 }

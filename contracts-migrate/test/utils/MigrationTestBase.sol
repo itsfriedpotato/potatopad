@@ -70,30 +70,37 @@ abstract contract MigrationTestBase is Test {
         return new ArgusMigration(address(oldT), address(usdc), address(pool), address(portal), owner, DEPOSIT_DURATION, CLAIM_DURATION, penalty, CANCEL_GRACE);
     }
 
-    /// What a late claim of `oldIn` should produce from the mocks, computed here and not read from them.
-    function _expectLate(uint256 oldIn, uint256 penaltyBps)
-        internal
-        view
-        returns (uint256 usdcMid, uint256 newGross, uint256 payout, uint256 penalty)
-    {
-        usdcMid = oldIn * pool.priceWad() / 1e18;
-        uint256 tax = (usdcMid * BUY_TAX_BPS + 9_999) / 10_000;
-        newGross = (usdcMid - tax) * pm.rateWad() / 1e18;
-        payout = newGross * (10_000 - penaltyBps) / 10_000;
-        penalty = newGross - payout;
+    /// HH5: what a late claim of `oldIn` pays at the migration's fixed rate, computed here and not read from the contract.
+    function _expectLate(uint256 oldIn, uint256 penaltyBps) internal view returns (uint256 gross, uint256 payout, uint256 penalty) {
+        gross = oldIn * mig.rateWad() / 1e18;
+        payout = gross * (10_000 - penaltyBps) / 10_000;
+        penalty = gross - payout;
     }
 
-    /// A late claim with no slippage bounds and a live deadline.
+    /// A late claim of `amount` with the holder's own proofs.
     function _late(address holder, uint256 amount) internal {
         uint256 snap = _snapOf(holder);
         bytes32[] memory p = _proofOf(holder);
         ArgusMigration.EligibilityProof[] memory e = _elig(holder);
         vm.prank(holder);
-        mig.lateDepositAndClaim(amount, snap, p, e, 0, 0, block.timestamp);
+        mig.lateDepositAndClaim(amount, snap, p, e);
+    }
+
+    /// HH5: the lateTotal a root over (hs, amounts) states for `m` right now: the sum of max(0, amount - deposited - lateDeposited).
+    function _lateTotalOf(ArgusMigration m, address[] memory hs, uint256[] memory amounts) internal view returns (uint256 late) {
+        for (uint256 i; i < hs.length; i++) {
+            uint256 used = m.deposited(hs[i]) + m.lateDeposited(hs[i]);
+            if (amounts[i] > used) late += amounts[i] - used;
+        }
     }
 
     /// HH3: uploads a checkpoint to `m` as the owner, at the newest mined block, and records its tree for _elig.
     function _addRoot(ArgusMigration m, address[] memory hs, uint256[] memory amounts) internal returns (uint256 index) {
+        return _addRootWithLate(m, hs, amounts, _lateTotalOf(m, hs, amounts));
+    }
+
+    /// HH5: as _addRoot, stating lateTotal by hand.
+    function _addRootWithLate(ArgusMigration m, address[] memory hs, uint256[] memory amounts, uint256 late) internal returns (uint256 index) {
         index = m.eligibilityRootCount();
         if (index == 0) {
             delete eHolders;
@@ -105,7 +112,7 @@ abstract contract MigrationTestBase is Test {
         if (block.number < SNAPSHOT_BLOCK + 2) vm.roll(SNAPSHOT_BLOCK + 2);
         bytes32 r = MerkleHelper.root(_eLeaves(index));
         vm.prank(owner);
-        m.addEligibilityRoot(r, uint64(block.number - 1));
+        m.addEligibilityRoot(r, uint64(block.number - 1), late);
     }
 
     /// HH3: a checkpoint that changes nothing: every snapshot holder at its snapshot balance.
@@ -196,12 +203,27 @@ abstract contract MigrationTestBase is Test {
         mig.withdrawDeposits(owner);
     }
 
-    function _depositNew(uint256 amount, uint256 rate) internal {
+    /// HH5: deposits exactly `amount` new tokens, stating the rate the contract will compute from it.
+    function _depositNew(uint256 amount) internal returns (uint256 rate) {
         if (autoNeutralRoot) _addNeutralRoot(mig);
+        rate = amount * 1e18 / (mig.totalDeposited() + mig.latestLateTotal());
         newT.mint(owner, amount);
         vm.startPrank(owner);
         newT.approve(address(mig), amount);
         mig.depositNewToken(address(newT), amount, rate);
         vm.stopPrank();
+    }
+
+    /// HH5: deposits the fewest new tokens that make the contract's rate exactly `rate`, ceil(rate * (D + L) / 1e18), and returns
+    ///      that amount. Keeps a test's fixed rate while the reserve is sized from L.
+    function _depositNewAtRate(uint256 rate) internal returns (uint256 amount) {
+        if (autoNeutralRoot) _addNeutralRoot(mig);
+        amount = Math.mulDiv(rate, mig.totalDeposited() + mig.latestLateTotal(), 1e18, Math.Rounding.Ceil);
+        newT.mint(owner, amount);
+        vm.startPrank(owner);
+        newT.approve(address(mig), amount);
+        mig.depositNewToken(address(newT), amount, rate);
+        vm.stopPrank();
+        require(mig.rateWad() == rate, "the rate isn't the one asked for");
     }
 }

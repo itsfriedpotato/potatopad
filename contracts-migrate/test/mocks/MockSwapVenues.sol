@@ -2,7 +2,14 @@
 pragma solidity 0.8.26;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {Portal9LaunchRecord, V4PoolKey, V4SwapParams} from "../../src/ArgusMigration.sol";
+import {Portal9LaunchRecord, V4PoolKey} from "../../src/ArgusMigration.sol";
+
+/// @dev v4-core's SwapParams. HH5 removed the migration's own copy with its swaps; the mock venues keep theirs.
+struct V4SwapParams {
+    bool zeroForOne;
+    int256 amountSpecified;
+    uint160 sqrtPriceLimitX96;
+}
 import {MockERC20} from "./MockERC20.sol";
 
 interface IV3Callback {

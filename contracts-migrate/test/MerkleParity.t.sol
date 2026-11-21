@@ -64,13 +64,14 @@ contract MerkleParityTest is MigrationTestBase {
             (hs[i], bs[i],) = _holder(i);
         }
         _addRoot(mig, hs, bs);
-        _depositNew(1, 1e18);
+        // HH5: C = L makes the rate exactly 1, so every holder's full late claim fits the reserve exactly.
+        assertEq(_depositNew(mig.latestLateTotal()), 1e18);
         for (uint256 i; i < count; i++) {
             (address holder, uint256 balance, bytes32[] memory proof) = _holder(i);
             _fund(holder, balance);
             ArgusMigration.EligibilityProof[] memory e = _elig(holder);
             vm.prank(holder);
-            mig.lateDepositAndClaim(balance, balance, proof, e, 0, 0, block.timestamp);
+            mig.lateDepositAndClaim(balance, balance, proof, e);
             assertEq(mig.lateDeposited(holder), balance);
         }
     }

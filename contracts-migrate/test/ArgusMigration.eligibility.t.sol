@@ -8,11 +8,13 @@ import {MigrationTestBase} from "./utils/MigrationTestBase.sol";
 
 /// @notice HH3 (M, 2026-11-20; PRD v2.1), Review 10's C1. The Safe uploads balance checkpoints; a late claim is held to the
 ///         minimum of the snapshot balance and every checkpoint amount, less everything already deposited. An upload can only
-///         lower a limit. The late-claim payout, penalty and swaps are unchanged (HH4): only the limit is new.
+///         lower a limit. HH5: depositNewToken needs a root, so every Claiming setup here launches on a neutral root (index 0,
+///         every snapshot balance unchanged) and the test's own roots follow it; a root after launch changes no reserve, so its
+///         lateTotal is the launch root's (a later root may not state more, LateTotalRises).
 contract ArgusMigrationEligibilityTest is MigrationTestBase {
     uint256 internal constant RATE = 2e18;
 
-    event EligibilityRootAdded(uint256 indexed index, bytes32 root, uint64 checkpointBlock);
+    event EligibilityRootAdded(uint256 indexed index, bytes32 root, uint64 checkpointBlock, uint256 lateTotal);
 
     function setUp() public {
         _deployBase(18, 0, 18, PENALTY);
@@ -24,14 +26,15 @@ contract ArgusMigrationEligibilityTest is MigrationTestBase {
         vm.roll(SNAPSHOT_BLOCK + 10);
     }
 
-    /// alice deposits 400 and bob 100 on time, then Claiming at rate 2, with no checkpoint yet.
+    /// alice deposits 400 and bob 100 on time, then Claiming at rate 2 on the neutral launch root (index 0).
     function _toClaimingNoRoot() internal {
         _open();
         _deposit(alice, 400e18);
         _deposit(bob, 100e18);
         _warpToDepositEnd();
         _withdraw();
-        _depositNew(1_000e18, RATE);
+        _addNeutralRoot(mig);
+        _depositNewAtRate(RATE);
     }
 
     function _three(uint256 a, uint256 b, uint256 c) internal view returns (address[] memory hs, uint256[] memory amts) {
@@ -41,9 +44,17 @@ contract ArgusMigrationEligibilityTest is MigrationTestBase {
         (amts[0], amts[1], amts[2]) = (a, b, c);
     }
 
+    /// A root over alice, bob and carol. Its lateTotal is what the tools would state, held to the previous root's (a root above the
+    /// snapshot, which the tools never write, would otherwise state more).
     function _root(uint256 a, uint256 b, uint256 c) internal returns (uint256) {
         (address[] memory hs, uint256[] memory amts) = _three(a, b, c);
-        return _addRoot(mig, hs, amts);
+        return _rootOn(mig, hs, amts);
+    }
+
+    function _rootOn(ArgusMigration m, address[] memory hs, uint256[] memory amts) internal returns (uint256) {
+        uint256 late = _lateTotalOf(m, hs, amts);
+        if (m.eligibilityRootCount() != 0 && late > m.latestLateTotal()) late = m.latestLateTotal();
+        return _addRootWithLate(m, hs, amts, late);
     }
 
     function _try(address holder, uint256 amount) internal {
@@ -51,7 +62,7 @@ contract ArgusMigrationEligibilityTest is MigrationTestBase {
         bytes32[] memory p = _proofOf(holder);
         ArgusMigration.EligibilityProof[] memory e = _elig(holder);
         vm.prank(holder);
-        mig.lateDepositAndClaim(amount, snap, p, e, 0, 0, block.timestamp);
+        mig.lateDepositAndClaim(amount, snap, p, e);
     }
 
     function _limit(address holder) internal view returns (uint256 limit, uint256 already, uint256 available) {
@@ -70,7 +81,7 @@ contract ArgusMigrationEligibilityTest is MigrationTestBase {
         _open();
         vm.prank(mallory);
         vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, mallory));
-        mig.addEligibilityRoot(bytes32(uint256(1)), SNAPSHOT_BLOCK);
+        mig.addEligibilityRoot(bytes32(uint256(1)), SNAPSHOT_BLOCK, 0);
         assertEq(mig.eligibilityRootCount(), 0);
     }
 
@@ -78,16 +89,17 @@ contract ArgusMigrationEligibilityTest is MigrationTestBase {
         _open();
         vm.prank(owner);
         vm.expectRevert(ArgusMigration.ZeroRoot.selector);
-        mig.addEligibilityRoot(bytes32(0), SNAPSHOT_BLOCK);
+        mig.addEligibilityRoot(bytes32(0), SNAPSHOT_BLOCK, 0);
     }
 
     function test_HH3_add_emitsAndStores() public {
         _open();
         vm.expectEmit(address(mig));
-        emit EligibilityRootAdded(0, bytes32(uint256(7)), SNAPSHOT_BLOCK + 1);
+        emit EligibilityRootAdded(0, bytes32(uint256(7)), SNAPSHOT_BLOCK + 1, 0);
         vm.prank(owner);
-        mig.addEligibilityRoot(bytes32(uint256(7)), SNAPSHOT_BLOCK + 1);
-        (bytes32 r, uint64 b) = mig.eligibilityRoots(0);
+        mig.addEligibilityRoot(bytes32(uint256(7)), SNAPSHOT_BLOCK + 1, 0);
+        (bytes32 r, uint64 b, uint256 late) = mig.eligibilityRoots(0);
+        assertEq(late, 0);
         assertEq(r, bytes32(uint256(7)));
         assertEq(b, SNAPSHOT_BLOCK + 1);
         assertEq(mig.eligibilityRootCount(), 1);
@@ -97,13 +109,13 @@ contract ArgusMigrationEligibilityTest is MigrationTestBase {
     function test_HH3_add_appendOnly() public {
         _open();
         vm.startPrank(owner);
-        mig.addEligibilityRoot(bytes32(uint256(7)), SNAPSHOT_BLOCK);
-        mig.addEligibilityRoot(bytes32(uint256(7)), SNAPSHOT_BLOCK);
-        mig.addEligibilityRoot(bytes32(uint256(9)), SNAPSHOT_BLOCK + 3);
+        mig.addEligibilityRoot(bytes32(uint256(7)), SNAPSHOT_BLOCK, 0);
+        mig.addEligibilityRoot(bytes32(uint256(7)), SNAPSHOT_BLOCK, 0);
+        mig.addEligibilityRoot(bytes32(uint256(9)), SNAPSHOT_BLOCK + 3, 0);
         vm.stopPrank();
         assertEq(mig.eligibilityRootCount(), 3);
-        (bytes32 r0, uint64 b0) = mig.eligibilityRoots(0);
-        (bytes32 r2, uint64 b2) = mig.eligibilityRoots(2);
+        (bytes32 r0, uint64 b0,) = mig.eligibilityRoots(0);
+        (bytes32 r2, uint64 b2,) = mig.eligibilityRoots(2);
         assertEq(r0, bytes32(uint256(7)));
         assertEq(b0, SNAPSHOT_BLOCK);
         assertEq(r2, bytes32(uint256(9)));
@@ -116,10 +128,10 @@ contract ArgusMigrationEligibilityTest is MigrationTestBase {
         _open();
         vm.startPrank(owner);
         for (uint256 i; i < 8; i++) {
-            mig.addEligibilityRoot(bytes32(i + 1), SNAPSHOT_BLOCK);
+            mig.addEligibilityRoot(bytes32(i + 1), SNAPSHOT_BLOCK, 0);
         }
         vm.expectRevert(ArgusMigration.TooManyEligibilityRoots.selector);
-        mig.addEligibilityRoot(bytes32(uint256(99)), SNAPSHOT_BLOCK);
+        mig.addEligibilityRoot(bytes32(uint256(99)), SNAPSHOT_BLOCK, 0);
         vm.stopPrank();
         assertEq(mig.eligibilityRootCount(), 8);
     }
@@ -129,10 +141,10 @@ contract ArgusMigrationEligibilityTest is MigrationTestBase {
         _open();
         vm.startPrank(owner);
         vm.expectRevert(abi.encodeWithSelector(ArgusMigration.CheckpointNotPast.selector, uint64(block.number), block.number));
-        mig.addEligibilityRoot(bytes32(uint256(1)), uint64(block.number));
+        mig.addEligibilityRoot(bytes32(uint256(1)), uint64(block.number), 0);
         vm.expectRevert(abi.encodeWithSelector(ArgusMigration.CheckpointNotPast.selector, uint64(block.number + 1), block.number));
-        mig.addEligibilityRoot(bytes32(uint256(1)), uint64(block.number + 1));
-        mig.addEligibilityRoot(bytes32(uint256(1)), uint64(block.number - 1));
+        mig.addEligibilityRoot(bytes32(uint256(1)), uint64(block.number + 1), 0);
+        mig.addEligibilityRoot(bytes32(uint256(1)), uint64(block.number - 1), 0);
         vm.stopPrank();
     }
 
@@ -140,15 +152,15 @@ contract ArgusMigrationEligibilityTest is MigrationTestBase {
         _open();
         vm.prank(owner);
         vm.expectRevert(abi.encodeWithSelector(ArgusMigration.CheckpointBeforeSnapshot.selector, SNAPSHOT_BLOCK - 1, SNAPSHOT_BLOCK));
-        mig.addEligibilityRoot(bytes32(uint256(1)), SNAPSHOT_BLOCK - 1);
+        mig.addEligibilityRoot(bytes32(uint256(1)), SNAPSHOT_BLOCK - 1, 0);
         vm.prank(owner);
-        mig.addEligibilityRoot(bytes32(uint256(1)), SNAPSHOT_BLOCK);
+        mig.addEligibilityRoot(bytes32(uint256(1)), SNAPSHOT_BLOCK, 0);
     }
 
     /// From deployment: a root added in Created holds openDeposits to a snapshot at or before it.
     function test_HH3_add_inCreated_thenOpenDepositsCannotPostALaterSnapshot() public {
         vm.prank(owner);
-        mig.addEligibilityRoot(bytes32(uint256(1)), SNAPSHOT_BLOCK - 1);
+        mig.addEligibilityRoot(bytes32(uint256(1)), SNAPSHOT_BLOCK - 1, 0);
         vm.prank(owner);
         vm.expectRevert(abi.encodeWithSelector(ArgusMigration.CheckpointBeforeSnapshot.selector, SNAPSHOT_BLOCK - 1, SNAPSHOT_BLOCK));
         mig.openDeposits(root, SNAPSHOT_BLOCK, URI);
@@ -159,34 +171,34 @@ contract ArgusMigrationEligibilityTest is MigrationTestBase {
     /// Callable in Created, Open, Withdrawn and Claiming before burnAt; never at or after burnAt, Burned or Cancelled.
     function test_HH3_add_phases() public {
         vm.startPrank(owner);
-        mig.addEligibilityRoot(bytes32(uint256(1)), 0);
+        mig.addEligibilityRoot(bytes32(uint256(1)), 0, 1);
         mig.openDeposits(root, 0, URI);
-        mig.addEligibilityRoot(bytes32(uint256(2)), 0);
+        mig.addEligibilityRoot(bytes32(uint256(2)), 0, 1);
         vm.stopPrank();
         _warpToDepositEnd();
         _withdraw();
         vm.prank(owner);
-        mig.addEligibilityRoot(bytes32(uint256(3)), 0);
-        _depositNew(1, 1e18);
+        mig.addEligibilityRoot(bytes32(uint256(3)), 0, 1);
+        _depositNew(1);
         vm.warp(mig.burnAt() - 1);
         vm.prank(owner);
-        mig.addEligibilityRoot(bytes32(uint256(4)), 0);
+        mig.addEligibilityRoot(bytes32(uint256(4)), 0, 1);
         uint256 burnAt = mig.burnAt();
         vm.warp(burnAt);
         vm.prank(owner);
         vm.expectRevert(abi.encodeWithSelector(ArgusMigration.ClaimWindowClosed.selector, burnAt));
-        mig.addEligibilityRoot(bytes32(uint256(5)), 0);
+        mig.addEligibilityRoot(bytes32(uint256(5)), 0, 0);
         mig.burnAll();
         vm.prank(owner);
         vm.expectRevert(abi.encodeWithSelector(ArgusMigration.WrongPhase.selector, ArgusMigration.Phase.Burned));
-        mig.addEligibilityRoot(bytes32(uint256(5)), 0);
+        mig.addEligibilityRoot(bytes32(uint256(5)), 0, 0);
         assertEq(mig.eligibilityRootCount(), 4);
 
         ArgusMigration m = _newMigration(PENALTY);
         vm.startPrank(owner);
         m.cancel();
         vm.expectRevert(abi.encodeWithSelector(ArgusMigration.WrongPhase.selector, ArgusMigration.Phase.Cancelled));
-        m.addEligibilityRoot(bytes32(uint256(1)), 0);
+        m.addEligibilityRoot(bytes32(uint256(1)), 0, 0);
         vm.stopPrank();
     }
 
@@ -200,15 +212,21 @@ contract ArgusMigrationEligibilityTest is MigrationTestBase {
 
     // ---- lateDepositAndClaim's limit ------------------------------------------------------------
 
+    /// Before any root, the view refuses; and Claiming can't begin without one (HH5: depositNewToken reads its lateTotal).
     function test_HH3_late_noRootRefused() public {
-        _toClaimingNoRoot();
+        _open();
         bytes32[] memory p = _proofOf(carol);
         ArgusMigration.EligibilityProof[] memory none = new ArgusMigration.EligibilityProof[](0);
-        vm.prank(carol);
-        vm.expectRevert(ArgusMigration.NoEligibilityRoot.selector);
-        mig.lateDepositAndClaim(1e18, CAROL_SNAP, p, none, 0, 0, block.timestamp);
         vm.expectRevert(ArgusMigration.NoEligibilityRoot.selector);
         mig.lateClaimLimit(carol, CAROL_SNAP, p, none);
+        _warpToDepositEnd();
+        _withdraw();
+        newT.mint(owner, 1e18);
+        vm.startPrank(owner);
+        newT.approve(address(mig), 1e18);
+        vm.expectRevert(ArgusMigration.NoEligibilityRoot.selector);
+        mig.depositNewToken(address(newT), 1e18, 1);
+        vm.stopPrank();
     }
 
     function test_HH3_late_oneRoot_limitIsTheMinimum() public {
@@ -222,7 +240,7 @@ contract ArgusMigrationEligibilityTest is MigrationTestBase {
         ArgusMigration.EligibilityProof[] memory e = _elig(carol);
         vm.prank(carol);
         vm.expectRevert(abi.encodeWithSelector(ArgusMigration.ExceedsEligibleBalance.selector, 100e18, 0, 100e18 + 1));
-        mig.lateDepositAndClaim(100e18 + 1, CAROL_SNAP, p, e, 0, 0, block.timestamp);
+        mig.lateDepositAndClaim(100e18 + 1, CAROL_SNAP, p, e);
         _try(carol, 100e18);
         assertEq(mig.lateDeposited(carol), 100e18);
     }
@@ -248,15 +266,16 @@ contract ArgusMigrationEligibilityTest is MigrationTestBase {
         vm.stopPrank();
         (address[] memory hs, uint256[] memory a1) = _three(ALICE_SNAP, BOB_SNAP, 120e18);
         (, uint256[] memory a2) = _three(ALICE_SNAP, BOB_SNAP, 240e18);
-        _addRoot(m2, hs, a1);
-        _addRoot(m2, hs, a2);
+        _rootOn(m2, hs, a1);
+        _rootOn(m2, hs, a2);
         vm.warp(m2.depositEnd());
         vm.prank(owner);
         m2.withdrawDeposits(owner);
-        newT.mint(owner, 1e18);
+        uint256 c = m2.latestLateTotal() * RATE / 1e18;
+        newT.mint(owner, c);
         vm.startPrank(owner);
-        newT.approve(address(m2), 1e18);
-        m2.depositNewToken(address(newT), 1e18, RATE);
+        newT.approve(address(m2), c);
+        m2.depositNewToken(address(newT), c, RATE);
         vm.stopPrank();
         (uint256 l2,,) = m2.lateClaimLimit(carol, CAROL_SNAP, _proofOf(carol), _elig(carol));
         assertEq(l2, 120e18);
@@ -274,7 +293,7 @@ contract ArgusMigrationEligibilityTest is MigrationTestBase {
         ArgusMigration.EligibilityProof[] memory e = _elig(carol);
         vm.prank(carol);
         vm.expectRevert(abi.encodeWithSelector(ArgusMigration.ExceedsEligibleBalance.selector, 90e18, 90e18, 1));
-        mig.lateDepositAndClaim(1, CAROL_SNAP, p, e, 0, 0, block.timestamp);
+        mig.lateDepositAndClaim(1, CAROL_SNAP, p, e);
     }
 
     /// A later root added after a late claim lowers what's left; it can't claw back what was already claimed.
@@ -291,7 +310,7 @@ contract ArgusMigrationEligibilityTest is MigrationTestBase {
         ArgusMigration.EligibilityProof[] memory e = _elig(carol);
         vm.prank(carol);
         vm.expectRevert(abi.encodeWithSelector(ArgusMigration.ExceedsEligibleBalance.selector, 50e18, 100e18, 1));
-        mig.lateDepositAndClaim(1, CAROL_SNAP, p, e, 0, 0, block.timestamp);
+        mig.lateDepositAndClaim(1, CAROL_SNAP, p, e);
         assertEq(mig.lateDeposited(carol), 100e18);
     }
 
@@ -306,7 +325,7 @@ contract ArgusMigrationEligibilityTest is MigrationTestBase {
         ArgusMigration.EligibilityProof[] memory e = _elig(carol);
         vm.prank(carol);
         vm.expectRevert(abi.encodeWithSelector(ArgusMigration.ExceedsEligibleBalance.selector, 0, 0, 1));
-        mig.lateDepositAndClaim(1, CAROL_SNAP, p, e, 0, 0, block.timestamp);
+        mig.lateDepositAndClaim(1, CAROL_SNAP, p, e);
     }
 
     /// A partial on-time depositor late-claims exactly the rest of what it held: alice deposited 400 of 1,000 and still held
@@ -322,7 +341,7 @@ contract ArgusMigrationEligibilityTest is MigrationTestBase {
         ArgusMigration.EligibilityProof[] memory e = _elig(alice);
         vm.prank(alice);
         vm.expectRevert(abi.encodeWithSelector(ArgusMigration.ExceedsEligibleBalance.selector, 700e18, 400e18, 300e18 + 1));
-        mig.lateDepositAndClaim(300e18 + 1, ALICE_SNAP, p, e, 0, 0, block.timestamp);
+        mig.lateDepositAndClaim(300e18 + 1, ALICE_SNAP, p, e);
         _try(alice, 300e18);
         assertEq(mig.deposited(alice) + mig.lateDeposited(alice), 700e18);
         assertEq(mig.entitlementOf(alice), 800e18, "the on-time entitlement is unchanged");
@@ -339,7 +358,7 @@ contract ArgusMigrationEligibilityTest is MigrationTestBase {
         ArgusMigration.EligibilityProof[] memory e = _elig(carol);
         vm.prank(carol);
         vm.expectRevert(abi.encodeWithSelector(ArgusMigration.ExceedsEligibleBalance.selector, 120e18, 120e18, 1));
-        mig.lateDepositAndClaim(1, CAROL_SNAP, p, e, 0, 0, block.timestamp);
+        mig.lateDepositAndClaim(1, CAROL_SNAP, p, e);
         assertEq(mig.lateDeposited(carol), 120e18);
     }
 
@@ -353,13 +372,13 @@ contract ArgusMigrationEligibilityTest is MigrationTestBase {
         ArgusMigration.EligibilityProof[] memory full = _elig(carol);
         ArgusMigration.EligibilityProof[] memory one = new ArgusMigration.EligibilityProof[](1);
         one[0] = full[0];
-        ArgusMigration.EligibilityProof[] memory three = new ArgusMigration.EligibilityProof[](3);
-        (three[0], three[1], three[2]) = (full[0], full[1], full[1]);
+        ArgusMigration.EligibilityProof[] memory four = new ArgusMigration.EligibilityProof[](4);
+        (four[0], four[1], four[2], four[3]) = (full[0], full[1], full[2], full[2]);
         vm.startPrank(carol);
-        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.EligibilityProofCount.selector, 1, 2));
-        mig.lateDepositAndClaim(1e18, CAROL_SNAP, p, one, 0, 0, block.timestamp);
-        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.EligibilityProofCount.selector, 3, 2));
-        mig.lateDepositAndClaim(1e18, CAROL_SNAP, p, three, 0, 0, block.timestamp);
+        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.EligibilityProofCount.selector, 1, 3));
+        mig.lateDepositAndClaim(1e18, CAROL_SNAP, p, one);
+        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.EligibilityProofCount.selector, 4, 3));
+        mig.lateDepositAndClaim(1e18, CAROL_SNAP, p, four);
         vm.stopPrank();
     }
 
@@ -369,10 +388,10 @@ contract ArgusMigrationEligibilityTest is MigrationTestBase {
         _root(ALICE_SNAP, BOB_SNAP, 100e18);
         bytes32[] memory p = _proofOf(carol);
         ArgusMigration.EligibilityProof[] memory e = _elig(carol);
-        e[0].amount = CAROL_SNAP;
+        e[1].amount = CAROL_SNAP;
         vm.prank(carol);
-        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.InvalidEligibilityProof.selector, 0));
-        mig.lateDepositAndClaim(1e18, CAROL_SNAP, p, e, 0, 0, block.timestamp);
+        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.InvalidEligibilityProof.selector, 1));
+        mig.lateDepositAndClaim(1e18, CAROL_SNAP, p, e);
     }
 
     /// Someone else's leaf is refused: the account is the caller, always.
@@ -383,7 +402,7 @@ contract ArgusMigrationEligibilityTest is MigrationTestBase {
         ArgusMigration.EligibilityProof[] memory e = _elig(bob);
         vm.prank(carol);
         vm.expectRevert(abi.encodeWithSelector(ArgusMigration.InvalidEligibilityProof.selector, 0));
-        mig.lateDepositAndClaim(1e18, CAROL_SNAP, p, e, 0, 0, block.timestamp);
+        mig.lateDepositAndClaim(1e18, CAROL_SNAP, p, e);
     }
 
     /// Domain separation: even if the snapshot root itself were uploaded as a checkpoint, a snapshot proof doesn't verify as
@@ -391,13 +410,14 @@ contract ArgusMigrationEligibilityTest is MigrationTestBase {
     function test_HH3_late_snapshotProofReplayedAsCheckpointRefused() public {
         _toClaimingNoRoot();
         vm.prank(owner);
-        mig.addEligibilityRoot(root, SNAPSHOT_BLOCK);
+        mig.addEligibilityRoot(root, SNAPSHOT_BLOCK, 0);
         bytes32[] memory p = _proofOf(carol);
-        ArgusMigration.EligibilityProof[] memory e = new ArgusMigration.EligibilityProof[](1);
-        e[0] = ArgusMigration.EligibilityProof({amount: CAROL_SNAP, proof: p});
+        ArgusMigration.EligibilityProof[] memory e = new ArgusMigration.EligibilityProof[](2);
+        e[0] = _elig(carol)[0];
+        e[1] = ArgusMigration.EligibilityProof({amount: CAROL_SNAP, proof: p});
         vm.prank(carol);
-        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.InvalidEligibilityProof.selector, 0));
-        mig.lateDepositAndClaim(1e18, CAROL_SNAP, p, e, 0, 0, block.timestamp);
+        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.InvalidEligibilityProof.selector, 1));
+        mig.lateDepositAndClaim(1e18, CAROL_SNAP, p, e);
     }
 
     /// Root-index binding: the proofs given in the wrong order fail, and so does a tree built for index 0 uploaded at index 1.
@@ -407,21 +427,21 @@ contract ArgusMigrationEligibilityTest is MigrationTestBase {
         _root(ALICE_SNAP, BOB_SNAP, 100e18);
         bytes32[] memory p = _proofOf(carol);
         ArgusMigration.EligibilityProof[] memory e = _elig(carol);
-        ArgusMigration.EligibilityProof[] memory swapped = new ArgusMigration.EligibilityProof[](2);
-        (swapped[0], swapped[1]) = (e[1], e[0]);
+        ArgusMigration.EligibilityProof[] memory swapped = new ArgusMigration.EligibilityProof[](3);
+        (swapped[0], swapped[1], swapped[2]) = (e[0], e[2], e[1]);
         vm.prank(carol);
-        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.InvalidEligibilityProof.selector, 0));
-        mig.lateDepositAndClaim(1e18, CAROL_SNAP, p, swapped, 0, 0, block.timestamp);
+        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.InvalidEligibilityProof.selector, 1));
+        mig.lateDepositAndClaim(1e18, CAROL_SNAP, p, swapped);
 
-        // Index 0's exact tree (leaves hash index 0) uploaded again as index 2: its proofs don't verify there.
-        bytes32[] memory l0 = _eLeaves(0);
+        // Index 1's exact tree (leaves hash index 1) uploaded again as index 3: its proofs don't verify there.
+        bytes32[] memory l1 = _eLeaves(1);
         vm.prank(owner);
-        mig.addEligibilityRoot(MerkleHelper.root(l0), SNAPSHOT_BLOCK);
-        ArgusMigration.EligibilityProof[] memory reused = new ArgusMigration.EligibilityProof[](3);
-        (reused[0], reused[1], reused[2]) = (e[0], e[1], e[0]);
+        mig.addEligibilityRoot(MerkleHelper.root(l1), SNAPSHOT_BLOCK, 0);
+        ArgusMigration.EligibilityProof[] memory reused = new ArgusMigration.EligibilityProof[](4);
+        (reused[0], reused[1], reused[2], reused[3]) = (e[0], e[1], e[2], e[1]);
         vm.prank(carol);
-        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.InvalidEligibilityProof.selector, 2));
-        mig.lateDepositAndClaim(1e18, CAROL_SNAP, p, reused, 0, 0, block.timestamp);
+        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.InvalidEligibilityProof.selector, 3));
+        mig.lateDepositAndClaim(1e18, CAROL_SNAP, p, reused);
     }
 
     /// The snapshot proof is still checked first, with its own error.
@@ -432,16 +452,16 @@ contract ArgusMigrationEligibilityTest is MigrationTestBase {
         ArgusMigration.EligibilityProof[] memory e = _elig(carol);
         vm.prank(carol);
         vm.expectRevert(ArgusMigration.InvalidProof.selector);
-        mig.lateDepositAndClaim(1e18, CAROL_SNAP + 1, p, e, 0, 0, block.timestamp);
+        mig.lateDepositAndClaim(1e18, CAROL_SNAP + 1, p, e);
     }
 
-    /// HH4: the payout for a claim inside the limit is exactly what it was before HH3 (Review 10's figures, mock venues).
-    function test_HH3_late_payoutUnchanged() public {
+    /// HH5: a claim inside the limit is paid the fixed rate less 25%, whatever the roots say beyond the limit.
+    function test_HH5_late_payoutIsTheFixedRate() public {
         _toClaimingNoRoot();
         _root(ALICE_SNAP, BOB_SNAP, CAROL_SNAP);
         _try(carol, 100e18);
-        assertEq(newT.balanceOf(carol), 148.5e18);
-        assertEq(mig.totalPenaltyHeld(), 49.5e18);
+        assertEq(newT.balanceOf(carol), 150e18);
+        assertEq(mig.totalPenaltyHeld(), 50e18);
     }
 
     // ---- fuzz -----------------------------------------------------------------------------------
@@ -454,7 +474,8 @@ contract ArgusMigrationEligibilityTest is MigrationTestBase {
         if (onTime != 0) _deposit(alice, onTime);
         _warpToDepositEnd();
         _withdraw();
-        _depositNew(onTime == 0 ? 1 : onTime * RATE / 1e18, RATE);
+        _addNeutralRoot(mig);
+        _depositNewAtRate(RATE);
         c0 = bound(c0, 0, ALICE_SNAP * 2);
         c1 = bound(c1, 0, ALICE_SNAP * 2);
         c2 = bound(c2, 0, ALICE_SNAP * 2);
@@ -469,13 +490,13 @@ contract ArgusMigrationEligibilityTest is MigrationTestBase {
         assertEq(limit, expected);
         assertEq(already, onTime);
         assertEq(available, expected > onTime ? expected - onTime : 0);
-        // Below 1e15 the sale yields nothing after the tax: that is a ZeroPayout refusal, not the limit.
-        uint256 ask = bound(askSeed, 1e15, ALICE_SNAP);
+        // HH5: at rate 2 one raw unit already pays 1 (75% of 2), so every ask is a limit question, never ZeroPayout.
+        uint256 ask = bound(askSeed, 1, ALICE_SNAP);
         bytes32[] memory p = _proofOf(alice);
         ArgusMigration.EligibilityProof[] memory e = _elig(alice);
         vm.prank(alice);
         if (ask > available) vm.expectRevert(abi.encodeWithSelector(ArgusMigration.ExceedsEligibleBalance.selector, limit, onTime, ask));
-        mig.lateDepositAndClaim(ask, ALICE_SNAP, p, e, 0, 0, block.timestamp);
+        mig.lateDepositAndClaim(ask, ALICE_SNAP, p, e);
         assertEq(mig.lateDeposited(alice), ask > available ? 0 : ask);
     }
 }

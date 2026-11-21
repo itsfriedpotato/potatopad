@@ -54,9 +54,16 @@ contract EligibilityParityTest is MigrationTestBase {
         _warpToDepositEnd();
         _withdraw();
         vm.roll(SNAPSHOT_BLOCK + 10);
+        // HH5: the root's lateTotal is the sum of the fixture's leaves (nobody deposited), and C = L makes the rate exactly 1.
+        uint256 late;
+        for (uint256 i; i < count; i++) {
+            (, uint256 a,) = _holder(i);
+            late += a;
+        }
         vm.prank(owner);
-        mig.addEligibilityRoot(fixtureRoot, SNAPSHOT_BLOCK + 5);
-        _depositNew(1, 1e18);
+        mig.addEligibilityRoot(fixtureRoot, SNAPSHOT_BLOCK + 5, late);
+        autoNeutralRoot = false;
+        assertEq(_depositNew(late), 1e18);
         for (uint256 i; i < count; i++) {
             (address holder, uint256 amount, bytes32[] memory proof) = _holder(i);
             ArgusMigration.EligibilityProof[] memory e = new ArgusMigration.EligibilityProof[](1);

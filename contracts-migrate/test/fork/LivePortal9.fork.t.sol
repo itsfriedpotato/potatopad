@@ -4,7 +4,7 @@ pragma solidity 0.8.26;
 import {Test} from "forge-std/Test.sol";
 import {console2} from "forge-std/console2.sol";
 import {DeployArgusMigration} from "../../script/DeployArgusMigration.s.sol";
-import {ArgusMigration} from "../../src/ArgusMigration.sol";
+import {ArgusMigration, IArgusPortal9} from "../../src/ArgusMigration.sol";
 
 /// The script's own chain-5042 path, entered with a config instead of the env. Nothing else is overridden: both Arc pins are
 /// the script's constants, and every refusal is the script's own `_deploy`.
@@ -76,7 +76,7 @@ contract LivePortal9ForkTest is Test {
         ArgusMigration m = script.deploy(_config(LIVE_SAFE));
         assertEq(m.owner(), LIVE_SAFE);
         assertEq(m.portal(), LIVE_PORTAL);
-        assertEq(m.poolManager(), ARC_PM);
+        assertEq(IArgusPortal9(m.portal()).poolManager(), ARC_PM);
         assertEq(address(m.oldToken()), KAIRO);
         assertEq(m.sourcePool(), KAIRO_POOL);
     }

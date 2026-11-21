@@ -8,39 +8,20 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {MerkleProof} from "@openzeppelin/contracts/utils/cryptography/MerkleProof.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
-import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 
-/// @dev The Uniswap V3 pool surface R-7's sell uses. KAIRO's source pool: 0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db.
+/// @dev The Uniswap V3 pool surface the constructor checks. KAIRO's source pool: 0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db.
 interface IArgusSourcePool {
     function token0() external view returns (address);
     function token1() external view returns (address);
-    function swap(address recipient, bool zeroForOne, int256 amountSpecified, uint160 sqrtPriceLimitX96, bytes calldata data)
-        external
-        returns (int256 amount0, int256 amount1);
 }
 
-/// @dev ABI-identical to v4-core's PoolKey and SwapParams. Currency and IHooks are addresses on the wire.
+/// @dev ABI-identical to v4-core's PoolKey. Currency and IHooks are addresses on the wire. Used only to check a launch's pool id.
 struct V4PoolKey {
     address currency0;
     address currency1;
     uint24 fee;
     int24 tickSpacing;
     address hooks;
-}
-
-struct V4SwapParams {
-    bool zeroForOne;
-    int256 amountSpecified;
-    uint160 sqrtPriceLimitX96;
-}
-
-/// @dev The v4 PoolManager surface R-7's buy uses. The returned delta packs amount0 (high 128 bits) and amount1 (low 128).
-interface IArgusPoolManager {
-    function unlock(bytes calldata data) external returns (bytes memory);
-    function swap(V4PoolKey memory key, V4SwapParams memory params, bytes calldata hookData) external returns (int256 delta);
-    function sync(address currency) external;
-    function settle() external payable returns (uint256 paid);
-    function take(address currency, address to, uint256 amount) external;
 }
 
 /// @dev ABI-identical to Portal 9's LaunchRecord (contracts-portal9/src/types/ArgusV6Types.sol at the pinned commit).
@@ -69,10 +50,14 @@ interface IArgusPortal9 {
 ///         below refer to it.
 ///
 ///         TRUST (AR-1): between withdrawDeposits and depositNewToken the owner holds the depositors'
-///         value and nothing on-chain forces the new-token deposit. The owner also chooses rateWad.
+///         value and nothing on-chain forces the new-token deposit. The owner also states each eligibility root and its
+///         lateTotal; the contract can check neither against the chain, only that a later root never raises them.
 ///
-///         rateWad is new-token base units per old-token base units, scaled by 1e18. It is a ratio of raw
-///         amounts, so a decimals difference between the two tokens is carried inside the rate.
+///         HH5 (PRD v2.2): rateWad = floor(C * 1e18 / (D + L)), C the new tokens deposited, D the old tokens deposited on
+///         time, L the latest eligibility root's lateTotal (old tokens held through the sale and not deposited). It is
+///         new-token base units per old-token base unit, scaled by 1e18, the same for every old token held through the sale.
+///         On-time claims draw only on D * rate (outstanding); late claims draw only on L * rate (lateReserve) and are paid
+///         10,000 - latePenaltyBps of it; the penalty stays here. burnAll burns everything left at burnAt.
 contract ArgusMigration is Ownable2Step, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
@@ -86,22 +71,12 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
     }
 
     uint256 public constant MAX_LATE_PENALTY_BPS = 5_000;
-    /// @notice The share of a new-token deposit that may sit above on-time coverage. A rate typed too high
-    ///         reverts on coverage, but one typed too low would otherwise pass and strand the difference for
-    ///         the burn, irreversibly. When `amount` is everything the owner holds, this refuses a rate more than
-    ///         1.25x too low. A smaller error still passes, and so does any error when `amount` was itself derived
-    ///         from the wrong rate, so the runbook must check rateWad before signing.
-    uint256 public constant MAX_INITIAL_SURPLUS_BPS = 2_000;
     uint256 private constant BPS = 10_000;
     uint256 private constant WAD = 1e18;
     address public constant BURN_ADDRESS = 0x000000000000000000000000000000000000dEaD;
     /// @dev Portal 9's pool shape (ArgusV6Portal section 5 step 7): the dynamic-fee flag and tick spacing 200.
     uint24 private constant PORTAL9_DYNAMIC_FEE = 0x800000;
     int24 private constant PORTAL9_TICK_SPACING = 200;
-    /// @dev TickMath's bounds, one inside: both V3 and v4 refuse the bound itself. A swap is stopped early only by running
-    ///      out of liquidity, and each callback refuses a partial fill, so the limit is no slippage control. Min-outs are.
-    uint160 private constant MIN_SQRT_PRICE_PLUS_1 = 4295128740;
-    uint160 private constant MAX_SQRT_PRICE_MINUS_1 = 1461446703485210103287273052203988822378723970341;
     /// @notice HH3 (PRD v2.1): the most eligibility roots the owner can ever add.
     uint256 public constant MAX_ELIGIBILITY_ROOTS = 8;
     /// @notice HH3: the domain of an eligibility leaf, keccak256(bytes.concat(keccak256(abi.encode(ELIGIBILITY_TAG, rootIndex,
@@ -110,16 +85,12 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
     bytes32 public constant ELIGIBILITY_TAG = keccak256("ArgusMigration.eligibility.v1");
 
     IERC20 public immutable oldToken;
-    /// @notice USDC on Arc. The currency between the source pool and the new token's Portal 9 pool (Y6).
+    /// @notice USDC on Arc: the source pool's other token and the new token's launch quote (R-5).
     IERC20 public immutable quoteToken;
-    /// @notice The old token's quoteToken pool, the only pool R-7 sells into.
+    /// @notice The old token's quoteToken pool, where the Safe's sale runs. Checked at construction; read by the tools.
     address public immutable sourcePool;
-    /// @notice The Portal 9 Portal, the only source of the new token's pool (R-5).
+    /// @notice The Portal 9 Portal, the only source of the new token (R-5).
     address public immutable portal;
-    /// @notice The Portal's v4 PoolManager, read once at construction. The only venue R-7 buys on.
-    address public immutable poolManager;
-    /// @dev True when oldToken is the source pool's token0, so a sell is zeroForOne.
-    bool private immutable _sellIsZeroForOne;
     uint64 public immutable depositDuration;
     uint64 public immutable claimDuration;
     uint64 public immutable cancelGrace;
@@ -142,18 +113,24 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
     uint256 public withdrawnAmount;
     uint256 public totalRefunded;
     uint256 public newTokenDeposited;
-    /// @notice The new token's Portal 9 pool, stored by depositNewToken. R-7's only buy venue.
-    V4PoolKey public newTokenPoolKey;
     /// @notice New tokens reserved for on-time claims not yet paid. Set by depositNewToken to
     ///         floor(totalDeposited * rateWad / 1e18), which is an upper bound on the true sum of
     ///         per-holder floors: that sum cannot be computed without iterating. Each claim subtracts the
     ///         exact amount paid, so up to (depositor count - 1) base units of rounding dust stay reserved
-    ///         until burnAll.
+    ///         until burnAll. Late claims never touch it.
     uint256 public outstanding;
     uint256 public totalClaimed;
+    /// @notice HH5: L, the latest eligibility root's lateTotal when depositNewToken ran. The reserve is sized from it.
+    uint256 public lateTotal;
+    /// @notice HH5: floor(lateTotal * rateWad / 1e18), set by depositNewToken. Never changes afterwards.
+    uint256 public lateReserveInitial;
+    /// @notice HH5: the late reserve not yet drawn. Each late claim subtracts its full credited * rate (payout plus penalty), and
+    ///         a claim whose draw is above it reverts, so the reserve can never be overdrawn. On-time claims never touch it.
+    uint256 public lateReserve;
+    /// @notice Old tokens late claimers sent to BURN_ADDRESS.
     uint256 public totalLateDeposited;
     uint256 public totalLatePaid;
-    /// @notice R-7's penalties, held for the burn. No function moves them except burnAll, which zeroes this.
+    /// @notice HH5's 25% penalties, held for the burn. No function moves them except burnAll, which zeroes this.
     uint256 public totalPenaltyHeld;
 
     mapping(address holder => uint256 amount) public deposited;
@@ -161,11 +138,14 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
     mapping(address holder => bool done) public refunded;
     mapping(address holder => bool done) public claimed;
 
-    /// @notice HH3 (C1): a balance checkpoint. Each leaf is an account and the old token it held at the end of checkpointBlock
-    ///         (the snapshot's credit rules) plus what it had deposited here by then.
+    /// @notice HH3 (C1) and HH6: a balance checkpoint. Each leaf is an account and the lowest old token it held from the window
+    ///         start to the Safe's sale transaction (the snapshot's credit rules) plus what it had deposited on time, capped at its
+    ///         snapshot amount and every earlier root. checkpointBlock is the sale's block. HH5: lateTotal is the sum over leaves of
+    ///         max(0, amount - deposited), the L that sizes the late reserve.
     struct EligibilityRoot {
         bytes32 root;
         uint64 checkpointBlock;
+        uint256 lateTotal;
     }
 
     /// @notice One account's leaf and proof in one eligibility root, given in root order to lateDepositAndClaim.
@@ -184,10 +164,12 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
     event Refunded(address indexed holder, uint256 amount);
     event NewTokenDeposited(address indexed newToken, uint256 credited, uint256 rateWad, uint256 burnAt);
     event Claimed(address indexed holder, uint256 amount);
-    event LateClaimed(address indexed holder, uint256 oldIn, uint256 usdcMid, uint256 newGross, uint256 payout, uint256 penalty);
+    /// @notice HH5: `oldIn` old tokens went to BURN_ADDRESS; `gross` = floor(oldIn * rateWad / 1e18) left the reserve, `payout` of it
+    ///         went to the holder and `penalty` stays here for the burn.
+    event LateClaimed(address indexed holder, uint256 oldIn, uint256 gross, uint256 payout, uint256 penalty);
     event Burned(uint256 oldAmount, uint256 newAmount);
     event Rescued(address indexed token, address indexed to, uint256 amount);
-    event EligibilityRootAdded(uint256 indexed index, bytes32 root, uint64 checkpointBlock);
+    event EligibilityRootAdded(uint256 indexed index, bytes32 root, uint64 checkpointBlock, uint256 lateTotal);
 
     error ZeroAddress();
     error ZeroDuration();
@@ -205,8 +187,8 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
     error AlreadyRefunded();
     error InvalidNewToken();
     error ZeroRate();
-    error InsufficientCoverage(uint256 credited, uint256 required);
-    error ExcessiveSurplus(uint256 credited, uint256 required);
+    error RateMismatch(uint256 stated, uint256 computed);
+    error NothingToMigrate();
     error ClaimWindowClosed(uint256 burnAt);
     error ClaimWindowStillOpen(uint256 burnAt);
     error NothingToClaim();
@@ -217,15 +199,6 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
     error NotAPortal9Launch(address token);
     error WrongLaunchQuote(address quote);
     error LaunchPoolMismatch(bytes32 expected, bytes32 derived);
-    error DeadlineExpired(uint256 deadline);
-    error UsdcOutTooLow(uint256 usdcOut, uint256 minUsdcOut);
-    error NewOutTooLow(uint256 payout, uint256 minNewOut);
-    error NotSourcePool(address caller);
-    error NotPoolManager(address caller);
-    error NoSwapInFlight();
-    error PartialSell(int256 owed, uint256 expected);
-    error PartialBuy(int256 quoteDelta, int256 newDelta);
-    error TokensLeftBehind(address token, uint256 balance, uint256 before);
     error ProtectedToken();
     error RenounceDisabled();
     error TooManyEligibilityRoots();
@@ -235,6 +208,8 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
     error EligibilityProofCount(uint256 given, uint256 required);
     error InvalidEligibilityProof(uint256 index);
     error ExceedsEligibleBalance(uint256 limit, uint256 alreadyDeposited, uint256 requested);
+    error LateTotalRises(uint256 previous, uint256 stated);
+    error LateReserveExhausted(uint256 remaining, uint256 required);
 
     modifier inPhase(Phase required) {
         if (phase != required) revert WrongPhase(phase);
@@ -261,8 +236,8 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
         if (depositDuration_ == 0 || claimDuration_ == 0 || cancelGrace_ == 0) revert ZeroDuration();
         if (latePenaltyBps_ > MAX_LATE_PENALTY_BPS) revert PenaltyTooHigh(latePenaltyBps_);
 
-        _sellIsZeroForOne = _oldIsToken0(sourcePool_, oldToken_, quoteToken_);
-        poolManager = _poolManagerOf(portal_);
+        _checkSourcePool(sourcePool_, oldToken_, quoteToken_);
+        _checkPortal(portal_);
         oldToken = IERC20(oldToken_);
         quoteToken = IERC20(quoteToken_);
         sourcePool = sourcePool_;
@@ -364,7 +339,12 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
     // New token and claims
     // ---------------------------------------------------------------------------------------------
 
-    /// @notice R-5. Pulls the new token, fixes the rate, stores its Portal 9 pool and starts the claim clock (C6).
+    /// @notice R-5 and HH5. Pulls the new token (C, the balance delta), fixes the rate from C, D and the latest eligibility root's
+    ///         lateTotal L, ring-fences D * rate for on-time claims and L * rate for late claims, and starts the claim clock (C6).
+    /// @param rateWad_ The rate the signer expects: it must equal floor(C * 1e18 / (D + L)), or the call reverts (RateMismatch). It is
+    ///        not an input to anything: the rate is the contract's own arithmetic, and this makes the signed transaction state it.
+    /// @dev   The rate is a floor, so C - outstanding - lateReserve is at most (D + L) / 1e18 + 2 base units of dust, which stays
+    ///        here for burnAll. That replaces M1.11's MAX_INITIAL_SURPLUS_BPS: a typed rate can no longer strand anything.
     function depositNewToken(address newToken_, uint256 amount, uint256 rateWad_)
         external
         onlyOwner
@@ -374,30 +354,33 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
         if (newToken_ == address(0) || newToken_ == address(oldToken) || newToken_ == address(quoteToken)) {
             revert InvalidNewToken();
         }
-        if (rateWad_ == 0) revert ZeroRate();
-        V4PoolKey memory key = _launchPoolKey(newToken_);
+        uint256 n = eligibilityRoots.length;
+        if (n == 0) revert NoEligibilityRoot();
+        uint256 late = eligibilityRoots[n - 1].lateTotal;
+        uint256 d = totalDeposited;
+        if (d + late == 0) revert NothingToMigrate();
+        _launchPoolKey(newToken_);
 
         uint256 credited = _pull(IERC20(newToken_), amount);
-        uint256 required = Math.mulDiv(totalDeposited, rateWad_, WAD, Math.Rounding.Ceil);
-        if (credited < required) revert InsufficientCoverage(credited, required);
-        // With no on-time deposits there is nothing to check a rate against, and refusing would strand the
-        // migration in Withdrawn: every token is surplus by definition (D2).
-        if (totalDeposited != 0 && credited - required > Math.mulDiv(credited, MAX_INITIAL_SURPLUS_BPS, BPS)) {
-            revert ExcessiveSurplus(credited, required);
-        }
+        uint256 rate = Math.mulDiv(credited, WAD, d + late, Math.Rounding.Floor);
+        if (rate == 0) revert ZeroRate();
+        if (rate != rateWad_) revert RateMismatch(rateWad_, rate);
 
         newToken = newToken_;
-        newTokenPoolKey = key;
-        rateWad = rateWad_;
+        rateWad = rate;
         newTokenDeposited = credited;
-        outstanding = Math.mulDiv(totalDeposited, rateWad_, WAD, Math.Rounding.Floor);
+        outstanding = Math.mulDiv(d, rate, WAD, Math.Rounding.Floor);
+        lateTotal = late;
+        uint256 reserve = Math.mulDiv(late, rate, WAD, Math.Rounding.Floor);
+        lateReserveInitial = reserve;
+        lateReserve = reserve;
         claimStart = block.timestamp;
         burnAt = block.timestamp + claimDuration;
         phase = Phase.Claiming;
-        emit NewTokenDeposited(newToken_, credited, rateWad_, burnAt);
+        emit NewTokenDeposited(newToken_, credited, rate, burnAt);
     }
 
-    /// @notice R-6. Pays floor(deposited * rateWad / 1e18), once. Open to contracts by design.
+    /// @notice R-6. Pays floor(deposited * rateWad / 1e18), once, from outstanding only. Open to contracts by design.
     function claim() external nonReentrant inPhase(Phase.Claiming) {
         if (block.timestamp >= burnAt) revert ClaimWindowClosed(burnAt);
         if (claimed[msg.sender]) revert AlreadyClaimed();
@@ -412,117 +395,46 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
         emit Claimed(msg.sender, entitlement);
     }
 
-    /// @notice R-7 / Y6. A snapshot holder who missed the window swaps old tokens into the new token in one transaction:
-    ///         sourcePool sells them for quoteToken, the stored Portal 9 pool buys the new token with all of it (an ordinary
-    ///         public-class exact-input swap, which pays the launch's buy tax), and the caller gets 10,000 - latePenaltyBps
-    ///         of what came out. The rest stays here, counted in totalPenaltyHeld, for burnAll. Nothing is paid from anyone
-    ///         else's tokens, so a late claim can never short an on-time depositor.
+    /// @notice R-7 under HH5. A snapshot holder who missed the window sends old tokens to BURN_ADDRESS and is paid from the late
+    ///         reserve at the on-time rate less latePenaltyBps: gross = floor(credited * rateWad / 1e18) leaves the reserve,
+    ///         payout = floor(gross * (10,000 - latePenaltyBps) / 10,000) goes to the caller, and gross - payout stays here for
+    ///         burnAll. No swap, no price, no slippage: the payout is fixed when depositNewToken runs.
     ///         HH3 (C1): the caller can late-claim at most its limit, the minimum of its snapshot balance and its amount in every
     ///         eligibility root, less everything it has already deposited (on time and late). An added root can only lower it.
-    /// @dev   A fee-on-transfer old token can't take this path: a V3 pool refuses a callback that delivers less than it owes.
+    ///         The reserve can never be overdrawn: a draw above what is left reverts (LateReserveExhausted). With the tools' L (the
+    ///         sum of every quota) that never happens, since a sum of floors is at most the floor of the sum.
     /// @param eligibility One leaf and proof per eligibility root, in root order. Every root must be proven.
-    /// @param minUsdcOut The least quoteToken the sell may return.
-    /// @param minNewOut The least new token the caller may be paid, after the penalty.
-    function lateDepositAndClaim(
-        uint256 amount,
-        uint256 snapshotBalance,
-        bytes32[] calldata proof,
-        EligibilityProof[] calldata eligibility,
-        uint256 minUsdcOut,
-        uint256 minNewOut,
-        uint256 deadline
-    ) external nonReentrant inPhase(Phase.Claiming) {
+    function lateDepositAndClaim(uint256 amount, uint256 snapshotBalance, bytes32[] calldata proof, EligibilityProof[] calldata eligibility)
+        external
+        nonReentrant
+        inPhase(Phase.Claiming)
+    {
         if (block.timestamp >= burnAt) revert ClaimWindowClosed(burnAt);
-        if (block.timestamp > deadline) revert DeadlineExpired(deadline);
         uint256 limit = _lateLimit(msg.sender, snapshotBalance, proof, eligibility);
 
-        uint256 oldBefore = oldToken.balanceOf(address(this));
-        uint256 quoteBefore = quoteToken.balanceOf(address(this));
-
-        // Steps 1-2: credit the delta and write the cap's state before any swap.
         uint256 credited = _pull(oldToken, amount);
         uint256 already = deposited[msg.sender] + lateDeposited[msg.sender];
         if (already > limit || credited > limit - already) revert ExceedsEligibleBalance(limit, already, credited);
+
+        uint256 gross = Math.mulDiv(credited, rateWad, WAD, Math.Rounding.Floor);
+        uint256 payout = Math.mulDiv(gross, BPS - latePenaltyBps, BPS, Math.Rounding.Floor);
+        if (payout == 0) revert ZeroPayout();
+        uint256 remaining = lateReserve;
+        if (gross > remaining) revert LateReserveExhausted(remaining, gross);
+        uint256 penalty = gross - payout;
+
         lateDeposited[msg.sender] += credited;
         totalLateDeposited += credited;
-
-        // Step 3.
-        uint256 usdcMid = _sellOldTokens(credited);
-        if (usdcMid < minUsdcOut) revert UsdcOutTooLow(usdcMid, minUsdcOut);
-        if (usdcMid == 0) revert ZeroPayout();
-
-        _buyAndPay(credited, usdcMid, minNewOut, oldBefore, quoteBefore);
-    }
-
-    /// @dev R-7 steps 4-7. Everything is a balance delta, so other balances of this contract never mix in.
-    function _buyAndPay(uint256 credited, uint256 usdcMid, uint256 minNewOut, uint256 oldBefore, uint256 quoteBefore) private {
-        IERC20 newToken_ = IERC20(newToken);
-        uint256 newBefore = newToken_.balanceOf(address(this));
-        IArgusPoolManager(poolManager).unlock(abi.encode(usdcMid));
-        uint256 newGross = newToken_.balanceOf(address(this)) - newBefore;
-        uint256 payout = Math.mulDiv(newGross, BPS - latePenaltyBps, BPS, Math.Rounding.Floor);
-        if (payout < minNewOut) revert NewOutTooLow(payout, minNewOut);
-        if (payout == 0) revert ZeroPayout();
-        uint256 penalty = newGross - payout;
-
-        uint256 oldAfter = oldToken.balanceOf(address(this));
-        if (oldAfter > oldBefore) revert TokensLeftBehind(address(oldToken), oldAfter, oldBefore);
-        uint256 quoteAfter = quoteToken.balanceOf(address(this));
-        if (quoteAfter > quoteBefore) revert TokensLeftBehind(address(quoteToken), quoteAfter, quoteBefore);
-
-        totalPenaltyHeld += penalty;
+        lateReserve = remaining - gross;
         totalLatePaid += payout;
-        newToken_.safeTransfer(msg.sender, payout);
-        emit LateClaimed(msg.sender, credited, usdcMid, newGross, payout, penalty);
+        totalPenaltyHeld += penalty;
+        oldToken.safeTransfer(BURN_ADDRESS, credited);
+        IERC20(newToken).safeTransfer(msg.sender, payout);
+        emit LateClaimed(msg.sender, credited, gross, payout, penalty);
     }
 
-    /// @notice R-7's sell payment. Only sourcePool, and only during this contract's own sell: a V3 pool calls back the
-    ///         address that called `swap`, so no third party can reach this with the pool as sender.
-    function uniswapV3SwapCallback(int256 amount0Delta, int256 amount1Delta, bytes calldata data) external {
-        if (msg.sender != sourcePool) revert NotSourcePool(msg.sender);
-        if (!_reentrancyGuardEntered()) revert NoSwapInFlight();
-        uint256 credited = abi.decode(data, (uint256));
-        int256 owed = _sellIsZeroForOne ? amount0Delta : amount1Delta;
-        // Exact-input: the pool takes everything or stopped early on empty liquidity. Stopping early would strand old tokens.
-        if (owed <= 0 || uint256(owed) != credited) revert PartialSell(owed, credited);
-        oldToken.safeTransfer(msg.sender, credited);
-    }
-
-    /// @notice R-7's buy. Only the PoolManager, and only during this contract's own unlock: the PoolManager calls back the
-    ///         address that called `unlock`. A public-class swap: the sender isn't the Portal, so hookData would be
-    ///         ignored and is empty. The flash order matches Portal 9's own _swap: swap, sync, pay, settle, take.
-    function unlockCallback(bytes calldata data) external returns (bytes memory) {
-        address manager = poolManager;
-        if (msg.sender != manager) revert NotPoolManager(msg.sender);
-        if (!_reentrancyGuardEntered()) revert NoSwapInFlight();
-
-        uint256 usdcIn = abi.decode(data, (uint256));
-        V4PoolKey memory key = newTokenPoolKey;
-        address quote = address(quoteToken);
-        bool quoteIs0 = key.currency0 == quote;
-        int256 delta = IArgusPoolManager(manager).swap(
-            key,
-            V4SwapParams({
-                zeroForOne: quoteIs0,
-                amountSpecified: -SafeCast.toInt256(usdcIn),
-                sqrtPriceLimitX96: quoteIs0 ? MIN_SQRT_PRICE_PLUS_1 : MAX_SQRT_PRICE_MINUS_1
-            }),
-            ""
-        );
-        int256 amount0 = delta >> 128;
-        int256 amount1 = int256(int128(delta));
-        (int256 quoteDelta, int256 newDelta) = quoteIs0 ? (amount0, amount1) : (amount1, amount0);
-        if (quoteDelta != -SafeCast.toInt256(usdcIn) || newDelta <= 0) revert PartialBuy(quoteDelta, newDelta);
-
-        IArgusPoolManager(manager).sync(quote);
-        quoteToken.safeTransfer(manager, usdcIn);
-        IArgusPoolManager(manager).settle();
-        IArgusPoolManager(manager).take(newToken, address(this), uint256(newDelta));
-        return "";
-    }
-
-    /// @notice R-8. After the claim window anyone sends everything left to the burn address. Unclaimed
-    ///         on-time entitlements and the R-7 penalties go with it (A6, AR-6, Y6).
+    /// @notice R-8. After the claim window anyone sends everything left to the burn address: unclaimed on-time entitlements,
+    ///         the unclaimed late reserve, the held penalties and the rounding dust (A6, AR-6, HH5).
     function burnAll() external nonReentrant inPhase(Phase.Claiming) {
         if (block.timestamp < burnAt) revert ClaimWindowStillOpen(burnAt);
 
@@ -531,6 +443,7 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
         uint256 newAmount = newToken_.balanceOf(address(this));
 
         outstanding = 0;
+        lateReserve = 0;
         totalPenaltyHeld = 0;
         phase = Phase.Burned;
         if (oldAmount != 0) oldToken.safeTransfer(BURN_ADDRESS, oldAmount);
@@ -542,9 +455,10 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
     // Administration
     // ---------------------------------------------------------------------------------------------
 
-    /// @notice R-9. Recovers a foreign token sent by mistake. Never oldToken, newToken or quoteToken (R-10).
+    /// @notice R-9. Recovers a foreign token sent by mistake. Never oldToken or newToken (R-10). HH5: quoteToken is no longer
+    ///         protected, because no late claim holds it any more; USDC sent here by mistake would otherwise be stranded for good.
     function rescue(address token, address to) external onlyOwner nonReentrant {
-        if (token == address(oldToken) || token == newToken || token == address(quoteToken)) revert ProtectedToken();
+        if (token == address(oldToken) || token == newToken) revert ProtectedToken();
         if (to == address(0) || to == address(this)) revert InvalidRecipient();
 
         uint256 amount = IERC20(token).balanceOf(address(this));
@@ -555,7 +469,9 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
     /// @notice HH3 (C1). Adds a balance checkpoint. Append-only, at most MAX_ELIGIBILITY_ROOTS, from deployment until the claim
     ///         window closes. checkpointBlock is at or after the snapshot block and already mined. The contract can't check a
     ///         root's contents, but because a late claim is held to the minimum over every root, a root can only lower limits.
-    function addEligibilityRoot(bytes32 root, uint64 checkpointBlock) external onlyOwner {
+    ///         HH5: lateTotal_ is the root's L; a later root may not state a larger one (LateTotalRises). depositNewToken reads the
+    ///         latest root's; one added after it changes nothing already reserved, and can only lower limits.
+    function addEligibilityRoot(bytes32 root, uint64 checkpointBlock, uint256 lateTotal_) external onlyOwner {
         Phase p = phase;
         if (p == Phase.Burned || p == Phase.Cancelled) revert WrongPhase(p);
         if (p == Phase.Claiming && block.timestamp >= burnAt) revert ClaimWindowClosed(burnAt);
@@ -565,8 +481,12 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
         // snapshotBlock is 0 until openDeposits, which then refuses a snapshot after any checkpoint already added.
         if (checkpointBlock < snapshotBlock) revert CheckpointBeforeSnapshot(checkpointBlock, snapshotBlock);
         if (checkpointBlock >= block.number) revert CheckpointNotPast(checkpointBlock, block.number);
-        eligibilityRoots.push(EligibilityRoot({root: root, checkpointBlock: checkpointBlock}));
-        emit EligibilityRootAdded(index, root, checkpointBlock);
+        if (index != 0) {
+            uint256 previous = eligibilityRoots[index - 1].lateTotal;
+            if (lateTotal_ > previous) revert LateTotalRises(previous, lateTotal_);
+        }
+        eligibilityRoots.push(EligibilityRoot({root: root, checkpointBlock: checkpointBlock, lateTotal: lateTotal_}));
+        emit EligibilityRootAdded(index, root, checkpointBlock, lateTotal_);
     }
 
     /// @notice R-11. Ownership moves only through Ownable2Step.
@@ -575,8 +495,7 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Views (R-12). Every counter above is public. There is no late quote: it depends on two live pools, so it is computed
-    // off-chain (tools/migrate-checks late-quote) and bound by R-7's min-outs.
+    // Views (R-12). Every counter above is public: rateWad, outstanding, lateTotal, lateReserveInitial, lateReserve.
     // ---------------------------------------------------------------------------------------------
 
     /// @notice What claim() would pay `holder` right now: zero outside the live claim window, for a holder
@@ -584,6 +503,21 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
     function entitlementOf(address holder) external view returns (uint256) {
         if (phase != Phase.Claiming || block.timestamp >= burnAt || claimed[holder]) return 0;
         return Math.mulDiv(deposited[holder], rateWad, WAD, Math.Rounding.Floor);
+    }
+
+    /// @notice HH5: what lateDepositAndClaim would do with `oldIn` credited old tokens at the fixed rate: the reserve draw, the
+    ///         caller's payout and the penalty kept. Zero before depositNewToken. It does not check limits or the reserve.
+    function latePayoutOf(uint256 oldIn) external view returns (uint256 gross, uint256 payout, uint256 penalty) {
+        gross = Math.mulDiv(oldIn, rateWad, WAD, Math.Rounding.Floor);
+        payout = Math.mulDiv(gross, BPS - latePenaltyBps, BPS, Math.Rounding.Floor);
+        penalty = gross - payout;
+    }
+
+    /// @notice HH5: the latest eligibility root's lateTotal, the L depositNewToken would use now. Reverts before any root.
+    function latestLateTotal() external view returns (uint256) {
+        uint256 n = eligibilityRoots.length;
+        if (n == 0) revert NoEligibilityRoot();
+        return eligibilityRoots[n - 1].lateTotal;
     }
 
     /// @notice HH3: how many eligibility roots exist.
@@ -632,14 +566,14 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
 
     /// @dev R-5. The Portal is the pinned source of truth for what a launch is: a token with no record, a record still being
     ///      written (its pool id is set last) or another quote is refused. The key is rebuilt the way the Portal builds it
-    ///      and must hash to the recorded pool id, so a key that isn't the launch's own can't be stored.
-    function _launchPoolKey(address token) private view returns (V4PoolKey memory key) {
+    ///      and must hash to the recorded pool id, so a token that isn't a launch with the Portal's own pool is refused.
+    function _launchPoolKey(address token) private view {
         Portal9LaunchRecord memory r = IArgusPortal9(portal).launches(token);
         if (r.poolId == bytes32(0)) revert NotAPortal9Launch(token);
         address quote = address(quoteToken);
         if (r.quote != quote) revert WrongLaunchQuote(r.quote);
         bool quoteIs0 = quote < token;
-        key = V4PoolKey({
+        V4PoolKey memory key = V4PoolKey({
             currency0: quoteIs0 ? quote : token,
             currency1: quoteIs0 ? token : quote,
             fee: PORTAL9_DYNAMIC_FEE,
@@ -648,20 +582,6 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
         });
         bytes32 derived = keccak256(abi.encode(key));
         if (derived != r.poolId) revert LaunchPoolMismatch(r.poolId, derived);
-    }
-
-    /// @dev R-7 step 3: exact-input into the pinned pool, returning the measured quoteToken delta.
-    function _sellOldTokens(uint256 credited) private returns (uint256 usdcOut) {
-        uint256 before = quoteToken.balanceOf(address(this));
-        bool zeroForOne = _sellIsZeroForOne;
-        IArgusSourcePool(sourcePool).swap(
-            address(this),
-            zeroForOne,
-            SafeCast.toInt256(credited),
-            zeroForOne ? MIN_SQRT_PRICE_PLUS_1 : MAX_SQRT_PRICE_MINUS_1,
-            abi.encode(credited)
-        );
-        usdcOut = quoteToken.balanceOf(address(this)) - before;
     }
 
     /// @dev OpenZeppelin StandardMerkleTree leaf for ["address","uint256"].
@@ -680,16 +600,17 @@ contract ArgusMigration is Ownable2Step, ReentrancyGuard {
     }
 
     /// @dev v1.4 2.1: the pool's two tokens must be exactly oldToken and quoteToken, in either order.
-    function _oldIsToken0(address pool, address old, address quote) private view returns (bool oldIs0) {
+    function _checkSourcePool(address pool, address old, address quote) private view {
         address token0 = IArgusSourcePool(pool).token0();
         address token1 = IArgusSourcePool(pool).token1();
-        oldIs0 = token0 == old && token1 == quote;
+        bool oldIs0 = token0 == old && token1 == quote;
         if (old == quote || (!oldIs0 && !(token0 == quote && token1 == old))) revert InvalidSourcePool(token0, token1);
     }
 
-    function _poolManagerOf(address portal_) private view returns (address manager) {
-        manager = IArgusPortal9(portal_).poolManager();
-        if (manager.code.length == 0) revert InvalidPortal();
+    /// @dev The Portal must answer poolManager() with a contract. Nothing here uses the manager since HH5; the check stays as a
+    ///      cheap proof that `portal_` is a Portal, beside the deploy script's pin (R-13).
+    function _checkPortal(address portal_) private view {
+        if (IArgusPortal9(portal_).poolManager().code.length == 0) revert InvalidPortal();
     }
 
     function _nonZero(address account) private pure returns (address) {

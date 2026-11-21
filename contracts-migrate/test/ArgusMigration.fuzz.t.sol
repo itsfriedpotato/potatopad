@@ -61,47 +61,43 @@ contract ArgusMigrationFuzzTest is MigrationTestBase {
         assertGe(oldT.balanceOf(address(mig)), mig.totalDeposited());
     }
 
+    /// HH5: the neutral root (every snapshot balance) gives L = the sum of what wasn't deposited; C is the amount that makes the
+    /// target rate, plus up to one rate's worth of extra base units, so the contract's own floor decides the final rate.
     function _depositNewPhase(Case memory c) internal returns (uint256 rate) {
-        rate = _boundRate(c.rateSeed, c.oldDecimals, c.newDecimals);
+        uint256 target = _boundRate(c.rateSeed, c.oldDecimals, c.newDecimals);
+        _addNeutralRoot(mig);
         uint256 total = mig.totalDeposited();
-        uint256 required = Math.mulDiv(total, rate, 1e18, Math.Rounding.Ceil);
-        // At most the 20% of the deposit the contract allows, which is a quarter of coverage.
-        uint256 surplus = bound(c.surplusSeed, 0, required / 4);
-
-        if (required > 1) {
-            newT.mint(owner, required);
-            vm.startPrank(owner);
-            newT.approve(address(mig), required);
-            vm.expectRevert(abi.encodeWithSelector(ArgusMigration.InsufficientCoverage.selector, required - 1, required));
-            mig.depositNewToken(address(newT), required - 1, rate);
-            vm.stopPrank();
-            newT.burnFromForTest(owner);
-        }
-        _depositNew(required + surplus, rate);
+        uint256 late = mig.latestLateTotal();
+        uint256 amount = Math.mulDiv(target, total + late, 1e18, Math.Rounding.Ceil) + bound(c.surplusSeed, 0, (total + late) / 1e18);
+        autoNeutralRoot = false;
+        rate = _depositNew(amount);
+        assertEq(rate, Math.mulDiv(amount, 1e18, total + late), "rate = floor(C * 1e18 / (D + L))");
         assertEq(mig.outstanding(), Math.mulDiv(total, rate, 1e18));
+        assertEq(mig.lateReserve(), Math.mulDiv(late, rate, 1e18));
+        assertLe(amount - mig.outstanding() - mig.lateReserve(), (total + late) / 1e18 + 2, "only rounding dust is unreserved");
     }
 
-    /// A late deposit at any size pays the exact penalised output of the two swaps, or refuses on a fee-on-transfer old
-    /// token (a V3 pool won't take short) or on an amount too small to produce anything.
+    /// HH5: a late deposit at any size pays floor(floor(credited * rate) * (1 - penalty)) from the reserve, or refuses an amount too
+    /// small to pay anything. A fee-on-transfer old token is credited what arrived.
     function _latePhase(Case memory c, uint256 unit, uint256 cap) internal {
         uint256 penalty = mig.latePenaltyBps();
         uint256 lateIn = bound(c.lateSeed, unit, cap);
         uint256 lateCredit = _credit(lateIn, c.oldFeeBps);
-        (uint256 usdcMid, uint256 newGross, uint256 payout, uint256 penaltyPart) = _expectLate(lateCredit, penalty);
+        (uint256 gross, uint256 payout, uint256 penaltyPart) = _expectLate(lateCredit, penalty);
+        uint256 reserveBefore = mig.lateReserve();
+        uint256 outstandingBefore = mig.outstanding();
         bytes32[] memory p = _proofOf(carol);
+        ArgusMigration.EligibilityProof[] memory e = _elig(carol);
         vm.prank(carol);
-        if (c.oldFeeBps != 0) {
-            vm.expectRevert(bytes("IIA"));
-        } else if (usdcMid == 0 || payout == 0) {
-            vm.expectRevert(ArgusMigration.ZeroPayout.selector);
-        }
-        mig.lateDepositAndClaim(lateIn, cap, p, _elig(carol), 0, 0, block.timestamp);
-        if (c.oldFeeBps == 0 && usdcMid != 0 && payout != 0) {
+        if (payout == 0) vm.expectRevert(ArgusMigration.ZeroPayout.selector);
+        mig.lateDepositAndClaim(lateIn, cap, p, e);
+        if (payout != 0) {
             assertEq(newT.balanceOf(carol), payout);
             assertEq(mig.totalPenaltyHeld(), penaltyPart);
-            assertEq(payout + penaltyPart, newGross);
-            assertEq(oldT.balanceOf(address(mig)), 0, "the late old tokens were sold");
-            assertEq(usdc.balanceOf(address(mig)), 0, "all the USDC was spent");
+            assertEq(mig.lateReserve(), reserveBefore - gross, "the reserve lost the full draw");
+            assertEq(mig.outstanding(), outstandingBefore, "on-time untouched");
+            assertEq(oldT.balanceOf(address(mig)), 0, "the late old tokens went to 0x...dEaD");
+            assertEq(usdc.balanceOf(address(mig)), 0);
         }
     }
 
@@ -122,10 +118,10 @@ contract ArgusMigrationFuzzTest is MigrationTestBase {
         _latePhase(c, unit, cap);
 
         // On-time claims are whole whatever the late path did. The zero case is a rate below dust.
-        assertGe(newT.balanceOf(address(mig)), mig.outstanding() + mig.totalPenaltyHeld());
+        assertGe(newT.balanceOf(address(mig)), mig.outstanding() + mig.lateReserve() + mig.totalPenaltyHeld());
         _claimOrZero(alice, aliceOwed);
         _claimOrZero(bob, bobOwed);
-        assertGe(newT.balanceOf(address(mig)), mig.outstanding() + mig.totalPenaltyHeld());
+        assertGe(newT.balanceOf(address(mig)), mig.outstanding() + mig.lateReserve() + mig.totalPenaltyHeld());
 
         vm.warp(mig.burnAt());
         mig.burnAll();
@@ -178,34 +174,45 @@ contract ArgusMigrationFuzzTest is MigrationTestBase {
         _lifecycle(Case(8, 6, FEE_BPS, a, b, l, r, s, p));
     }
 
-    /// Coverage boundary at every decimals scale: required - 1 refuses and required succeeds, exactly.
-    function testFuzz_coverageBoundary(uint256 totalSeed, uint256 rateSeed, uint8 decimalsSeed) public {
+    /// HH5: the rate boundary at every decimals scale and any D and L. The contract's rate is floor(C * 1e18 / (D + L)); one above or
+    /// below it is refused (RateMismatch); the two ring-fences and the dust add up to C exactly.
+    function testFuzz_rateBoundary(uint256 depositSeed, uint256 lateSeed, uint256 amountSeed, uint8 decimalsSeed) public {
         uint8 oldDecimals = [6, 8, 18][decimalsSeed % 3];
         uint8 newDecimals = [18, 6, 8][(decimalsSeed / 3) % 3];
         _deployBase(oldDecimals, 0, newDecimals, PENALTY);
-        uint256 total = bound(totalSeed, 1, 1e12 * _unit(oldDecimals));
-        address[] memory hs = new address[](1);
-        uint256[] memory bs = new uint256[](1);
-        (hs[0], bs[0]) = (alice, total);
+        uint256 cap = 1e12 * _unit(oldDecimals);
+        uint256 d = bound(depositSeed, 0, cap);
+        uint256 l = bound(lateSeed, d == 0 ? 1 : 0, cap);
+        address[] memory hs = new address[](2);
+        uint256[] memory bs = new uint256[](2);
+        (hs[0], bs[0]) = (alice, cap);
+        (hs[1], bs[1]) = (bob, cap);
         _setTree(hs, bs);
-        _fund(alice, total);
+        _fund(alice, cap);
         _open();
-        _deposit(alice, total);
+        if (d != 0) _deposit(alice, d);
         _warpToDepositEnd();
         _withdraw();
-        uint256 rate = _boundRate(rateSeed, oldDecimals, newDecimals);
-        uint256 required = Math.mulDiv(total, rate, 1e18, Math.Rounding.Ceil);
-        newT.mint(owner, required);
+        _addRootWithLate(mig, holders, snaps, l);
+        uint256 amount = bound(amountSeed, Math.mulDiv(d + l, 1, 1e18) + 1, 1e30);
+        uint256 rate = Math.mulDiv(amount, 1e18, d + l);
+        newT.mint(owner, amount);
         vm.startPrank(owner);
-        newT.approve(address(mig), required);
-        if (required > 1) {
-            vm.expectRevert(abi.encodeWithSelector(ArgusMigration.InsufficientCoverage.selector, required - 1, required));
-            mig.depositNewToken(address(newT), required - 1, rate);
+        newT.approve(address(mig), amount);
+        vm.expectRevert(abi.encodeWithSelector(ArgusMigration.RateMismatch.selector, rate + 1, rate));
+        mig.depositNewToken(address(newT), amount, rate + 1);
+        if (rate > 1) {
+            vm.expectRevert(abi.encodeWithSelector(ArgusMigration.RateMismatch.selector, rate - 1, rate));
+            mig.depositNewToken(address(newT), amount, rate - 1);
         }
-        mig.depositNewToken(address(newT), required, rate);
+        mig.depositNewToken(address(newT), amount, rate);
         vm.stopPrank();
         assertEq(uint8(mig.phase()), uint8(ArgusMigration.Phase.Claiming));
-        assertGe(newT.balanceOf(address(mig)), mig.outstanding());
+        uint256 dust = amount - mig.outstanding() - mig.lateReserve();
+        assertEq(mig.outstanding(), Math.mulDiv(d, rate, 1e18));
+        assertEq(mig.lateReserve(), Math.mulDiv(l, rate, 1e18));
+        assertLe(dust, (d + l) / 1e18 + 2);
+        assertEq(newT.balanceOf(address(mig)), mig.outstanding() + mig.lateReserve() + dust);
     }
 
     /// Fee-on-transfer: the snapshot cap is on what was credited, so a holder can reach it exactly and no further.
