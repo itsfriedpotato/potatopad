@@ -1,125 +1,196 @@
-# Argus Migrate M1.11: HH1, the configurable fee
+# Argus Migrate M1.11: Review 10 (HH2, HH3, HH4 and the dead-address ruling)
 
-Branch `feat/argus-migrate-m18`, from `86d8a10c` (pushed; PR #158 into `arc-chain`). Spec: `docs/migrate/ARGUS_MIGRATE_PRD_FINAL_v2.1_2026-11-19.md` (PRD v2.1), which began as a byte-for-byte copy of v2.0 (`cmp`).
+Branch `feat/argus-migrate-m18`, from `86d8a10c` (pushed; PR #158 into `arc-chain`; the head Andrew's Review 10 reviewed). Spec: `docs/migrate/ARGUS_MIGRATE_PRD_FINAL_v2.1_2026-11-20.md` (PRD v2.1; v2.0 is unchanged). Hand-off: `outputs/argus/ARGUS_MIGRATE_HANDOFF_2026-11-20.md` (v3.2), outside the repo.
 
-`contracts-migrate/src` sha256 `d2aa158d6c7da35866b72187517a701406c856e6221bcf7b875c75110947fcbb` at the start and the end (`find contracts-migrate/src -type f | sort | xargs cat | shasum -a 256`); `contracts-migrate/script` sha256 `4d46d6ca52f0d71f32d5c0c70aa5a8f5e53a975e081394521f94e2d0e069328f` at the start and the end (same method). Neither directory has a change in `git diff 86d8a10c`. Nothing was deployed or broadcast to a real chain, no key was used, nothing was pushed. Mainnet was read only through `ARC_RPC_URL`, behind the tools' loopback relay; the URL is in no file.
+**NOT READY FOR LAUNCH.** C2 is open (HH4). `ArgusMigration.sol` changed (HH3), so it needs a new contract audit round before anything is deployed.
 
-## 1. HH1 (M, 2026-11-19)
-
-The migration fee is configurable per migration. The contract has no fee and does not change; the fee is the Safe's own USDC transfer at runbook step 7. Each plan file carries a required `feeBps`, an integer from 0 to 500 (5%, the cap), with no default; a missing or out-of-range value is refused. 0 waives it: no step 7, no fee wallet, no fee transfer, and all of the sale's proceeds go into the launch. The Safe's signers (Potato and the Argus team) decide `feeBps` before `openDeposits`; it is printed for every signer at step 3, announced, shown on the page, and locked from then on. KAIRO's fee is undecided: PRD v2.1 open item O17, the Argus team's, due before deposits open.
-
-## 2. Every place the fee was fixed (Step 2)
-
-Found with `git grep -n -E "FEE_BPS|250n|\b250\b|2\.5 ?%|feeBps"` and `git grep -i fee` over `tools/`, `migrate-web/` and `contracts-migrate/test`, then each hit read. At `86d8a10c`:
-
-| Place | What |
-|---|---|
-| `tools/migrate-checks/src/check-launch-lib.ts:290` | `FEE_BPS = 250n`, used at `:350` and in `feeFor` `:405`; messages at `:185`, `:353`, `:432`, `:465` |
-| `src/own-launch.ts:386` | `FEE_BPS = 250n` in `checkDevBuySpend` (`:390`, `:392`) |
-| `src/g2-recovery.ts:23` | `FEE_BPS = 250n`; header "2.5% fee" `:100` |
-| `src/bundle-sell.ts:137` | inline `250n` in the dev-buy projection; "after the 2.5%" `:139`, `:220` |
-| `src/check-launch.ts:130`, `:235`, `:236`, `:309` | "floor(proceeds * 250 / 10000)" and "2.5%" printed |
-| `src/build-launch.ts:160`, `:210` | `feeFor`; "the 2.5% left in" |
-| `src/plan-step10.ts:200`, `:328`, `:343` | `checkDevBuySpend`; "After the 2.5% fee"; the supply share measured at 2.5% |
-| `src/open-check.ts`, `src/sell-floor.ts` | no fee; signing tools that now print it |
-| `scripts/rehearse-live.ts:20`, `:307`, `:338`, `:466`, `:477`, `:611` | `250n` twice, the table header, step 7 always run |
-| `scripts/measure-z3.ts:4`, `:122` | `250n` |
-| proofs: `prove-fee.ts:2,184`, `prove-check-launch.ts:3,116`, `prove-build-launch.ts:88`, `prove-own-launch.ts:622`, `prove-audit-fixes.ts:60,151,208`; `arc-rig.ts:123` (plan `{allowedModules}` only) | `250n` |
-| unit tests: `check-launch-lib.test.ts:57,276,313`, `own-launch.test.ts:259` | 2.5% assumed |
-| `tools/migrate-checks/README.md:74,117,141,142,158` | "2.5%", `floor(proceeds * 250 / 10000)` |
-| `migrate-web/e2e/fork-kit.ts:169,177` | `250n` |
-| `migrate-web/src/views/Holder.tsx:328`, `src/lib/wording.ts:28,30`, `src/views/Team.tsx:54,66-69` | "2.5%"; step 7 always listed |
-| `migrate-web/DEMO.md:16`, `migrate-web/README.md:82` | "2.5% fee" |
-| PRD v2.0 §1, §4, §5 steps 4, 7, 8, Y2, BB2, R9-29 | a fixed 2.5% |
-| `contracts-migrate/test/fork/Portal9Migration.fork.t.sol:41,109,124` | `FEE_BPS = 250` in a forge fork test of steps 6 and 7 |
-
-`tools/migrate-snapshot`: 0 hits for the migration fee (every "fee" there is a pool fee). The `2_500` hits in the forge tests and the page are `latePenaltyBps`, not the fee.
-
-**Left as it is, by choice:** the forge fork test `Portal9Migration.fork.t.sol` keeps `FEE_BPS = 250` as a test-only example of steps 6 and 7 against the contract, which has no fee; changing it proves nothing about HH1. Its comment at `:109` still says "2.5%".
-
-**The grep at the end** (`git grep -n -E "250n|\b250\b|2\.5 ?%|FEE_BPS = " -- tools/migrate-checks/src migrate-web/src`, excluding tests): 7 hits, every one an example or a record: `MAX_FEE_BPS` itself and three example strings in `src/fee.ts` (`:16`, `:45`, `:55`, `:66`: "like 250 for 2.5%"), v1.0's historical 2.5% column in `g2-recovery.ts:28`, `:105`, and the supply share the rehearsal measured with a 2.5% fee in `plan-step10.ts:361`. No tool or page keeps a fee constant: `src/fee.ts` is the only definition.
-
-## 3. Every change, with its commit and proof
-
-| What | Commits | Proof |
+| Measured | `86d8a10c` | after M1.11 |
 |---|---|---|
-| PRD v2.1: the HH1 row, every fixed 2.5% rule replaced by the plan's fee (2.5% kept as a labelled example and in the historical rows), O17, §9's `VITE_FEE_BPS`; later notes for the audit fixes | `b7e46e99`, `9fb292ef`, `07254900`, `5fbde279` | Docs; `cmp` with v2.0 before editing |
-| `src/fee.ts`: `MAX_FEE_BPS = 500n`, `feeOf` (rounds down), plan fee terms, `--fee-bps` parsing, the fee line. `FEE_NOT_STATED`, `FEE_ABOVE_CAP`, `FEE_INVALID`, `FEE_WALLET`, `FEE_WAIVED_BUT_STATED`, `FEE_WAIVED`, `FEE_WAIVED_USDC_OUT`. Every tool uses it; `check-launch-lib`, `own-launch`, `g2-recovery` and `bundle-sell` lose their constants. Every plan mode reads `feeBps`; steps 8 and 9 hold the spend to proceeds less `feeOf`; every signing tool prints the fee line; `open-check` adds the step-4 note; `g2-recovery` takes `--fee-bps` | `fee707e8` | `fee.test.ts`; HH1 tests in `check-launch-lib.test.ts` and `own-launch.test.ts`: 3 of 3 fail on `86d8a10c` (with only `fee.ts` added so they load), pass after |
-| Proofs and harness: every plan states `feeBps`; `prove:fee` HH1-1 to HH1-5 (0 and 500 end to end to PLAN OK, waived USDC out refused at check-launch and plan-step10, a fee paid under a waived plan refused, bad `feeBps` refused); waived cases in `prove:build-launch`, `prove:open-check`, `prove:step10`; `rehearse:live` and `measure-z3` take `--fee-bps` | `118f0b2c` | The proofs, section 5 |
-| Page: required `VITE_FEE_BPS` through the tools' parser; the warnings and `/team` follow it; waived `/team` has no step 7; the fork kit and the demo take the fee; e2e adds `withdrawn-waived` | `aae49aa6` | `config.test.ts`, `wording.test.ts`, `team.test.ts` HH1 tests: 3 of 3 fail on `86d8a10c`, pass after; Playwright holder and team HH1 cases |
-| Tools README | `fcc94a86`, `9fb292ef`, `3b60a294` | Docs |
-| Audit fixes | section 4 | section 4 |
-| Screenshots regenerated once, deliberately (the fee text; `19-…` and `26-…` are the waived scenario) | `7a587023` | Playwright run 1 |
-| `rehearse:live`'s waived USDC-out case sends the transfer as the impersonated Safe: through `execTransaction` it used launch.json's nonce, and check-launch stopped on `STALE_NONCE` before the transfer (a harness bug; the tool was right) | `7df53dfd` | rehearse:live run 4 |
+| `shasum -a 256 contracts-migrate/src/ArgusMigration.sol` | `d2aa158d6c7da35866b72187517a701406c856e6221bcf7b875c75110947fcbb` | `fc2b0960da71989185d11daef56c4352d40860efb1487e9b02ed3bd1364edead` |
+| runtime bytes (`forge build --sizes`) | 14,834 | 16,762 (EIP-170 margin 7,814) |
+| creation bytes | 16,587 | 18,515 |
 
-## 4. Audits (Step 6)
+`tools/migrate-checks/src/argus-migration.pin.json` is regenerated from the new build (`scripts/pin-migration-code.ts`). Nothing was deployed or broadcast to a real chain, no key was used, nothing was pushed. Mainnet was read only through `ARC_RPC_URL`, behind the tools' loopback relay; the URL is in no file.
 
-Fresh subagents, read-only, each given PRD v2.1 and its scope only (the diff from `86d8a10c` plus each changed file in full), and asked for any way a configurable fee could lead a signer or holder to sign something that takes more than the announced fee, sends it to the wrong wallet, strands proceeds, or confuses a waived fee with a paid one.
+## 0. What the earlier, unpushed M1.11 run built, and how it was reworked
 
-| Scope | Round 1 | Round 2 | Round 3 |
-|---|---|---|---|
-| Tools (`tools/`) | 0 H, 2 M, 4 L | 0 H, 1 M, 4 L | 0 H, 1 M (conditional), 3 L |
-| Page (`migrate-web/`) | 0 H, 1 M, 2 L | 0 H, 1 M, 4 L | 0 H, 1 M, 2 L |
+The first M1.11 run (ruling HH1 of 2026-11-19, superseded) left 17 local commits, `b7e46e99` to `11dc7c30`. It built a configurable fee through one module, `tools/migrate-checks/src/fee.ts`, with these HH1 rules: `feeBps` required with no default (`FEE_NOT_STATED`), out of range `FEE_ABOVE_CAP` or `FEE_INVALID`, a waived plan naming a wallet `FEE_WAIVED_BUT_STATED`, step 7 at 0 `FEE_WAIVED`, `--announced-fee-bps` after step 3 (`FEE_NOT_ANNOUNCED`, `FEE_CHANGED`), a no-dust spend rule at 0 only (`checkWaivedSpend`), a required `VITE_FEE_BPS`, and KAIRO's fee as open item O17, which HH2 closes: KAIRO's fee is 0. Its three audit rounds reviewed that HH1 code (section 5). Its report counted forge 222, tools 333, page 105 and Playwright 23; those were HH1-era counts and are replaced by section 6.
 
-**Every Medium, and its fix (each with a test that fails before and passes after):**
-- **Tools R1 M-1:** with the fee waived, any USDC transfer out after the sale blocked steps 8 and 9 for good. Fix (`3851a24e`): each known transfer can be stated exactly (`--ack-usdc-out <tx>:<raw>`), and with the fee waived the launch must spend at least every raw unit the sale paid (`checkWaivedSpend`, no dust, no flag), so a fee paid under a waived plan still can't be stated away. Also closes R1 L-1 (native-value outflows log no Transfer). The auditor's own suggestion, a plain override, was not taken: it would have let exactly that fee pass.
-- **Tools R1 M-2:** nothing held steps 5 to 9 to the fee announced at step 3. Fix (`3851a24e`, `6b279624`): `--announced-fee-bps`, required on `bundle-sell`, `sell-floor`, `check-launch`, `build-launch` (not `--mine-salts`) and `plan-step10` (not `--preflight`): `FEE_NOT_ANNOUNCED`, `FEE_CHANGED`.
-- **Page R1 M-1:** nothing tied `VITE_FEE_BPS` to the plan. Fix (`7f24913a`): the build stamps it into `index.html`; `npm run check:fee` refuses a build whose fee isn't the plan's.
-- **Page R2 M-1:** `/team` filled `--announced-fee-bps` from `VITE_FEE_BPS`, which `check:fee` ties to the plan, so a plan and page both edited after `openDeposits` passed. Fix (`07254900`): `/team` prints a placeholder from the announcement, never its own figure.
-- **Tools R2 M-1:** under a paid fee, a second payout after step 7 could pass step 8 with a negative `--ack-usdc-vs-sale`. Fix (`35956a92`): at step 8 the launch never spends less than the sale less exactly the fee, with no dust and no statement. Step 9 keeps its exact `--ack-dev-buy-short`, because by then the launch is irreversible and refusing would strand it.
-- **Page R3 M-1 (UNREVIEWED):** `check:fee` held the page only to `plan.json`. Fix (`5fbde279`): it also requires `--announced-fee-bps` and refuses a plan that isn't the announcement.
-- **Tools R3 M-1 (UNREVIEWED; conditional on Arc USDC allowing `transferFrom` of 0, as FiatToken does):** zero-value Transfer logs from the Safe, which anyone could emit, would block a waived migration. Fix (`3b60a294`): zero-value Transfers are not outflows; every unstated transfer is listed with the statement it needs.
+This session kept the module, its consumers, `check:fee`'s stamp and the zero-fee USDC-out checks (`checkNoUsdcOut`, `--ack-usdc-out`), and reworked the rest to HH2 (section 2). Every HH1-era name above survives only here and in PRD v2.1's labelled history.
 
-The two round-3 fixes came after the last round in their scope and have had no audit round.
+## 1. Owner rulings (verbatim in PRD v2.1 and the hand-off)
 
-**Lows fixed:** tools R1 L-3 (`sell-floor` checks the fee wallet against the command line's roles), R1 L-4 (the refusal no longer suggests relabelling a waived fee as paid), R2 L-1 (no dust below the sale less the fee), R2 L-4 (end-to-end announced-fee cases for `build-launch` and `plan-step10`), R3 L-2 (help text and README no longer offer a negative statement), R3 Info (the announcement is checked before `FEE_WAIVED`); page R1 L-1, L-2, R2 L-1, L-3, L-4, R3 L-1.
+- **HH2 (M, 2026-11-20):** the migration fee is configurable and the baseline is 0; KAIRO launches at 0. Supersedes R10-01's fixed constant; one module is the only source of the fee rules, and a stale plan cannot silently bring a fee back. **O17 is closed: KAIRO's fee is 0.**
+- **HH3 (M, 2026-11-20):** C1 is fixed with Andrew's design: balance checkpoints, the limit is the minimum, the contract enforces it.
+- **HH4 (M, 2026-11-20):** C2 is open. The late-claim payout path, penalty (2,500 bps) and swap route are unchanged.
+- **Dead address (owner ruling 2026-11-20):** the snapshot and every checkpoint skip dEaD's balances and LP positions; no credit, its KAIRO in the pool counts as excluded, no stop, not reported unexplained.
 
-**Lows left open** (none takes money beyond the announced fee; each fails closed or is liveness or wording):
-- Tools: `plan-step10` doesn't read a paid `feeTx` (R1 L-2) and keeps `--ack-dev-buy-short` and the $1 dust at step 9 (R3 L-1), by design, for a launch that is already irreversible; a waived launch that spent less than the sale (signed outside the tools) can't be planned at step 9 (R3 L-1). The fee wallet isn't held to the announcement, only `feeBps` (R2 L-3, R3 L-3): GG7 lets Potato change the wallet at any time. With a waived fee the Safe's own pre-sale USDC can stand in for a stated outflow (R2 L-3). `planFromFile` doesn't refuse unknown keys (R2 I-4).
-- Page: the stamp names no migration (R2 L-2); `check:fee` isn't wired into `npm run build` (R3 L-2); no e2e scenario takes a waived fee through Claiming (Info).
+## 2. HH2: the configurable fee at baseline 0 (no contract change)
 
-## 5. Test counts, from clean (Step 5)
+`tools/migrate-checks/src/fee.ts` is the only definition: `DEFAULT_FEE_BPS = 0n`, `MAX_FEE_BPS = 500n`, `EXAMPLE_PAID_FEE_BPS = 250n` (proofs, e2e and demo paid case only), `feeOf`, `launchSpendOf`, `isFeeWaived`, `feeBpsFromJson` (absent is 0), `feeBpsFromText` (the required flag), `feeBpsFromSetting` (`VITE_FEE_BPS`, unset is 0), `feeTermsOf`, `feeHeadline`, `checkFeeBpsFlag`, `requirePaidFee`. Codes: `FEE_BPS_OUT_OF_RANGE`, `FEE_BPS_REQUIRED`, `FEE_BPS_MISMATCH` (naming both values), `FEE_FIELDS_AT_ZERO`, `FEE_IS_ZERO`, `FEE_WALLET`, `FEE_WAIVED_USDC_OUT`. Every tool that spends or checks the Safe's USDC (`check-launch`, `build-launch` except `--mine-salts`, `plan-step10` except `--preflight`, `bundle-sell`, `sell-floor`, `g2-recovery`) takes `--fee-bps` and prints `MIGRATION FEE: <n> bps (<pct>%)` first. One spend rule at every fee: `USDC_NOT_FROM_SALE` (nothing below, $1 above unless stated) and `DEV_BUY_SHORT` ($1 below unless stated). At 0 there is no step 7 and `readFeePaid` is skipped.
 
-| Suite | Result |
+| Requirement | Test |
 |---|---|
-| forge test, `ARC_RPC_URL` set (fork lane) | 222 passed, 0 failed, 0 skipped, 14 suites (no contract or test change) |
-| tools/migrate-checks unit | 333 passed, 0 failed, 0 skipped (317 at `86d8a10c`) |
-| tools/migrate-snapshot unit | 53 passed, 0 failed, 0 skipped |
-| migrate-web unit (vitest, build and demo-guard tests included) | 105 passed, 0 failed, 0 skipped, 20 files (96 at `86d8a10c`) |
-| tsc | clean in all three packages |
-| prove:fee | 32 of 32 (M1.10: 25) |
-| prove:check-launch | 66 of 66 |
-| prove:build-launch | 36 of 36 (M1.10: 28) |
-| prove:open-check | PASSED, 75 cases (M1.10: 65) |
-| prove:step10 | PASSED, 51 cases (M1.10: 41) |
-| prove:own-launch | PASSED, 50 cases |
-| prove:bundle-sell | 21 of 21 |
-| prove:sell-floor | PASSED, 47 cases |
-| prove:late-quote | PASSED, 14 cases |
-| prove:audit-fixes | 20 of 20 |
-| prove:local | PASSED |
-| migrate-snapshot prove:local | PASSED (3 must-fail runs, 9 of 9 T15 cases); it rewrote `contracts-migrate/test/fixtures/merkle-parity.json` again (M1.10's known side effect), restored |
-| npm run build | passed |
-| Playwright run 1 | 23 passed, 0 skipped (21 plus the two HH1 cases); regenerated `docs/migrate/ui/` (`7a587023`) |
-| Playwright run 2 | 23 passed, 0 skipped (screenshots to scratch) |
-| npm run demo | DEMO READY (the demo's fee 2.5%: 520,533 raw on a 20,821,359 raw sale); SIGINT: 0 processes left |
-| rehearse:live --fee-bps 0 | REHEARSAL PASSED at Arc block 32113230 (run 4, fresh folder, at `7df53dfd`): 20 pass lines, 28 wrong inputs refused (FEE_NOT_STATED, FEE_ABOVE_CAP, FEE_WAIVED at `--fee-expected` and `--step7`, FEE_WAIVED_BUT_STATED for feeWallet and feeTx, FEE_WAIVED_USDC_OUT among them); every turnout row fee 0, net = recovered; 423 included holders with code; launch 11,372,288 gas, 67.78% of Arc's cap. Earlier runs, not counted: run 1 timed out on the fork (a deposit receipt after 900 s, no assertion); run 2 failed on the harness bug fixed in `7df53dfd`; run 3 passed every step it ran but re-used run 1's snapshot, so it ended INCOMPLETE by design |
+| No fee rate outside the module (tools/src, rehearse-live, measure-z3, migrate-web src, e2e, demo, scripts; ≥60 files; two allowed lines are v1.0's historical table) | `tools/migrate-checks/src/fee-consumers.test.ts` "no hard-coded fee rate…", "the grep catches a planted fee rate" |
+| Every consumer computes the same spend (0, 1, 250, 500 bps × 6 proceeds) | `fee-consumers.test.ts` "every consumer computes the same launch spend…" |
+| `--fee-bps` required, mismatch, range | `fee.test.ts` "HH2 anti-stale…", "--fee-bps text is required…", "feeBps from the plan…" |
+| First line | `fee.test.ts` "the printed percentage and the first line" |
+| At 0: `FEE_FIELDS_AT_ZERO`, `FEE_IS_ZERO` | `fee.test.ts`; `check-launch-lib.test.ts` "HH2: absent feeBps is 0…" |
+| Spend arithmetic at 0 and 250 (kills the surviving mutants at `86d8a10c` `check-launch-lib.ts:352`, `:353`, `:369`) | `check-launch-lib.test.ts` "HH2: saleDifferenceFor at 0 and 250 bps…" |
+| `DEV_BUY_SHORT` at 0 within $1 | `own-launch.test.ts` "HH2: the launch must spend…" |
+| Page: "No migration fee is taken from the USDC the sale recovers." at 0; never "Argus takes no fee"; no buy-tax dollar figure | `migrate-web/src/lib/wording.test.ts`; e2e "HH2: built with the default fee (0)…" |
+| `/team`: no step-7 row at 0 | `team.test.ts` "HH2: /team shows the fee…"; e2e team "HH2: team view at the default fee (0)…" |
+| `VITE_FEE_BPS` defaults to 0 | `config.test.ts`; `fee-check.test.ts` |
+| Proofs at 0 and 250 | prove:fee (32), prove:build-launch, prove:check-launch, prove:own-launch, prove:audit-fixes; forge `test_fork_fullMigration_*` (0) and `test_fork_fullMigration_feeBps250` |
 
-All proofs ran once from clean at `3b60a294` (the last tool or page code commit; `7df53dfd` changes only the rehearsal script, proven by rehearse run 4); every earlier proof run in this session was on intermediate code and is not counted.
+## 3. HH3: C1, the late-claim eligibility limit (contract change)
 
-## 6. What is not proven
+**Contract API** (`contracts-migrate/src/ArgusMigration.sol`):
+- `addEligibilityRoot(bytes32 root, uint64 checkpointBlock)`: owner only; every phase but Burned and Cancelled, and in Claiming only before `burnAt` (`ClaimWindowClosed`); `root ≠ 0` (`ZeroRoot`); at most `MAX_ELIGIBILITY_ROOTS = 8` (`TooManyEligibilityRoots`); `snapshotBlock ≤ checkpointBlock < block.number` (`CheckpointBeforeSnapshot`, `CheckpointNotPast`); `openDeposits` refuses a snapshot block after a checkpoint added in Created. Append-only: `eligibilityRoots(i)` has no setter. Emits `EligibilityRootAdded(index, root, checkpointBlock)`.
+- Leaf: `keccak256(bytes.concat(keccak256(abi.encode(ELIGIBILITY_TAG, rootIndex, account, amount))))`, `ELIGIBILITY_TAG = keccak256("ArgusMigration.eligibility.v1")`.
+- `lateDepositAndClaim(amount, snapshotBalance, proof, EligibilityProof[] eligibility, minUsdcOut, minNewOut, deadline)`: `NoEligibilityRoot`; the snapshot proof first (`InvalidProof`); one `(amount, proof)` per root in root order (`EligibilityProofCount`, `InvalidEligibilityProof(i)`); `limit = min(snapshot, every checkpoint)`; `ExceedsEligibleBalance(limit, alreadyDeposited, requested)`.
+- `eligibilityRootCount()`, `lateClaimLimit(holder, snapshotBalance, proof, eligibility)` returning `(limit, alreadyDeposited, available)`.
+- Unchanged: on-time deposits, the payout, the penalty, the swaps, `burnAll`, `cancel`, `cancelStale` (HH4). 7 new errors, 51 in the ABI.
 
-- Everything M1.10 §5 lists, unchanged: no real Safe signature; the hook-salt cross-check not run; `collect` recipient 0 on Arc taken from source; `classify-holders` not at the launch block.
-- Whether Arc's USDC allows `transferFrom` of 0 (tools R3 M-1's premise) was not measured; the fix holds either way.
-- Whether a native-value transfer out of the Safe logs a USDC `Transfer` on Arc was not measured; `checkWaivedSpend` binds either way.
-- `--announced-fee-bps` can only check that the figure typed equals the plan's; nothing can check that it was typed from the announcement.
-- The two round-3 fixes (`5fbde279`, `3b60a294`) are unreviewed.
-- The waived path on the page after the launch (Claiming with fee 0) has no e2e case; the tools' waived path to Claiming is proven by `prove:fee` HH1-1 and `rehearse:live --fee-bps 0`.
+| Requirement | Test (`contracts-migrate`) |
+|---|---|
+| auth, zero root, event and storage, append-only, cap 8, future block, before snapshot, Created then openDeposits, phases | `test/ArgusMigration.eligibility.t.sol` `test_HH3_add_*` (9), `test_HH3_tagIsTheContracts` |
+| on-time deposits not held to checkpoints | `test_HH3_onTimeDepositIgnoresCheckpoints` |
+| `NoEligibilityRoot` | `test_HH3_late_noRootRefused` |
+| the minimum across 1, 2 and 3 roots; a checkpoint above the snapshot can't raise it | `test_HH3_late_oneRoot_…`, `_twoRoots_…`, `_threeRoots_…`, `_checkpointAboveSnapshotDoesNotRaise` |
+| a zero leaf | `test_HH3_late_zeroLeaf_claimsNothing` |
+| a snapshot proof replayed as a checkpoint proof | `test_HH3_late_snapshotProofReplayedAsCheckpointRefused` |
+| root-index swap (order, and index 0's tree uploaded at index 2) | `test_HH3_late_rootIndexSwapRefused` |
+| a partial on-time depositor gets exactly the rest | `test_HH3_late_partialOnTimeDepositor_getsExactlyTheRest` |
+| repeated late claims can't pass the limit; a later root lowers only what is left | `test_HH3_late_repeatedClaimsCannotExceedTheLimit`, `_laterRootOnlyLowersWhatIsLeft` |
+| proof count, wrong amount, someone else's leaf, snapshot proof checked first | `_proofCountMustMatch`, `_wrongAmountRefused`, `_someoneElsesLeafRefused`, `_snapshotProofStillRequired` |
+| the payout is unchanged | `test_HH3_late_payoutUnchanged` |
+| the limit is the minimum, fuzzed | `testFuzz_HH3_limitIsTheMinimum` |
+| the tool's leaf is the contract's (24 tool-built leaves, 4 zero) | `test/EligibilityParity.t.sol` (fixture from `tools/migrate-snapshot/scripts/eligibility-fixture.ts`) |
+| **Arc fork, real pools:** dave sells all before the sale and erin half, both buy back after; dave is capped to 0 and erin to half; carol, who held through, is unaffected. dave bought back 182,979,613 KAIRO with the USDC from his 5,000,000 | `test/fork/Portal9Migration.fork.t.sol` `test_fork_C1_dumpBeforeTheSale_buyBackAfter_isCappedByTheCheckpoint` |
 
-## 7. Open items
+The pre-HH3 suites keep their meaning with a neutral checkpoint (`test/utils/MigrationTestBase.sol` `_addNeutralRoot`); the invariant handler uploads one before `depositNewToken`, and its campaign still makes about 2,765 successful late claims per run.
 
-- KAIRO's `feeBps` (O17): the Argus team, before `openDeposits`. With `feeBps` > 0, O3 (the fee wallet) is then needed from step 3 on.
-- Everything M1.10b listed: Q11, O14, O4, O12 and R9-19's two Safe web-app tests.
-- The unreviewed fixes: M1.10b's `565e8699`, and M1.11's `5fbde279` and `3b60a294`.
+**Tools.** `tools/migrate-snapshot`: `npm run checkpoint` (`src/checkpoint.ts`, `src/checkpoint-lib.ts`); the credit rules moved verbatim into `src/credit.ts`, which the snapshot and the checkpoint share; every snapshot address gets a leaf, zero allowed; byte-identical output; `src/checkpoint.test.ts` (16: reproducibility, the dEaD skip, zero leaves, an LP-held balance, deposited + lateDeposited, OZ parity). `tools/migrate-checks`: `src/eligibility.ts` (shared with the page; `eligibility.test.ts`, the leaf pinned against `cast`); `src/eligibility-root.ts` (the Safe's `addEligibilityRoot`: `--json`, `--verify-tx`, fork simulation, the forked contract's own `lateClaimLimit` on sample accounts, the `safeTxHash`); `plan-step10` refuses step 9 until the first root is on chain at the sale's block (`NO_ELIGIBILITY_ROOT`, `CHECKPOINT_NOT_SALE_BLOCK`; read at the head); `late-quote --holder --snapshot --checkpoint` holds the amount to the same limit (`LATE_LIMIT`); `rehearse:live` runs step 6a for real and a capped attacker (section 6). The proofs that aren't about the checkpoint get a stub root written into storage at the sale's block (`scripts/checkpoint-stub.ts`; no transaction, so no USDC-as-gas moves).
 
-Hand-off v3.2 for Potato, outside the repo: `outputs/argus/ARGUS_MIGRATE_HANDOFF_2026-11-19_v2.md` (v3.1 at `ARGUS_MIGRATE_HANDOFF_2026-11-19.md` left as it was). One doc-audit round (a fresh subagent given only the changed sections, as a diff, and read access to the repo): it found `M1_11_REPORT.md` cited before it existed (this file), stale line citations on 16 rewritten lines (the code had moved; each corrected to `7a587023`), and one wording slip (the fee line and its note are one line), all fixed. It also listed PRD line numbers kept from v3.1 as off; those are PRD v2.0's, as v3.1's header says, and the banner now says so.
+**Page.** `migrate-web/src/lib/eligibility.ts` (`lateLimit`, `checkpointUrl`, the two exact sentences), `src/lib/reads.ts` (the roots at the same block), `src/views/Holder.tsx` (`checkpoint-<i>.json` beside `proofs.json`, each held to the on-chain root; "You can late-claim up to <limit> KAIRO" with one sentence; "Late claims open after the team publishes the pre-sale balance check." before any root; "Keep your KAIRO in your snapshot wallet until the migration sale. Moving or selling it before then lowers what you can late-claim." on the deposit form and in the warnings; one proof per root sent), `src/lib/errors.ts` (51 errors). Tests: `src/lib/eligibility.test.ts` (4), `src/lib/reads.test.ts`; e2e "HH3: before any balance check…", "HH3: a holder who moved KAIRO away…; the honest holder isn't", "HH3: a tampered checkpoint file is refused".
+
+**Runbook.** Step 6a, between the sale and step 9; the Safe's nonce sequence: sale, `addEligibilityRoot`, [the fee, only above 0], the USDC approval, the launch, the new token's approval, `depositNewToken` (PRD v2.1 §5, hand-off §5).
+
+## C2. The seam (HH4: nothing implemented)
+
+`_lateLimit` is separate from the payout and runs first; C2 changes only what happens after `credited` is accepted. Andrew's recommended fix is a late reserve at the on-time rate less 25%.
+- **Contract:** `lateDepositAndClaim` (after the `ExceedsEligibleBalance` check), `_buyAndPay`, `_sellOldTokens`, `uniswapV3SwapCallback`, `unlockCallback` (a reserve pays at a fixed rate, so the swaps may go), `depositNewToken` (the reserve beside `outstanding` and `MAX_INITIAL_SURPLUS_BPS`), `burnAll` (option A returns penalties and unclaimed reserve to on-time depositors at day 90), `claim` and `entitlementOf` (a day-90 share), `totalPenaltyHeld`, `latePenaltyBps`, `LateClaimed`, invariants R-10 and §2.4 items 6 to 9.
+- **Forge tests:** `ArgusMigration.late.t.sol` (all), `ArgusMigration.eligibility.t.sol` `test_HH3_late_payoutUnchanged`, `ArgusMigration.fuzz.t.sol` `_latePhase`, `ArgusMigration.unit.t.sol` late and reentrancy cases and the `depositNewToken` surplus cases, `invariant/MigrationHandler.sol` `lateDepositAndClaim` and `_settleLate` with the invariants, `fork/Portal9Migration.fork.t.sol` late tests, `fork/ArgusMigration.fork.t.sol` `_claimAndLate`, `MerkleParity.t.sol` late case.
+- **Tools:** `late-quote-lib.ts` `quoteLateClaim`, `late-quote.ts`, `step10-plan.ts` `computePlan`, `plan-step10.ts`, the dev-buy sizing in `build-launch` and `check-launch` (option A buys the reserve; the 70% supply rule), `rehearse-live.ts`'s late range, `measure-z3.ts`, `prove-late-quote.ts`.
+- **Page:** `Holder.tsx` `LateClaim`, `src/lib/late.ts`, `wording.ts`, `VITE_LATE_RANGE_TEXT`.
+- **Unchanged under either option:** the eligibility roots, the limit, `eligibility-root`, `checkpoint`, and their tests.
+
+## 4. Every other Review 10 finding
+
+| ID | Fix | Proof |
+|---|---|---|
+| R10-02 | rehearse:live re-run at 32,112,712 with `--fee-bps 0` (section 6); `plan-step10`'s supply share is 80.75% to 91.29% at 0%, the late range 1.09% to 9.52%; the page's buy-tax figure dropped; screenshots regenerated. The runs at 32,119,482 and with `--fee-bps 250` are deferred (section 6) | section 6 |
+| R10-03 | `classify-holders --snapshot <folder>` reads snapshot.csv and excluded.csv too and labels every row it wasn't given (EXCLUDED, INCLUDED WITH NO CODE, NOT A HOLDER); `0x50Cb023F47433D4089949c44DB29cE5348585c57` comes out included | `classify-holders.test.ts` "R10-03: …0x50Cb comes out included", "…the folder's files must be from one run" |
+| R10-04 | the page refuses an absolute head age over 60 s and names both causes; the e2e and demo clocks follow the fork | `late.test.ts`; e2e "R10-04: a head more than 60 s off…" (both directions) |
+| R10-05 | the late claim checks the head before `approveExact`; after a mined approval, each refusal says it stands | `Holder.tsx`; e2e late-claim cases |
+| R10-06 | rehearse:live prints `VITE_LATE_RANGE_TEXT`, `VITE_CARRY_OVER_TEXT` and both `*_MEASURED_AT`, and writes `page.env` | section 6 |
+| R10-07 | `POOL_UNEXPLAINED` names the unvaluable token ids, says the figure is direct transfers plus unvaluable positions, that an owner ruling comes first and that LP is credited 0 (snapshot, `open-check`, `explain-pool-inflow.ts`) | `checkpoint.test.ts` "R10-07…"; `open-check-lib.test.ts` "R10-07…" |
+| R10-08 | `sell-floor --floor-bps` (tighten-only, bundle-sell's parser); `--multi-send` with a builder file under `--verify-tx` | `sell-floor-lib.test.ts` (3), `bundle-sell-lib.test.ts` `namedMultiSend`; prove:sell-floor |
+| R10-09 | re-encoded-file and other-nonce cases in prove:bundle-sell and prove:sell-floor; one head-age rule (`src/head-age.ts`: older than 60 s is stale) with boundary tests; a verified deadline is judged at the head | `head-age.test.ts` (4), `bundle-sell-lib.test.ts` R10-09; prove:bundle-sell (24), prove:sell-floor (55) |
+| R10-10 | `safeTxGas` bounded by max(floor(S×64/63), S+2,500) + 500 + 300,000 ≤ 16,777,216, so ≤ 16,219,268 | `safe-tx.test.ts` R10-10 (2) |
+| R10-11 | "and M has decided Q1" removed; O16 and the tools README closed by GG6 | PRD O16 |
+| R10-12 | the build hash is published after every build with its date and commit | `migrate-web/README.md` "Publish the build's hash"; hand-off |
+| R10-13 | the hand-off's §5 is the runbook of record; PRD §5 aligned (step 6a, step 7 only above 0, `--fee-bps`, `--ack-usdc-left`, build-launch, the nonce sequence) | PRD §5 |
+| R10-14 | porting rules 8 to 11 (the 60 s check before quote and send, the account re-read before a send, the contract-holder panel's rule, the late limit) | `migrate-web/README.md` |
+| R10-15 | tools README `:158`, `:164` (GG2), `:39` (prove:open-check has 75 cases at HEAD), `:20` | `tools/migrate-checks/README.md` |
+| R10-16 | build-launch runs check-launch's checks through one shared `src/launch-fork-check.ts` | `launch-fork-check.test.ts` (5) |
+| R10-17 | `--mine-salts` needs only the Safe, name, symbol, quote and taxes (`parseSaltPlan`) | `build-launch-lib.test.ts` R10-17; prove:build-launch |
+| R10-18 | the 3,600 s deadline runs from build-launch's read: documented in its header, output, README and `fork-sim.ts` | `build-launch-lib.test.ts` R10-18 |
+| R10-19 | `--nonce` removed; `--approve-builder-json` for the approval | `build-launch-lib.test.ts` R10-19 |
+| R10-20 | proofs send at most 16,777,216 gas (`prove-step10.ts:81`, `:87`; `prove-open-check.ts:103`) | the proofs |
+| R10-21 | the tools hold the durations to exactly 1,209,600 / 7,776,000 / 2,592,000 on Arc; a test reads them from the deploy script; the e2e fixture and the Arc-fork proofs moved to the pins | `migration-checks.test.ts` |
+| R10-22 | classify-holders refuses unknown class text; EIP-7702 code compared case-insensitively | `classify-holders.test.ts` R10-22 (2) |
+| R10-23 | the orphan-mint refusal (`ORPHAN_MINT`) cites AR-14's same-block rule; the snapshot README explains it | `checkpoint.test.ts` R10-23 |
+| R10-24 | `--ack-pool-unexplained-raw` normalised before it is written; open-check accepts only that form | `checkpoint.test.ts`, `open-check-lib.test.ts` R10-24 |
+| R10-25 | the panel re-reads on every Show; the wrong-checksum sentence is reachable (strict check) | `contract-holder-offer.test.ts` R10-25 |
+| R10-26 | `check:ages` compares real paths, so it runs through a symlink | `scripts/check-ages.mjs` |
+| R10-27 | `/team` flags a stripped symbol; the parseArgs test parses each `/team` command with the tool's own options in strict mode | `team.test.ts` (2) |
+| R10-28 | `contract-holder.test.ts` reads the newest PRD | `contract-holder.test.ts` |
+| R10-29 | AA2's "the sell floor's 5% limit stays" marked superseded | PRD v1.6 table and v1.8 list |
+| R10-30 | `rehearse:live --move-safe-usdc-out` dry-runs X = 0 | rehearse-live.ts (not exercised by run 1; section 7) |
+| R10-31 | the column is FDV (spot price × 1,000,000,000 supply) | rehearse-live, PRD §4 |
+| R10-32 | the late claim's deadline never passes `burnAt` | `Holder.tsx` |
+| Dead address | `tools/migrate-snapshot/src/credit.ts`; open-check counts `otherLp.deadDirectPositions` in the pool's account | `checkpoint.test.ts` (4), `open-check-lib.test.ts` "dead-address ruling…" |
+| Hand-off accuracy | push state, the `012ed108` citation, the Safe in full, no unreviewed-commits note, the gas share 67.817% in both places | hand-off header |
+
+## 5. Audit rounds, by the ruling they reviewed
+
+| Ruling reviewed | Rounds | Result |
+|---|---|---|
+| **HH1** (the first M1.11 run, before this session) | tools 3, page 3 | tools 2 M, then 1 M, then 1 M (conditional); page 1 M, 1 M, 1 M; each Medium fixed with a fail-before test. These reviewed HH1 code; the parts HH2 kept (the module, `checkNoUsdcOut`, `--ack-usdc-out`, `check:fee`) were reviewed there, the parts HH2 changed were not |
+| **HH2, HH3, Review 10 lows (this session)** | **0** | **No independent audit round was run in this session.** The contract change needs Andrew's new audit round; the tools, page and documents need the two-round adversarial review the repo's rule asks for before hand-off |
+
+## 6. Runs and counts
+
+**From clean, at HEAD `378ce42f` (+ only `scripts/rehearse-live.ts` uncommitted, which no gate below imports):**
+
+| Gate | Count |
+|---|---|
+| `forge clean && forge test` (ARC_RPC_URL set; 16 suites, the 5 fork suites included) | 254 passed, 0 failed, 0 skipped (fork lane: 26 tests in 5 suites) |
+| `tools/migrate-checks` `npm test` / `npx tsc --noEmit` | 371 passed, 0 failed / clean |
+| `tools/migrate-snapshot` `npm test` / `npx tsc --noEmit` | 69 passed, 0 failed / clean |
+| `migrate-web` `npx vitest run` / `npm run build` | 112 passed in 21 files / built |
+| Playwright e2e | 27 passed, 0 failed, 0 skipped (6.8 min), at `378ce42f`; an earlier run of the same source also 27 of 27 (7.6 min) |
+
+**Proofs, all at `378ce42f`:** every one passed.
+
+| Proof | Result |
+|---|---|
+| `prove:local` | PROOF PASSED (G2 confirm, not-determinable and refute; G1 counts on a known population; exit 1 with no URL; no URL leak) |
+| `prove:step10` | 51 cases |
+| `prove:sell-floor` | 55 cases |
+| `prove:late-quote` | 14 cases |
+| `prove:own-launch` | 50 cases |
+| `prove:build-launch` | 34 of 34 |
+| `prove:bundle-sell` | 24 of 24 |
+| `prove:check-launch` | 66 of 66 |
+| `prove:audit-fixes` | 20 of 20, run alone. In the batch run it was 19 of 20: case B-L-7 timed out waiting for a transaction receipt while rehearse:live and Playwright were running on the same machine. Rerun alone with no other fork running, it passed with no code change |
+| `prove:fee` | 32 of 32 |
+| `prove:open-check` | 75 cases |
+
+**rehearse:live run 1** (Arc block 32,112,712, `--fee-bps 0`): **REHEARSAL PASSED**, exit 0, at `378ce42f` + the harness as committed in `68153f05`. The launch used 11,372,288 gas, 67.78% of Arc's cap. This is the third attempt at the same block:
+
+1. The first run PASSED, but it predated the HH3 attacker in the harness, so it is not the run of record.
+2. Run 1b ran the attacker; the attacker's checks all passed, and section 13's money check failed because it counted only the honest late claim's payout and penalty. Harness fix (in `68153f05`): the attacker's payout and penalty are measured and reconciled.
+3. Run 1c PASSED, every section. The HH3 lines: `0x4e35dF79638dD38576D46C9Ae7e16905c596C7F1` moved 9,033,817.39 KAIRO away before the sale and got it back after; its late claim of its whole 12,045,089.86 reverted; `late-quote --holder` refused `LATE_LIMIT` (up to 3,011,272.46, the min of its snapshot and its checkpoint); its late claim of exactly the 3,011,272.46 it kept passed, paying 652,093.01 new tokens with 217,364.34 penalty kept. New tokens reconcile to the raw unit: 863,780,835.40 deposited + 7,422,003.30 bought late (two late claims) = on-time claims + 5,566,502.47 paid late + 1,855,500.82 burned at day 90. The Safe executed 7 transactions (nonce 23 to 30); its owners, threshold, modules, fallback handler, guards and singleton are unchanged.
+
+Measured by run 1c (the first run's figures are the same): snapshot 1,339 holders, 785,037,066.05 KAIRO depositable, root `0x0e5b9082…a6e3c`; 5 depositors, 159,477,833.68 KAIRO; the sale paid 16,211.09 USDC, all of it into the launch (fee 0); the launch used 11,372,288 gas, 67.78% of the cap; the Safe held 86.37% of supply. Turnout table at 0%: new supply to depositors **80.75%** (10%) to **91.29%** (100%); a late claim of 1,000,000 KAIRO pays **9.52%** (10%) to **1.09%** (100%) of the on-time rate; carry-over $10.7k to $26.8k; the dev buy's buy tax $107.25 to $268.04. The page's texts (R10-06): `VITE_LATE_RANGE_TEXT=about 1.09% to 9.52% of the on-time rate per KAIRO, from 10% to 100% turnout`, `VITE_CARRY_OVER_TEXT=about $10.7k (10% turnout) to $26.8k (100% turnout) of USDC carries over into the new token's dev buy`, both `2026-11-19T21:01Z`.
+
+**Deferred to the C2 session:** `rehearse:live` at block 32,119,482 and once with `--fee-bps 250`. C2 (Andrew's recommended fix: a late reserve at the on-time rate less 25%) changes every late-claim figure, so these runs come after it.
+
+**The end-to-end deploy and late-claim flow on one fork** (deploy through the script, deposit, withdraw and sale, the checkpoint at the sale's block, the root uploaded through the Safe, `depositNewToken`, on-time claims, one honest late claim, one capped attacker late claim) is rehearse:live run 1's second pass (step 6a and step 10); the same flow on the real pools is the forge fork test `test_fork_C1_…`.
+
+## 7. Not proven
+
+- **The checkpoint is the balance at the end of the sale's block.** A holder who sells in the sale's block before the sale transaction and buys back after it in the same block keeps a full limit. The next session moves the checkpoint to each address's lowest balance up to the sale's first transaction (Andrew's recommended fix).
+- C2's payout (HH4).
+- The new contract has had no audit round; nothing in this session was independently audited (section 5).
+- The dEaD direct-position valuation (the pool's own `burn`, read from dEaD) has not run against a real dEaD position; none was read.
+- `rehearse:live --move-safe-usdc-out` (R10-30) exists and typechecks, but no run used it.
+- The proofs that run `plan-step10` use a storage stub for the eligibility root (`scripts/checkpoint-stub.ts`); the real upload path is proven by rehearse:live run 1 and the forge tests.
+- open-check takes the snapshot's figure for dEaD's direct positions inside the pool's account sum; it does not re-value each position.
+- The `--block` path of `plan-step10` reads the roots at the head, by design (the root must exist when `depositNewToken` executes).
+- No real Safe signature has been made (unchanged from M1.10).
+
+## 8. Commits
+
+After `86d8a10c`, this session's (HH2/HH3/Review 10), oldest first:
+
+- `009a55c9` tools, page: HH2, the migration fee is configurable with baseline 0 (KAIRO: 0)
+- `f906827e` contract, tools, page: HH3, C1's late-claim eligibility limit (balance checkpoints)
+- `378ce42f` tools, page: Review 10's other findings (R10-03 to R10-32)
+- `68153f05` tools, docs/migrate/ui: rehearse:live under HH2/HH3; screenshots regenerated
+- this report, PRD v2.1 and SESSION_LOG.md (the documents commit)
+
+The HH1-era commits before `009a55c9` (`b7e46e99` to `11dc7c30`) are section 0's history.

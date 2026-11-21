@@ -192,3 +192,17 @@ On `feat/argus-migrate-m18`, from `86d8a10c`. Report: `docs/migrate/M1_11_REPORT
 - **Audits:** tools 2 M, then 1 M, then 1 M (conditional); page 1 M, 1 M, 1 M. Each Medium was fixed with a fail-before test.
 - **Hand-off v3.2** for Potato, outside the repo, at `outputs/argus/ARGUS_MIGRATE_HANDOFF_2026-11-19_v2.md`. One doc-audit round; its findings are fixed.
 - **Still before any deposit:** KAIRO's `feeBps` (O17, the Argus team), O3 if the fee is paid, Q11, O14, O4, O12, and R9-19's two Safe web-app tests.
+## 2026-11-20: Argus Migrate M1.11 (HH2, HH3, Review 10; C2 open under HH4)
+
+On `feat/argus-migrate-m18`, from `11dc7c30` (the HH1 run, superseded). Report: `docs/migrate/M1_11_REPORT.md` (rewritten for HH2/HH3). PRD v2.1, dated 2026-11-20.
+
+- **NOT READY FOR LAUNCH, NOT PUSHED.** C2 is open (HH4): the late-claim payout is unchanged, 1.09% to 9.52% of the on-time rate. The contract changed (HH3) and has had no audit round. No independent audit round ran on this session's tools, page or documents.
+- Contract sha256 `d2aa158d…fcbb` → `fc2b0960da71989185d11daef56c4352d40860efb1487e9b02ed3bd1364edead`; runtime 14,834 → 16,762 bytes. Nothing deployed, broadcast or pushed. No key used. Mainnet read only through `ARC_RPC_URL`, forks only, never written down.
+- **HH2:** the fee is configurable with baseline 0 through `src/fee.ts`; KAIRO's fee is 0, so O17 is closed. At 0 there is no step 7 and no USDC may leave the Safe between the sale and the launch.
+- **HH3 (C1):** `addEligibilityRoot` and a per-address late-claim limit, min(snapshot, checkpoints) less what was deposited. Runbook step 6a builds the checkpoint at the end of the sale's block (`tools/migrate-snapshot checkpoint`) and the Safe uploads its root. late-quote, plan-step10 and the page enforce and explain the limit.
+- **Review 10:** R10-02 to R10-32 each fixed or recorded with a proof (report §4).
+- **Tests from clean, at `378ce42f`:** forge 254 passed, 0 failed, 0 skipped (5 fork suites, 26 tests). Unit 371, 69 and 112; tsc clean in all three; page build passed. Playwright 27 of 27. Every proof passed (`prove:audit-fixes` 20 of 20 run alone, after one receipt timeout in a run that shared the machine with the rehearsal).
+- **rehearse:live --fee-bps 0 at block 32,112,712 PASSED** (`68153f05`), with the HH3 capped attacker: it moved 3/4 of its KAIRO away before the sale and back after, its whole-balance late claim reverted, `late-quote --holder` refused `LATE_LIMIT`, and its claim of exactly what it kept passed. Launch 11,372,288 gas, 67.78% of the cap. One harness fix on the way: the money check now reconciles both late claims.
+- **Deferred to the C2 session:** rehearse:live at block 32,119,482 and with `--fee-bps 250`; C2 changes every late figure.
+- **Not proven:** the checkpoint is the balance at the end of the sale's block, so a same-block sell-and-buy-back around the sale keeps a full limit; the next session moves it to each address's lowest balance up to the sale's first transaction (Andrew's recommended fix). Also: the dEaD direct-position valuation against a real position, and `--move-safe-usdc-out` (R10-30) in a run.
+- **Hand-off v3.2 (HH2/HH3/HH4)** for Potato, outside the repo, at `outputs/argus/ARGUS_MIGRATE_HANDOFF_2026-11-20.md`. It opens NOT READY FOR LAUNCH. The 11-19 and 11-19_v2 hand-offs are unchanged.
