@@ -13,12 +13,12 @@ export interface PageConfig {
   deployTx: Hex;
   /** The plan file's allowedModules, for the team view. null: no list was stated, so every module is flagged. */
   allowedModules: Address[] | null;
-  /** VITE_LATE_RANGE_TEXT followed by when it was measured (R9-18): "<text> (measured <date> UTC)". */
-  lateRangeText: string;
+  /** VITE_LATE_RATE_TEXT followed by when it was measured (R9-18): "<text> (measured <date> UTC)". */
+  lateRateText: string;
   /** VITE_CARRY_OVER_TEXT followed by when it was measured (R9-18). */
   carryOverText: string;
-  /** VITE_LATE_RANGE_MEASURED_AT and VITE_CARRY_OVER_MEASURED_AT, as unix seconds (R9-18). */
-  lateRangeMeasuredAt: number;
+  /** VITE_LATE_RATE_MEASURED_AT and VITE_CARRY_OVER_MEASURED_AT, as unix seconds (R9-18). */
+  lateRateMeasuredAt: number;
   carryOverMeasuredAt: number;
   /** HH2 (PRD v2.1): VITE_FEE_BPS, 0 to 500, the plan's feeBps. Absent is 0 (DEFAULT_FEE_BPS), the baseline: KAIRO launches at 0. */
   feeBps: bigint;
@@ -29,7 +29,7 @@ export interface PageConfig {
  * `import.meta.env` whole would put every VITE_* variable in the build's environment into the shipped JavaScript.
  * src/env.build.test.ts builds with a VITE_UNUSED_SECRET set and proves it never reaches dist/.
  */
-export const PAGE_ENV_KEYS = ["VITE_ARC_RPC_URL", "VITE_MIGRATION_ADDRESS", "VITE_MIGRATION_DEPLOY_TX", "VITE_SNAPSHOT_URL", "VITE_ALLOWED_MODULES", "VITE_LATE_RANGE_TEXT", "VITE_LATE_RANGE_MEASURED_AT", "VITE_CARRY_OVER_TEXT", "VITE_CARRY_OVER_MEASURED_AT", "VITE_ARGUS_SITE_URL", "VITE_FEE_BPS"] as const;
+export const PAGE_ENV_KEYS = ["VITE_ARC_RPC_URL", "VITE_MIGRATION_ADDRESS", "VITE_MIGRATION_DEPLOY_TX", "VITE_SNAPSHOT_URL", "VITE_ALLOWED_MODULES", "VITE_LATE_RATE_TEXT", "VITE_LATE_RATE_MEASURED_AT", "VITE_CARRY_OVER_TEXT", "VITE_CARRY_OVER_MEASURED_AT", "VITE_ARGUS_SITE_URL", "VITE_FEE_BPS"] as const;
 export type PageEnv = Partial<Record<(typeof PAGE_ENV_KEYS)[number], string>>;
 
 export function buildEnv(): PageEnv {
@@ -40,8 +40,8 @@ export function buildEnv(): PageEnv {
     VITE_MIGRATION_DEPLOY_TX: s(import.meta.env.VITE_MIGRATION_DEPLOY_TX),
     VITE_SNAPSHOT_URL: s(import.meta.env.VITE_SNAPSHOT_URL),
     VITE_ALLOWED_MODULES: s(import.meta.env.VITE_ALLOWED_MODULES),
-    VITE_LATE_RANGE_TEXT: s(import.meta.env.VITE_LATE_RANGE_TEXT),
-    VITE_LATE_RANGE_MEASURED_AT: s(import.meta.env.VITE_LATE_RANGE_MEASURED_AT),
+    VITE_LATE_RATE_TEXT: s(import.meta.env.VITE_LATE_RATE_TEXT),
+    VITE_LATE_RATE_MEASURED_AT: s(import.meta.env.VITE_LATE_RATE_MEASURED_AT),
     VITE_CARRY_OVER_TEXT: s(import.meta.env.VITE_CARRY_OVER_TEXT),
     VITE_CARRY_OVER_MEASURED_AT: s(import.meta.env.VITE_CARRY_OVER_MEASURED_AT),
     VITE_ARGUS_SITE_URL: s(import.meta.env.VITE_ARGUS_SITE_URL),
@@ -95,9 +95,9 @@ export function readConfig(env: Record<string, string | undefined>): PageConfig 
       return getAddress(a);
     });
   }
-  const lateRange = need("VITE_LATE_RANGE_TEXT");
+  const lateRate = need("VITE_LATE_RATE_TEXT");
   const carryOver = need("VITE_CARRY_OVER_TEXT");
-  const lateRangeMeasuredAt = measuredAt("VITE_LATE_RANGE_MEASURED_AT", env.VITE_LATE_RANGE_MEASURED_AT);
+  const lateRateMeasuredAt = measuredAt("VITE_LATE_RATE_MEASURED_AT", env.VITE_LATE_RATE_MEASURED_AT);
   const carryOverMeasuredAt = measuredAt("VITE_CARRY_OVER_MEASURED_AT", env.VITE_CARRY_OVER_MEASURED_AT);
   // HH2: the tools' own parser (src/fee.ts): absent is 0; otherwise digits only, 0 to 500. A bad value stops the page like any other.
   const feeBps = feeBpsFromSetting(env.VITE_FEE_BPS, "VITE_FEE_BPS");
@@ -107,9 +107,9 @@ export function readConfig(env: Record<string, string | undefined>): PageConfig 
     snapshotUrl: need("VITE_SNAPSHOT_URL"),
     deployTx: deployTxText.toLowerCase() as Hex,
     allowedModules,
-    lateRangeText: `${lateRange} (measured ${measuredText(lateRangeMeasuredAt)})`,
+    lateRateText: `${lateRate} (measured ${measuredText(lateRateMeasuredAt)})`,
     carryOverText: `${carryOver} (measured ${measuredText(carryOverMeasuredAt)})`,
-    lateRangeMeasuredAt,
+    lateRateMeasuredAt,
     carryOverMeasuredAt,
     feeBps,
   };

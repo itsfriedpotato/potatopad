@@ -3,42 +3,52 @@ import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { encodeFunctionData, getAddress, parseAbi, type Address } from "viem";
 import { plainCall, type SafeTx } from "./safe-tx.js";
-import { BPS, checkHoldingsComplete, computePlan, depositTxProblem, MAX_INITIAL_SURPLUS_BPS, MIN_SAFE_SUPPLY_BPS, parseBaseUnits, PlanRefused, WAD } from "./step10-plan.js";
+import { BPS, checkHoldingsComplete, computePlan, depositTxProblem, MIN_SAFE_SUPPLY_BPS, parseBaseUnits, PlanRefused, WAD } from "./step10-plan.js";
 
 const T = 832412140939783456914851565n; // a real-sized totalDeposited, large enough that the rate's rounding shows
+const L = 150_000_000n * 10n ** 18n + 12_345n; // HH5: a real-sized lateTotal, odd so its rounding shows too
 const HELD = 1_000_000_000n * 10n ** 18n;
+const P = (o: Partial<Parameters<typeof computePlan>[0]> = {}) => computePlan({ newTokensHeld: HELD, totalDeposited: T, lateTotal: L, latePenaltyBps: 2_500n, ...o });
 
-test("rate and amount follow the runbook's formula exactly", () => {
-  const p = computePlan({ newTokensHeld: HELD, totalDeposited: T });
+test("HH5: rate and amount follow the runbook's formula exactly: floor(C * 1e18 / (D + L))", () => {
+  const p = P();
   assert.equal(p.amount, HELD);
-  assert.equal(p.rateWad, (HELD * WAD) / T);
+  assert.equal(p.rateWad, (HELD * WAD) / (T + L));
   assert.equal(p.outstanding, (T * p.rateWad) / WAD);
-  assert.equal(p.roundingDust, HELD - p.outstanding);
+  assert.equal(p.lateReserve, (L * p.rateWad) / WAD);
+  assert.equal(p.roundingDust, HELD - p.outstanding - p.lateReserve);
   assert.ok(p.roundingDust <= p.roundingBound, "only rounding is left over");
+  assert.equal(p.lateRateWad, (p.rateWad * 7_500n) / 10_000n, "late claimers: 75% of the on-time rate");
 });
 
-test("the coverage check always holds: required never exceeds amount", () => {
-  for (const t of [1n, 3n, 7n, 10n ** 18n, 10n ** 18n + 1n, T, 2n ** 150n]) {
-    for (const held of [10n ** 18n, 10n ** 18n + 1n, 2n ** 201n]) {
-      if ((held * WAD) / t === 0n) continue; // refused as a zero rate, tested below
-      const p = computePlan({ newTokensHeld: held, totalDeposited: t });
-      assert.ok(p.required <= p.amount, `t=${t} held=${held}`);
+test("HH5: the two ring-fences and the dust add up to the amount exactly, at every size", () => {
+  for (const d of [0n, 1n, 3n, 10n ** 18n, T, 2n ** 150n]) {
+    for (const l of [0n, 1n, 7n, 10n ** 18n + 1n, L]) {
+      if (d + l === 0n) continue;
+      for (const held of [10n ** 18n, 10n ** 18n + 1n, 2n ** 201n]) {
+        if ((held * WAD) / (d + l) === 0n) continue; // refused as a zero rate, tested below
+        const p = P({ newTokensHeld: held, totalDeposited: d, lateTotal: l });
+        assert.equal(p.outstanding + p.lateReserve + p.roundingDust, held, `d=${d} l=${l} held=${held}`);
+        assert.ok(p.roundingDust <= p.roundingBound, `d=${d} l=${l} held=${held}`);
+      }
     }
   }
 });
 
-test("the contract's 20% bound can't trip at a real size, because only rounding is above coverage", () => {
-  const p = computePlan({ newTokensHeld: HELD, totalDeposited: T });
-  assert.ok((p.amount - p.required) * 10_000n <= p.amount * 2_000n);
+test("HH5: with no late quota (L = 0) the rate is M1.11's; with no deposits it is all reserve", () => {
+  assert.equal(P({ lateTotal: 0n }).rateWad, (HELD * WAD) / T);
+  const allLate = P({ totalDeposited: 0n });
+  assert.equal(allLate.outstanding, 0n);
+  assert.equal(allLate.lateReserve + allLate.roundingDust, HELD);
 });
 
 test("an amount too small to give a rate is refused", () => {
-  assert.throws(() => computePlan({ newTokensHeld: 1n, totalDeposited: 10n ** 30n }), /rounds to zero/);
+  assert.throws(() => P({ newTokensHeld: 1n, totalDeposited: 10n ** 30n }), /rounds to zero/);
 });
 
-test("refuses the degenerate inputs", () => {
-  assert.throws(() => computePlan({ newTokensHeld: 0n, totalDeposited: T }), PlanRefused);
-  assert.throws(() => computePlan({ newTokensHeld: HELD, totalDeposited: 0n }), /totalDeposited is zero/);
+test("refuses the degenerate inputs: D + L = 0 is NOTHING_TO_MIGRATE", () => {
+  assert.throws(() => P({ newTokensHeld: 0n }), PlanRefused);
+  assert.throws(() => P({ totalDeposited: 0n, lateTotal: 0n }), /NOTHING_TO_MIGRATE/);
 });
 
 test("amounts are digits only", () => {
@@ -62,28 +72,24 @@ test("holdings below 70% of supply are refused unless the exact share is stated,
 
 // ---- M1.10 R9-35: the step-9 constants, pinned to numbers worked out outside this code
 
-test("R9-35: WAD is 1e18 and BPS 10,000, and a real-sized plan comes out at the figures worked by hand", () => {
+test("R9-35 / HH5: WAD is 1e18 and BPS 10,000, and a real-sized plan comes out at the figures worked by hand", () => {
   assert.equal(WAD, 1_000_000_000_000_000_000n);
   assert.equal(BPS, 10_000n);
-  // Worked in Python's integers: floor(1e27 * 1e18 / T), floor(T * rate / 1e18), its ceiling, and ceil(T / 1e18).
-  const p = computePlan({ newTokensHeld: HELD, totalDeposited: T });
-  assert.equal(p.rateWad, 1_201_327_985_042_375_563n);
-  assert.equal(p.outstanding, 999_999_999_999_999_999_752_211_620n);
-  assert.equal(p.required, 999_999_999_999_999_999_752_211_621n);
-  assert.equal(p.roundingDust, 247_788_380n);
-  assert.equal(p.roundingBound, 832_412_141n);
+  // Worked in Python's integers: r = floor(1e27 * 1e18 / (T + L)), floor(T * r / 1e18), floor(L * r / 1e18), the rest, floor((T + L) / 1e18) + 2.
+  const p = P();
+  assert.equal(p.rateWad, 1_017_902_729_747_814_246n);
+  assert.equal(p.outstanding, 847_314_590_537_827_863_000_811_225n);
+  assert.equal(p.lateReserve, 152_685_409_462_172_136_900_012_566n);
+  assert.equal(p.roundingDust, 99_176_209n);
+  assert.equal(p.roundingBound, 982_412_142n);
+  assert.equal(p.lateRateWad, 763_427_047_310_860_684n);
 });
 
-test("R9-35: the surplus limit is the contract's MAX_INITIAL_SURPLUS_BPS, 2,000, and it bites exactly at 20%", () => {
-  assert.equal(MAX_INITIAL_SURPLUS_BPS, 2_000n);
+test("HH5: the contract no longer has MAX_INITIAL_SURPLUS_BPS, and computes the rate itself (RateMismatch)", () => {
   const source = readFileSync(new URL("../../../contracts-migrate/src/ArgusMigration.sol", import.meta.url), "utf8");
-  assert.match(source, /uint256 public constant MAX_INITIAL_SURPLUS_BPS = 2_000;/, "the audited contract's own constant");
-  // amount 5 over 2e18 deposited: rate 2, required 4, 1 above coverage, and 20% of 5 is exactly 1: passes.
-  const edge = computePlan({ newTokensHeld: 5n, totalDeposited: 2n * WAD });
-  assert.equal(edge.rateWad, 2n);
-  assert.equal(edge.required, 4n);
-  // amount 4 over 1.5e18: rate 2, required 3, 1 above coverage, and 20% of 4 is 0.8, floored to 0: refused.
-  assert.throws(() => computePlan({ newTokensHeld: 4n, totalDeposited: 15n * 10n ** 17n }), /above coverage, past the contract's limit 0/);
+  assert.doesNotMatch(source, /constant MAX_INITIAL_SURPLUS_BPS/);
+  assert.match(source, /uint256 rate = Math\.mulDiv\(credited, WAD, d \+ late, Math\.Rounding\.Floor\);/);
+  assert.match(source, /if \(rate != rateWad_\) revert RateMismatch\(rateWad_, rate\);/);
 });
 
 test("R9-35: the Safe must hold at least 70% of the supply (X2): 6,999 bps is refused, 7,000 passes", () => {
@@ -100,7 +106,7 @@ test("R9-35: the Safe must hold at least 70% of the supply (X2): 6,999 bps is re
 const DEPOSIT_ABI = parseAbi(["function depositNewToken(address newToken_, uint256 amount, uint256 rateWad_)"]);
 const MIGRATION_ADDR = getAddress("0x00000000000000000000000000000000000000a1");
 const NEW_TOKEN = getAddress("0x00000000000000000000000000000000000000b2");
-const plan = computePlan({ newTokensHeld: HELD, totalDeposited: T });
+const plan = P();
 const depositData = (amount: bigint, rate: bigint) => encodeFunctionData({ abi: DEPOSIT_ABI, functionName: "depositNewToken", args: [NEW_TOKEN, amount, rate] });
 const deposit = plainCall(MIGRATION_ADDR, depositData(plan.amount, plan.rateWad), 0);
 const ZERO = "0x0000000000000000000000000000000000000000" as Address;
@@ -130,6 +136,6 @@ test("R9-26: the proposed deposit passes only as the plan's transaction 2, byte 
 });
 
 test("R9-35: a held amount of 0 or less is refused as such, before any rate is worked out", () => {
-  assert.throws(() => computePlan({ newTokensHeld: 0n, totalDeposited: T }), /newTokensHeld must be positive/);
-  assert.throws(() => computePlan({ newTokensHeld: -1n, totalDeposited: T }), /newTokensHeld must be positive/);
+  assert.throws(() => P({ newTokensHeld: 0n }), /newTokensHeld must be positive/);
+  assert.throws(() => P({ newTokensHeld: -1n }), /newTokensHeld must be positive/);
 });

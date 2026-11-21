@@ -10,7 +10,7 @@ test("names and symbols render as plain text: controls and bidi overrides remove
   expect(plainText(undefined)).toBe("");
 });
 
-const FULL = { VITE_ARC_RPC_URL: "rpc", VITE_MIGRATION_ADDRESS: "0x3EAd4E80e9e5bC0e01682D7Ee74C4881b040D3EA", VITE_SNAPSHOT_URL: "/p.json", VITE_MIGRATION_DEPLOY_TX: `0x${"ab".repeat(32)}`, VITE_LATE_RANGE_TEXT: "about 1% to 2%, re-measured", VITE_CARRY_OVER_TEXT: "about $28k", VITE_LATE_RANGE_MEASURED_AT: "2026-12-01T14:05Z", VITE_CARRY_OVER_MEASURED_AT: "2026-11-30T09:00Z", VITE_FEE_BPS: "250" };
+const FULL = { VITE_ARC_RPC_URL: "rpc", VITE_MIGRATION_ADDRESS: "0x3EAd4E80e9e5bC0e01682D7Ee74C4881b040D3EA", VITE_SNAPSHOT_URL: "/p.json", VITE_MIGRATION_DEPLOY_TX: `0x${"ab".repeat(32)}`, VITE_LATE_RATE_TEXT: "about 1% to 2%, re-measured", VITE_CARRY_OVER_TEXT: "about $28k", VITE_LATE_RATE_MEASURED_AT: "2026-12-01T14:05Z", VITE_CARRY_OVER_MEASURED_AT: "2026-11-30T09:00Z", VITE_FEE_BPS: "250" };
 
 test("config: a bad migration address, deploy hash or module list stops the page", () => {
   const base = FULL;
@@ -26,8 +26,8 @@ test("page audit round 1, M-1 and L-2: the deploy hash and the re-measured texts
   const base = FULL;
   const { VITE_MIGRATION_DEPLOY_TX: _d, ...noDeploy } = base;
   expect(() => readConfig(noDeploy)).toThrow(/VITE_MIGRATION_DEPLOY_TX/);
-  const { VITE_LATE_RANGE_TEXT: _l, ...noLate } = base;
-  expect(() => readConfig(noLate)).toThrow(/VITE_LATE_RANGE_TEXT/);
+  const { VITE_LATE_RATE_TEXT: _l, ...noLate } = base;
+  expect(() => readConfig(noLate)).toThrow(/VITE_LATE_RATE_TEXT/);
   const { VITE_CARRY_OVER_TEXT: _c, ...noCarry } = base;
   expect(() => readConfig(noCarry)).toThrow(/VITE_CARRY_OVER_TEXT/);
 });

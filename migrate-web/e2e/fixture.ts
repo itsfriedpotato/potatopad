@@ -52,19 +52,21 @@ async function e2eScenarios(k: Kit) {
     await add("burned", d, snap, { depositor: H1.address }, FEE_BPS);
     await add("expired", e, snap, { depositor: H4.address }, FEE_BPS);
   }
-  // Claiming: H1 and H2 deposited; H3 is in the snapshot and didn't, and held through the sale (the honest late claimer). HH3: H4 moved
-  // three quarters of its KAIRO away before the sale and got it back after, so the checkpoint caps its late claim at the quarter it kept
-  // (the capped holder). "claiming-noroot" is the same with no checkpoint uploaded yet. A 90-day claim window, then 63 + 14 days pass (the Withdrawn block warps too), so about 12
-  // days are left and the burn warning shows. One warp for both.
+  // Claiming: H1 and H2 deposited; H3 is in the snapshot and didn't, and held through the sale (the honest late claimer). HH3/HH6: H4
+  // moved three quarters of its KAIRO away inside the window (after withdrawDeposits, before the sale) and got it back after, so the
+  // checkpoint caps its late claim at the quarter it kept (the capped holder). HH5: "claiming-reserve-short" is a Safe that stated a
+  // lateTotal of 2,000 KAIRO, below the real quotas; H2 late-claims exactly that in setup, so the reserve is spent and H3's late claim is refused for want of
+  // reserve. (HH5 removed M1.11's "claiming-noroot": depositNewToken refuses without a root, so Claiming never lacks one.) A 90-day claim
+  // window, then 63 + 14 days pass (the Withdrawn block warps too), so about 12 days are left and the burn warning shows. One warp for both.
   {
     const snap = snapshot(holders);
     const d = await deploy();
-    const n = await deploy();
+    const r = await deploy();
     await open(d.migration, snap);
-    await open(n.migration, snap);
+    await open(r.migration, snap);
     await depositAs(d.migration, snap, H1, H1.balance / 10n);
     await depositAs(d.migration, snap, H2, H2.balance / 2n);
-    await depositAs(n.migration, snap, H1, H1.balance / 10n);
+    await depositAs(r.migration, snap, H1, H1.balance / 10n);
     await warp(14n * DAY + 1n);
     const moved = H4.balance - H4.balance / 4n;
     await toClaiming(d.migration, FEE_BPS, {
@@ -72,11 +74,18 @@ async function e2eScenarios(k: Kit) {
       beforeSale: async () => void (await tx(H4.address, KAIRO, kairoTransfer(STRANGER, moved), "H4 moves KAIRO away before the sale")),
       afterSale: async () => void (await tx(STRANGER, KAIRO, kairoTransfer(H4.address, moved), "H4 gets it back after the sale")),
     });
-    await toClaiming(n.migration, FEE_BPS, { snap, checkpoint: false });
+    // The Safe states L = 2,000 KAIRO; H2 claims exactly that, so the reserve is spent and H2 keeps the rest of its KAIRO (the Open
+    // scenario's contract-holder test deposits from H2 later on the same fork).
+    const stated = 2_000n * 10n ** 18n;
+    await toClaiming(r.migration, FEE_BPS, { snap, lateTotal: (entries) => {
+      if (entries.find((e) => e.address === H2.address)!.amount < stated) throw new Error("H2's quota is below the stated lateTotal");
+      return stated;
+    } });
+    await k.lateClaimAs(r.migration, snap, H2, stated);
     // 63 days now, and the Withdrawn scenario below warps 14 more: 12 days are left when the tests run, so the burn warning shows.
     await warp(63n * DAY);
     await add("claiming", d, snap, { depositor: H2.address, late: H3.address, capped: H4.address }, FEE_BPS);
-    await add("claiming-noroot", n, snap, { depositor: H1.address, late: H3.address }, FEE_BPS);
+    await add("claiming-reserve-short", r, snap, { depositor: H1.address, late: H3.address, spent: H2.address }, FEE_BPS);
   }
   // Withdrawn: deposits taken by the Safe, nothing launched yet. HH2: "withdrawn-paid" is the same with the example paid fee
   // (VITE_FEE_BPS=250): the page states the percentage, and /team has step 7. One warp for both, so no other scenario's clock moves.

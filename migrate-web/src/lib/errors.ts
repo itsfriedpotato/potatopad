@@ -2,9 +2,9 @@
  * Every revert the holder's four calls can meet, as a plain sentence (PRD v1.9 §9.3). Sources:
  * - ArgusMigration: every custom error in its build's ABI (contracts-migrate/out/ArgusMigration.sol/ArgusMigration.json). A unit
  *   test holds this table to that ABI, so a new error without a sentence fails the build's tests.
- * - Portal 9 at da459cd1, the code a late claim's buy runs through: the launch's tax hook (src/interfaces/IArgusV6TaxHook.sol),
- *   its swap libraries (src/libraries/ArgusV6SwapCases.sol, ArgusV6SwapHandshake.sol, ArgusV6FeeMath.sol) and the launched token
- *   (src/ArgusV6Token.sol).
+ * - Portal 9 at da459cd1: the launch's tax hook (src/interfaces/IArgusV6TaxHook.sol), its swap libraries (src/libraries/
+ *   ArgusV6SwapCases.sol, ArgusV6SwapHandshake.sol, ArgusV6FeeMath.sol) and the launched token (src/ArgusV6Token.sol). HH5: no late
+ *   claim swaps any more, so these come only from the new token's own transfer (a payout or a claim); they stay decodable.
  * - Uniswap v4-core at the commit Portal 9 pins (59d3ecf5): the PoolManager errors, including WrappedError, which wraps a hook's
  *   or a token's own revert (round 8 T16: Arc USDC's Error("Blocked address") arrives that way, 0x90bfb865).
  * - OpenZeppelin v5's ERC-20 errors (draft-IERC6093), for KAIRO, USDC and the new token.
@@ -20,7 +20,6 @@ export const MIGRATION_ERROR_SENTENCES: Record<string, string> = {
   CancelGraceNotOver: "Anyone can cancel only once the grace period after the deposit window is over. It isn't yet.",
   ClaimWindowClosed: "The claim window has closed. What is left in the contract burns.",
   ClaimWindowStillOpen: "The claim window is still open, so nothing can be burned yet.",
-  DeadlineExpired: "The transaction's deadline passed before it was mined. Get a fresh quote and send again.",
   DepositWindowClosed: "The deposit window has closed.",
   DepositWindowStillOpen: "The deposit window is still open, so this step can't run yet.",
   CheckpointBeforeSnapshot: "That balance check's block is before the snapshot block (owner step).",
@@ -28,42 +27,35 @@ export const MIGRATION_ERROR_SENTENCES: Record<string, string> = {
   EligibilityProofCount: "The late claim needs one balance-check proof for each published balance check. Reload the page.",
   ExceedsEligibleBalance: "That is more than you can late-claim. You can late-claim up to the KAIRO you held through the migration sale, less what you already deposited.",
   ExceedsSnapshotBalance: "That would take you over your snapshot balance. You can deposit up to your snapshot balance, in total.",
-  ExcessiveSurplus: "The new tokens deposited are more than 20% above what depositors are owed (owner step).",
-  InsufficientCoverage: "The new tokens deposited don't cover what depositors are owed (owner step).",
   InvalidEligibilityProof: "Your balance-check proof doesn't match the migration's published balance check. The file may be wrong: nothing was sent.",
   InvalidNewToken: "That new token isn't allowed (owner step).",
   InvalidPortal: "The Portal address is invalid (deployment).",
   InvalidProof: "Your snapshot proof doesn't match the migration's root. The snapshot file may be wrong: nothing was sent.",
   InvalidRecipient: "The recipient is invalid (owner step).",
   InvalidSourcePool: "The source pool's tokens aren't the old token and USDC (deployment).",
+  LateReserveExhausted: "The late-claim reserve has too little left for this amount. Try a smaller amount; nothing was taken.",
+  LateTotalRises: "A later balance check can't state a larger late total than the one before it (owner step).",
   LaunchPoolMismatch: "The new token's pool isn't the one its Portal 9 launch recorded (owner step).",
-  NewOutTooLow: "Prices moved: the new tokens you'd receive are below your minimum. Nothing was taken. Get a fresh quote.",
   NoEligibilityRoot: "Late claims open after the team publishes the pre-sale balance check.",
-  NoSwapInFlight: "A swap callback arrived with no swap in progress. Nothing was taken.",
   NotAPortal9Launch: "That token isn't a Portal 9 launch (owner step).",
-  NotPoolManager: "Only the v4 PoolManager may call this.",
-  NotSourcePool: "Only the source pool may call this.",
   NothingToClaim: "This wallet has nothing to claim.",
+  NothingToMigrate: "Nobody deposited and nobody held through the sale, so there is nothing to migrate (owner step).",
   NothingToRefund: "This wallet has nothing to refund.",
   OwnableInvalidOwner: "That owner address is invalid (owner step).",
   OwnableUnauthorizedAccount: "Only the migration's owner, the Portal 9 admin Safe, can do this.",
-  PartialBuy: "The new token's pool couldn't take the whole buy. Nothing was taken. Try a smaller amount.",
-  PartialSell: "The old token's pool couldn't take the whole sale. Nothing was taken. Try a smaller amount.",
   PenaltyTooHigh: "The late penalty is above the allowed maximum (deployment).",
   ProtectedToken: "That token can't be rescued: it belongs to depositors (owner step).",
+  RateMismatch: "The stated rate isn't the one the contract computes from the new tokens deposited (owner step).",
   ReentrancyGuardReentrantCall: "A call tried to re-enter the contract and was refused.",
   RenounceDisabled: "Ownership can't be renounced.",
-  SafeCastOverflowedUintToInt: "An amount was too large to handle. Try a smaller amount.",
   SafeERC20FailedOperation: "A token transfer failed. Check your balance and approval.",
   TooManyEligibilityRoots: "The migration already has the most balance checks it allows (owner step).",
-  TokensLeftBehind: "The late claim would have left tokens in the contract, so it was stopped. Nothing was taken.",
-  UsdcOutTooLow: "Prices moved: the USDC from selling your old tokens is below your minimum. Nothing was taken. Get a fresh quote.",
   WrongLaunchQuote: "That launch isn't quoted in USDC (owner step).",
   WrongPhase: "The migration isn't in the phase this action needs. Reload the page.",
   ZeroAddress: "An address was zero.",
   ZeroAmount: "The amount is zero.",
   ZeroDuration: "A duration was zero (deployment).",
-  ZeroPayout: "This amount pays nothing after the penalty. Try a larger amount.",
+  ZeroPayout: "This amount pays nothing at the late rate. Try a larger amount.",
   ZeroRate: "The rate is zero (owner step).",
   ZeroRoot: "The snapshot root is zero (owner step).",
 };
@@ -138,7 +130,7 @@ const EXTERNAL: ReadonlyArray<[string, string]> = [
 export const EXTERNAL_ERROR_ABI = parseAbi(EXTERNAL.map(([sig]) => sig)) as Abi;
 const EXTERNAL_SENTENCES: Record<string, string> = Object.fromEntries(EXTERNAL.map(([sig, s]) => [sig.slice("error ".length, sig.indexOf("(")), s]));
 
-/** Every error the page decodes, the migration's first so its names win where one is shared (ZeroAddress, NotPoolManager). */
+/** Every error the page decodes, the migration's first so its names win where one is shared (ZeroAddress). */
 export const ALL_ERRORS_ABI = [...MIGRATION_ABI.filter((x) => x.type === "error"), ...(EXTERNAL_ERROR_ABI as Abi).filter((x) => x.type === "error" && !(x.name in MIGRATION_ERROR_SENTENCES))] as Abi;
 
 /** Error(string) reverts: Uniswap V3's codes on the sale, Arc USDC's messages. */

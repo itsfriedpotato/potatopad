@@ -6,8 +6,8 @@ const FULL = {
   VITE_MIGRATION_ADDRESS: "0x3EAd4E80e9e5bC0e01682D7Ee74C4881b040D3EA",
   VITE_SNAPSHOT_URL: "/p.json",
   VITE_MIGRATION_DEPLOY_TX: `0x${"ab".repeat(32)}`,
-  VITE_LATE_RANGE_TEXT: "about 1% to 2% of the on-time rate",
-  VITE_LATE_RANGE_MEASURED_AT: "2026-12-01T14:05Z",
+  VITE_LATE_RATE_TEXT: "75% of the on-time rate: about 0.84 new tokens per KAIRO at 25% turnout",
+  VITE_LATE_RATE_MEASURED_AT: "2026-12-01T14:05Z",
   VITE_CARRY_OVER_TEXT: "about $28k carries over",
   VITE_CARRY_OVER_MEASURED_AT: "2026-11-30T09:00:30Z",
   VITE_FEE_BPS: "250",
@@ -25,12 +25,12 @@ test("HH2: VITE_FEE_BPS defaults to 0; 0, 250 and 500 are read, and anything els
 
 test("R9-18: each re-measured figure needs the UTC time it was measured, and is shown with it", () => {
   const c = readConfig(FULL);
-  expect(c.lateRangeText).toBe("about 1% to 2% of the on-time rate (measured 2026-12-01 14:05 UTC)");
+  expect(c.lateRateText).toBe("75% of the on-time rate: about 0.84 new tokens per KAIRO at 25% turnout (measured 2026-12-01 14:05 UTC)");
   expect(c.carryOverText).toBe("about $28k carries over (measured 2026-11-30 09:00 UTC)");
-  expect(c.lateRangeMeasuredAt).toBe(Date.UTC(2026, 11, 1, 14, 5) / 1000);
+  expect(c.lateRateMeasuredAt).toBe(Date.UTC(2026, 11, 1, 14, 5) / 1000);
   expect(c.carryOverMeasuredAt).toBe(Date.UTC(2026, 10, 30, 9, 0, 30) / 1000);
-  const { VITE_LATE_RANGE_MEASURED_AT: _l, ...noLateDate } = FULL;
-  expect(() => readConfig(noLateDate)).toThrow(/VITE_LATE_RANGE_MEASURED_AT is not set/);
+  const { VITE_LATE_RATE_MEASURED_AT: _l, ...noLateDate } = FULL;
+  expect(() => readConfig(noLateDate)).toThrow(/VITE_LATE_RATE_MEASURED_AT is not set/);
   const { VITE_CARRY_OVER_MEASURED_AT: _c, ...noCarryDate } = FULL;
   expect(() => readConfig(noCarryDate)).toThrow(/VITE_CARRY_OVER_MEASURED_AT is not set/);
   // A text without its date, or the date without its text, stops the page; the text's own name is reported first.

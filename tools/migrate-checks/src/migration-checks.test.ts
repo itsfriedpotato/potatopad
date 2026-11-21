@@ -107,7 +107,6 @@ const IMMUTABLES: Array<[keyof typeof ARC_PINS, unknown]> = [
   ["oldToken", OTHER],
   ["quoteToken", OTHER],
   ["sourcePool", getAddress("0xCdC0a6E36e775d5070A381e5eAf7C712B81255E7")],
-  ["poolManager", OTHER],
   ["latePenaltyBps", 0],
   ["latePenaltyBps", 2_499],
   ["latePenaltyBps", 2_501],

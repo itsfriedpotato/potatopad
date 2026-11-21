@@ -21,15 +21,20 @@
  *      Safe's real execTransaction.
  *   4. Five or more real holders, impersonated on the fork, deposit with their proofs from proofs.json.
  *   5-6. Past the deposit window: preflight again, bundle-sell, each other signer's --verify-tx, the batch through execTransaction.
- *   6a. HH3: the checkpoint at the end of the sale's block (tools/migrate-snapshot checkpoint, the full replay), eligibility-root
- *      --json and each signer's --verify-tx, then addEligibilityRoot through execTransaction. The late claims below carry its proofs.
+ *   6. HH6: the sale runs in one block with a capped attacker's trades around it: its dump before the Safe's sale and its buy-back
+ *      after, in that order (automine off for that block, priority fees ordering the three transactions).
+ *   6a. HH3/HH6: the checkpoint at the Safe's sale (tools/migrate-snapshot checkpoint --sale-tx, the full replay and the window's
+ *      lowest balance), eligibility-root --json with HH5's lateTotal and each signer's --verify-tx, then addEligibilityRoot through
+ *      execTransaction. The late claims below carry its proofs.
  *   7. Only with --fee-bps above 0: the fee to a test fee wallet: check-launch --fee-expected, --step7, through execTransaction.
  *   8. build-launch, as the operator runs it (R9-03): its salts mined at step 3, before the sale; at step 8 launch.json, the exact USDC
  *      approval and the transaction-builder export from the live balances. check-launch --approve, the approval, check-launch --tx
  *      (one signer on each file form), then the launch through execTransaction with build-launch's measured safeTxGas (R9-09). The
  *      launch's gas and its share of Arc's 16,777,216 cap are printed. Every fork transaction is sent with that cap (R9-19).
  *   9. plan-step10, then its approve and depositNewToken through execTransaction, safeTxHashes compared with the Safe's own.
- *  10. On-time claims, a late claim with late-quote's minimums, a warp past day 90, the late claim refused, burnAll.
+ *   9. HH5: the rate is floor(C * 1e18 / (D + L)), L the root's lateTotal; outstanding and the late reserve are printed.
+ *  10. On-time claims, an honest late claim paid exactly 75% of the on-time rate (late-quote's fixed number), the capped attacker, a
+ *      warp past day 90, the late claim refused, burnAll, and every new token reconciled to the raw unit, the reserve included.
  * Every tool prints its pass line on the right input, and at least one wrong input per tool is refused.
  *
  * The Safe's transactions all go through its real execTransaction: its real owners approve the hash by impersonation on the fork, the
@@ -152,6 +157,56 @@ async function main() {
     log(`   executed through the real Safe's execTransaction, owners ${e.signers.join(" and ")} approving (threshold ${e.signers.length}): ${e.receipt.transactionHash}`);
     return e.receipt;
   };
+  /**
+   * HH6: `before`, the Safe's execTransaction of `c`, then `after`, in one block, in that order. The owners' approveHash calls are
+   * mined first (they are the Safe's signatures, not part of the sale); then automine is off for one block and the three kinds are sent
+   * with descending priority fees, mined together, and their order is asserted from the receipts.
+   */
+  const sameBlockSale = async (c: SafeCall, before: Array<{ from: Address; to: Address; data: Hex; what: string }>, after: Array<{ from: Address; to: Address; data: Hex; what: string }>) => {
+    const [owners_, threshold_, nonce_] = await Promise.all([client.readContract({ address: SAFE, abi: SAFE_ABI, functionName: "getOwners" }), client.readContract({ address: SAFE, abi: SAFE_ABI, functionName: "getThreshold" }), client.readContract({ address: SAFE, abi: SAFE_ABI, functionName: "nonce" })]);
+    const signers = [...owners_].map((o) => getAddress(o)).sort((x, y) => (BigInt(x) < BigInt(y) ? -1 : 1)).slice(0, Number(threshold_));
+    const safeHash = await client.readContract({ address: SAFE, abi: SAFE_ABI, functionName: "getTransactionHash", args: [c.to, c.value, c.data, c.operation, c.safeTxGas, c.baseGas, c.gasPrice, c.gasToken, c.refundReceiver, nonce_] });
+    for (const o of signers.slice(0, -1)) {
+      await raw("anvil_impersonateAccount", [o]);
+      await fuel(o);
+      await tx(o, SAFE, encodeFunctionData({ abi: SAFE_ABI, functionName: "approveHash", args: [safeHash] }), "approveHash, for the sale");
+    }
+    const sender = signers[signers.length - 1];
+    const signatures = concatHex(signers.flatMap((o) => [`0x${o.slice(2).padStart(64, "0")}` as Hex, `0x${"0".repeat(64)}` as Hex, "0x01" as Hex]));
+    const input = encodeFunctionData({ abi: SAFE_ABI, functionName: "execTransaction", args: [c.to, c.value, c.data, c.operation, c.safeTxGas, c.baseGas, c.gasPrice, c.gasToken, c.refundReceiver, signatures] });
+    const all = [...before.map((t) => ({ ...t, gas: 300_000n })), { from: sender, to: SAFE, data: input, what: "the bundled sale (the Safe's execTransaction)", gas: FORK_TX_GAS }, ...after.map((t) => ({ ...t, gas: 300_000n }))];
+    for (const t of all) {
+      await raw("anvil_impersonateAccount", [t.from]);
+      await fuel(t.from);
+    }
+    const baseFee = (await client.getBlock()).baseFeePerGas ?? 0n;
+    const hex = (v: bigint) => `0x${v.toString(16)}`;
+    const hashes: Hex[] = [];
+    await raw("evm_setAutomine", [false]);
+    try {
+      for (const [i, t] of all.entries()) {
+        const tip = BigInt(all.length - i) * 10n ** 9n;
+        hashes.push((await raw("eth_sendTransaction", [{ from: t.from, to: t.to, data: t.data, gas: typeof t.gas === "bigint" ? hex(t.gas) : t.gas, maxPriorityFeePerGas: hex(tip), maxFeePerGas: hex(baseFee * 2n + tip) }])) as Hex);
+      }
+      await raw("evm_mine", []);
+    } finally {
+      await raw("evm_setAutomine", [true]);
+    }
+    const receipts = await Promise.all(hashes.map((hash) => client.waitForTransactionReceipt({ hash, timeout: 900_000 })));
+    for (const [i, r] of receipts.entries()) {
+      assert(r.status === "success", `${all[i].what} reverted`);
+      assertWithinGasCap(r);
+    }
+    assert(receipts.every((r) => r.blockNumber === receipts[0].blockNumber), "HH6: the attacker's trades and the sale aren't in one block");
+    for (let i = 1; i < receipts.length; i++) assert(receipts[i].transactionIndex > receipts[i - 1].transactionIndex, `HH6: ${all[i].what} isn't after ${all[i - 1].what} in the block`);
+    const saleReceipt = receipts[before.length];
+    assert(safeExecutionOutcome(saleReceipt, SAFE) !== "failed-inside", "the sale: the Safe logged ExecutionFailure");
+    const ok = parseEventLogs({ abi: parseAbi(["event ExecutionSuccess(bytes32 indexed txHash, uint256 payment)"]), logs: saleReceipt.logs.filter((l) => getAddress(l.address) === SAFE) });
+    assert(ok.length === 1, "the sale: the Safe logged no ExecutionSuccess");
+    for (const [i, r] of receipts.entries()) log(`   block ${r.blockNumber}, index ${r.transactionIndex}: ${all[i].what} (${r.transactionHash})`);
+    log(`   executed through the real Safe's execTransaction, owners ${signers.join(" and ")} approving (threshold ${signers.length}): ${saleReceipt.transactionHash}`);
+    return saleReceipt;
+  };
   const toolRun = (script: string, args: string[]): SpawnSyncReturns<string> => {
     // The tools get the loopback fork as ARC_RPC_URL and never see the upstream URL, so there is nothing of it to leak here (tools audit
     // round 2, L-3c: an assertion that couldn't fail is gone). The snapshot runs below do get ARC_RPC_URL, and are checked.
@@ -257,7 +312,7 @@ async function main() {
   // ================================================================ step 1: section 4, re-measured at this block
   const holderSlot = await slotFor(SCENARIO);
   const table: Array<Record<string, string>> = [];
-  const lateRange: Array<{ d: string; payoutPerKairo: bigint; rate: bigint; pct: string }> = [];
+  const lateRange: Array<{ d: string; payoutPerKairo: bigint | null; rate: bigint; rateM111: bigint; pct: string }> = [];
   // The depositable total comes from the snapshot (step 2); it is read first so the table uses this block's number.
 
   // ================================================================ step 2: the snapshot
@@ -334,45 +389,65 @@ async function main() {
       await tx(SAFE, ARC_PORTAL, l.data, "table: launch");
       const got = await bal(l.token, SAFE);
       const price = await spotUsdcPerToken(l.token);
-      const rate = (got * 10n ** 18n) / d;
+      // HH5, Review 10's worst case: every KAIRO not deposited is held through the sale, so L = depositable - d and D + L = depositable.
+      const lateTotal = depositable - d;
+      const rate = (got * 10n ** 18n) / (d + lateTotal);
+      const rateM111 = (got * 10n ** 18n) / d;
       await tx(SAFE, l.token, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [mig, got] }), "table: approve new");
-      // HH3: the one-leaf checkpoint (the scenario holder held through the sale), so the measured late range is the payout's alone.
-      await tx(SAFE, mig, mcall("addEligibilityRoot", [eligibilityLeaf(0n, SCENARIO, d + late), (await client.getBlockNumber({ cacheTime: 0 })) - 1n]), "table: addEligibilityRoot");
+      // The one-leaf checkpoint (the scenario holder held through the sale), stating the worst-case L.
+      await tx(SAFE, mig, mcall("addEligibilityRoot", [eligibilityLeaf(0n, SCENARIO, d + late), (await client.getBlockNumber({ cacheTime: 0 })) - 1n, lateTotal]), "table: addEligibilityRoot");
       await tx(SAFE, mig, mcall("depositNewToken", [l.token, got, rate]), "table: depositNewToken");
-      // A late claim comes days after the launch. Within seconds of it the launch's anti-snipe surcharge still takes up to 98% of a buy
-      // (v4-math surchargeOnGross), which M1.8's first table read as a 0.08% late rate at d = 10%. A minute later the window is shut.
-      await raw("evm_increaseTime", [60]);
-      await raw("evm_mine", []);
-      const q = await quoteLateClaim(client, { chainId: 5042, migration: mig, amount: late, blockNumber: await client.getBlockNumber({ cacheTime: 0 }), slippageBps: 100 });
-      // The quote is held to the real late claim, sent from a fork snapshot and undone (as measure-z3 does): equal to the raw unit.
-      assert(q.surcharge === 0n, `table d ${pct}%: the late quote still pays a launch surcharge of ${q.surcharge}`);
-      const claimSnap = (await raw("evm_snapshot", [])) as Hex;
-      await tx(SCENARIO, KAIRO, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [mig, late] }), "table: approve late");
-      const newBefore = await bal(l.token, SCENARIO);
-      await tx(SCENARIO, mig, mcall("lateDepositAndClaim", [late, d + late, [], [{ amount: d + late, proof: [] }], q.minUsdcOut, q.minNewOut, (await client.getBlock()).timestamp + 600n]), "table: the real late claim");
-      const latePaid = (await bal(l.token, SCENARIO)) - newBefore;
-      assert(latePaid === q.payout, `table d ${pct}%: late-quote said ${q.payout}, the real late claim paid ${latePaid}`);
-      assert((await raw("evm_revert", [claimSnap])) === true, "the fork didn't return from the table's late claim");
-      const payoutPerKairo = (q.payout * 10n ** 18n) / late;
-      const pctOfRate = Number((payoutPerKairo * 1_000_000n) / rate) / 10_000;
-      table.push({ d: `${pct}%`, kairo: fmt(d, 18).split(".")[0], recovered: fmt(recovered, 6), fee: fmt(fee, 6), net: fmt(net, 6), supply: `${(Number((got * 10_000n) / TOTAL_SUPPLY_NEW) / 100).toFixed(2)}%`, mcap: `$${Math.round(Number(formatUnits(price * 10n ** 9n, 6))).toLocaleString("en-US")}`, rate: (Number(rate / 10n ** 14n) / 10_000).toFixed(4) });
-      lateRange.push({ d: `${pct}%`, payoutPerKairo, rate, pct: pctOfRate.toFixed(2) });
-      log(`   d ${pct}% (${fmt(d, 18).split(".")[0]} KAIRO): recovered ${fmt(recovered, 6)} USDC, fee ${fmt(fee, 6)}, net ${fmt(net, 6)}; new tokens ${fmt(got, 18).split(".")[0]} (${table[table.length - 1].supply} of supply), FDV ${table[table.length - 1].mcap}, rate ${table[table.length - 1].rate}; a late claim of 1,000,000 KAIRO pays ${fmt(q.payout, 18)} (${pctOfRate.toFixed(2)}% of the on-time rate; the real claim paid exactly that)`);
+      assert((await mread<bigint>(mig, "rateWad")) === rate && (await mread<bigint>(mig, "lateReserve")) === (lateTotal * rate) / 10n ** 18n, `table d ${pct}%: the contract's rate or reserve isn't floor(C * 1e18 / (D + L))`);
+      let payoutPerKairo: bigint | null = null;
+      let latePaidLine = "";
+      if (lateTotal >= late) {
+        const q = await quoteLateClaim(client, { chainId: 5042, migration: mig, amount: late, blockNumber: await client.getBlockNumber({ cacheTime: 0 }) });
+        // The number is held to the real late claim, sent from a fork snapshot and undone: equal to the raw unit.
+        const claimSnap = (await raw("evm_snapshot", [])) as Hex;
+        await tx(SCENARIO, KAIRO, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [mig, late] }), "table: approve late");
+        const newBefore = await bal(l.token, SCENARIO);
+        await tx(SCENARIO, mig, mcall("lateDepositAndClaim", [late, d + late, [], [{ amount: d + late, proof: [] }]]), "table: the real late claim");
+        const latePaid = (await bal(l.token, SCENARIO)) - newBefore;
+        assert(latePaid === q.payout, `table d ${pct}%: late-quote said ${q.payout}, the real late claim paid ${latePaid}`);
+        assert((await raw("evm_revert", [claimSnap])) === true, "the fork didn't return from the table's late claim");
+        payoutPerKairo = (q.payout * 10n ** 18n) / late;
+        latePaidLine = `a late claim of 1,000,000 KAIRO pays ${fmt(q.payout, 18)} (75% of the on-time rate; the real claim paid exactly that)`;
+      } else {
+        // At 100% turnout L is 0: there is no reserve, and late-quote refuses (LATE_RESERVE), as the contract would (LateReserveExhausted).
+        let refusedLate = false;
+        try {
+          await quoteLateClaim(client, { chainId: 5042, migration: mig, amount: late, blockNumber: await client.getBlockNumber({ cacheTime: 0 }) });
+        } catch (error) {
+          refusedLate = /LATE_RESERVE/.test(String(error));
+        }
+        assert(refusedLate, `table d ${pct}%: late-quote with no reserve should refuse LATE_RESERVE`);
+        latePaidLine = "no late claim: L is 0, so there is no reserve (late-quote refused LATE_RESERVE)";
+      }
+      const pctOfRate = payoutPerKairo === null ? "none" : (Number((payoutPerKairo * 1_000_000n) / rate) / 10_000).toFixed(2);
+      const r4 = (x: bigint) => (Number(x / 10n ** 14n) / 10_000).toFixed(4);
+      table.push({ d: `${pct}%`, kairo: fmt(d, 18).split(".")[0], recovered: fmt(recovered, 6), fee: fmt(fee, 6), net: fmt(net, 6), supply: `${(Number((got * 10_000n) / TOTAL_SUPPLY_NEW) / 100).toFixed(2)}%`, mcap: `$${Math.round(Number(formatUnits(price * 10n ** 9n, 6))).toLocaleString("en-US")}`, rate: r4(rate), late: payoutPerKairo === null ? "none" : r4(payoutPerKairo), rateM111: r4(rateM111) });
+      lateRange.push({ d: `${pct}%`, payoutPerKairo, rate, rateM111, pct: pctOfRate });
+      log(`   d ${pct}% (${fmt(d, 18).split(".")[0]} KAIRO): recovered ${fmt(recovered, 6)} USDC, fee ${fmt(fee, 6)}, net ${fmt(net, 6)}; new tokens ${fmt(got, 18).split(".")[0]} (${table[table.length - 1].supply} of supply), FDV ${table[table.length - 1].mcap}; HH5 rate (worst case L = ${fmt(lateTotal, 18).split(".")[0]}) ${table[table.length - 1].rate} on time, ${table[table.length - 1].late} late (M1.11's C/D would have been ${table[table.length - 1].rateM111}); ${latePaidLine}`);
     }
     await restoreBase();
-    log("\n   | d (of " + fmt(depositable, 18).split(".")[0] + `) | Recovered (USDC) | ${waived ? "Fee (0)" : `${feePercent(feeBps)} fee`} | Net into the dev buy |` + "  New supply to depositors | FDV (spot price x 1,000,000,000 supply) | Rate (new per KAIRO) |");
-    log("   |---|---|---|---|---|---|---|");
-    for (const r of table) log(`   | ${r.d} | ${r.recovered} | ${r.fee} | ${r.net} | ${r.supply} | ${r.mcap} | ${r.rate} |`);
-    log(`   Late claims (1,000,000 KAIRO, 100 bps margins): ${lateRange.map((x) => `${x.d} turnout ${x.pct}%`).join(", ")} of the on-time rate.`);
+    log("\n   | d (of " + fmt(depositable, 18).split(".")[0] + `) | Recovered (USDC) | ${waived ? "Fee (0)" : `${feePercent(feeBps)} fee`} | Net into the dev buy |` + "  Dev buy, share of supply | FDV (spot price x 1,000,000,000 supply) | HH5 on time (new per KAIRO) | HH5 late | M1.11 C/D |");
+    log("   |---|---|---|---|---|---|---|---|---|");
+    for (const r of table) log(`   | ${r.d} | ${r.recovered} | ${r.fee} | ${r.net} | ${r.supply} | ${r.mcap} | ${r.rate} | ${r.late} | ${r.rateM111} |`);
+    // Review 10's recommended-fix table (new tokens per KAIRO, worst case, every non-depositor assumed to hold), side by side.
+    const ANDREW: Record<string, [string, string]> = { "10%": ["1.03", "0.77"], "25%": ["1.11", "0.84"], "50%": ["1.15", "0.86"], "75%": ["1.16", "0.87"], "100%": ["1.16", "none"] };
+    log("\n   | d | HH5 on time (this run) | Review 10 on time | HH5 late (this run) | Review 10 late |");
+    log("   |---|---|---|---|---|");
+    for (const r of table) log(`   | ${r.d} | ${r.rate} | ${ANDREW[r.d][0]} | ${r.late} | ${ANDREW[r.d][1]} |`);
     write("table.json", { block: block.toString(), depositable: depositable.toString(), feeBps: feeBps.toString(), table, lateRange });
-    // R10-06: the page's two re-measured texts and their times, ready to paste into migrate-web's .env (README "Configuration").
-    const pcts = lateRange.map((x) => Number(x.pct));
+    // R10-06 under HH5: the page's re-measured texts and their times, ready to paste into migrate-web's .env (README "Configuration").
     const nets = table.map((r) => Number(r.net.replace(/,/g, "")));
+    const onTimes = table.map((r) => Number(r.rate));
+    const lates = table.filter((r) => r.late !== "none").map((r) => Number(r.late));
     const at = `${new Date(Number(blockTime) * 1000).toISOString().slice(0, 16)}Z`;
     const k = (n: number) => `$${(n / 1000).toFixed(1)}k`;
     const envLines = [
-      `VITE_LATE_RANGE_TEXT=about ${Math.min(...pcts).toFixed(2)}% to ${Math.max(...pcts).toFixed(2)}% of the on-time rate per KAIRO, from 10% to 100% turnout`,
-      `VITE_LATE_RANGE_MEASURED_AT=${at}`,
+      `VITE_LATE_RATE_TEXT=75% of the on-time rate: about ${Math.min(...lates).toFixed(2)} to ${Math.max(...lates).toFixed(2)} new tokens per KAIRO (on time about ${Math.min(...onTimes).toFixed(2)} to ${Math.max(...onTimes).toFixed(2)}), from 10% to 75% turnout, if everyone who didn't deposit holds through the sale`,
+      `VITE_LATE_RATE_MEASURED_AT=${at}`,
       `VITE_CARRY_OVER_TEXT=about ${k(Math.min(...nets))} (10% turnout) to ${k(Math.max(...nets))} (100% turnout) of USDC carries over into the new token's dev buy`,
       `VITE_CARRY_OVER_MEASURED_AT=${at}`,
     ];
@@ -507,12 +582,17 @@ async function main() {
     passes(floor, /SAFE TRANSACTION, ONE BATCH[\s\S]*multicall\(deadline[\s\S]*safeTxHash/, "sell-floor (the step 6 fallback, after the Safe withdrew alone)");
     assert((await raw("evm_revert", [branch])) === true, "the fork didn't return from sell-floor's branch");
   }
-  // HH3: the attacker's KAIRO leaves before the Safe's sale; it comes back after the sale's block, before the checkpoint is built.
+  // HH6 (Andrew's rule, closing M1.11's known gap): the attacker sells 3/4 of its KAIRO (here: moves it away) in the sale's own block,
+  // before the Safe's sale, and gets it back in the same block after it. M1.11's end-of-block checkpoint would have credited it in full.
   const attackerMoved = attacker.balance - attacker.balance / 4n;
-  await fuel(attacker.address);
-  await tx(attacker.address, KAIRO, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [STRANGER, attackerMoved] }), "HH3: the attacker moves 3/4 of its KAIRO away before the sale");
   const usdcBeforeSale = await bal(USDC, SAFE);
-  const sale = await safeRun({ to: getAddress(b.multiSend), value: 0n, data: b.data, operation: 1, safeTxGas: saleGas, baseGas: 0n, gasPrice: 0n, gasToken: "0x0000000000000000000000000000000000000000", refundReceiver: "0x0000000000000000000000000000000000000000" }, "the bundled sale");
+  const sale = await sameBlockSale({ to: getAddress(b.multiSend), value: 0n, data: b.data, operation: 1, safeTxGas: saleGas, baseGas: 0n, gasPrice: 0n, gasToken: "0x0000000000000000000000000000000000000000", refundReceiver: "0x0000000000000000000000000000000000000000" }, [
+    { from: attacker.address, to: KAIRO, data: encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [STRANGER, attackerMoved] }), what: "HH6: the attacker moves 3/4 of its KAIRO away, before the sale, in its block" },
+  ], [
+    { from: STRANGER, to: KAIRO, data: encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [attacker.address, attackerMoved] }), what: "HH6: the attacker gets it back, after the sale, in the same block" },
+  ]);
+  assert((await bal(KAIRO, attacker.address)) === attacker.balance, "the attacker should hold its whole snapshot balance again at the end of the sale's block");
+  log(`   HH6: at the end of the sale's block the attacker holds its whole ${fmt(attacker.balance, 18)} KAIRO again: M1.11's end-of-block checkpoint would have credited all of it`);
   const proceeds = (await bal(USDC, SAFE)) - usdcBeforeSale;
   const withdrawn = await mread<bigint>(mig, "withdrawnAmount");
   log(`   Withdrawn: ${fmt(withdrawn, 18)} KAIRO withdrawn and sold for ${fmt(proceeds, 6)} USDC (${proceeds} raw; the batch's math said ${b.expectedOut}, minOut ${b.minOut})${lowTurnout ? "; bundle-sell printed LOW TURNOUT" : ""}`);
@@ -520,13 +600,11 @@ async function main() {
   plan.saleTx = sale.transactionHash;
 
   // ================================================================ step 6a (HH3): the checkpoint at the sale's block, then addEligibilityRoot
-  head(`runbook step 6a (HH3): the checkpoint at the end of the sale's block ${sale.blockNumber} (tools/migrate-snapshot checkpoint), then the Safe's addEligibilityRoot`);
-  await fuel(STRANGER);
-  await tx(STRANGER, KAIRO, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [attacker.address, attackerMoved] }), "HH3: the attacker gets it back after the sale");
+  head(`runbook step 6a (HH3, HH6): the checkpoint at the Safe's sale ${sale.transactionHash} in block ${sale.blockNumber} (tools/migrate-snapshot checkpoint --sale-tx), then the Safe's addEligibilityRoot with HH5's lateTotal`);
   const cpDir = join(out, "checkpoint-0");
   const cpRun = (extra: string[]) => {
     mineNow(rpcUrl);
-    return spawnSync(process.execPath, [...TSX_NODE, "src/checkpoint.ts", "--snapshot", snapDir, "--migration", mig, "--block", sale.blockNumber.toString(), "--out", cpDir, ...extra], { cwd: snapshotTool, env: { ...process.env, ARC_RPC_URL: rpcUrl }, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+    return spawnSync(process.execPath, [...TSX_NODE, "src/checkpoint.ts", "--snapshot", snapDir, "--migration", mig, "--sale-tx", sale.transactionHash, "--out", cpDir, ...extra], { cwd: snapshotTool, env: { ...process.env, ARC_RPC_URL: rpcUrl }, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
   };
   let cp = cpRun([]);
   const cpUnexplained = /--ack-pool-unexplained-raw (\d+)/.exec(cp.stderr + cp.stdout)?.[1];
@@ -538,7 +616,11 @@ async function main() {
   if (cp.status !== 0) throw new Error(`REHEARSAL FAILED: the checkpoint: exit ${cp.status}\n${cp.stderr.slice(-2000)}\n${cp.stdout.slice(-2000)}`);
   writeFileSync(join(out, "checkpoint.log"), cp.stdout);
   log(`   PASS the checkpoint: ${cp.stdout.trim().split("\n").slice(-4).join(" | ").slice(0, 500)}`);
-  const cpProofs = JSON.parse(readFileSync(join(cpDir, "proofs.json"), "utf8")) as { root: Hex; accounts: Array<{ address: Address; amount: string; proof: Hex[] }> };
+  const cpProofs = JSON.parse(readFileSync(join(cpDir, "proofs.json"), "utf8")) as { root: Hex; saleTx: Hex; saleFirstLogIndex: number; windowStart: string; accounts: Array<{ address: Address; amount: string; proof: Hex[] }> };
+  const cpManifest = JSON.parse(readFileSync(join(cpDir, "manifest.json"), "utf8")) as { lateTotal: string; cappedBySnapshot: number };
+  const lateTotal = BigInt(cpManifest.lateTotal);
+  assert(cpProofs.saleTx === sale.transactionHash.toLowerCase(), "the checkpoint wasn't built at the sale");
+  log(`   HH6: the window starts at block ${cpProofs.windowStart} and stops at the sale's first log, index ${cpProofs.saleFirstLogIndex}; lateTotal L = ${fmt(lateTotal, 18)} KAIRO (${lateTotal} raw); ${cpManifest.cappedBySnapshot} leaves capped at the snapshot amount`);
   const eligibilityOf = (who: Address) => {
     const e = cpProofs.accounts.find((x) => getAddress(x.address) === getAddress(who));
     assert(e !== undefined, `${who} has no checkpoint leaf`);
@@ -550,9 +632,11 @@ async function main() {
   for (const signer of ["first", "second"]) passes(toolRun("eligibility-root", [...rootArgs, "--verify-tx", rootTx]), /ELIGIBILITY-ROOT OK/, `eligibility-root --verify-tx, the ${signer} signer`);
   refused(toolRun("eligibility-root", [...rootArgs.map((v) => (v === sale.transactionHash ? deployTx : v)), "--verify-tx", rootTx]), /CHECKPOINT_BLOCK/, "eligibility-root with a --sale-tx that isn't the sale");
   const rootT = JSON.parse(readFileSync(rootTx, "utf8"));
-  refused(toolRun("eligibility-root", [...rootArgs, "--verify-tx", write("root-tx-other.json", { ...rootT, data: addEligibilityRootData(`0x${"11".repeat(32)}`, sale.blockNumber) })]), /CALLDATA_ROOT/, "eligibility-root on a transaction uploading another root");
+  refused(toolRun("eligibility-root", [...rootArgs, "--verify-tx", write("root-tx-other.json", { ...rootT, data: addEligibilityRootData(`0x${"11".repeat(32)}`, sale.blockNumber, lateTotal) })]), /CALLDATA_ROOT/, "eligibility-root on a transaction uploading another root");
+  refused(toolRun("eligibility-root", [...rootArgs, "--verify-tx", write("root-tx-late-minus-one.json", { ...rootT, data: addEligibilityRootData(cpProofs.root, sale.blockNumber, lateTotal - 1n) })]), /CALLDATA_LATE_TOTAL/, "eligibility-root on a transaction stating lateTotal one raw unit low (HH5)");
+  assert(BigInt(decodeFunctionData({ abi: M, data: rootT.data }).args![2] as bigint) === lateTotal, "the root transaction doesn't carry the manifest's lateTotal");
   await safeRun(plainCall(getAddress(rootT.to), rootT.data, 0), "addEligibilityRoot");
-  assert((await mread<bigint>(mig, "eligibilityRootCount")) === 1n, "the eligibility root wasn't added");
+  assert((await mread<bigint>(mig, "eligibilityRootCount")) === 1n && (await mread<bigint>(mig, "latestLateTotal")) === lateTotal, "the eligibility root wasn't added with its lateTotal");
   // sell-floor's wrong input, after the real sale:
   refused(toolRun("sell-floor", ["--amount", (withdrawn - 1n).toString(), ...common, "--plan", planFile()]), /not what the migration withdrew/, "sell-floor for one raw unit less than was withdrawn");
 
@@ -665,8 +749,11 @@ async function main() {
   await safeRun(plainCall(mig, p9.depositData, 0), "depositNewToken");
   const rate = await mread<bigint>(mig, "rateWad");
   const outstanding0 = await mread<bigint>(mig, "outstanding");
+  const reserve0 = await mread<bigint>(mig, "lateReserve");
   const migNew0 = await bal(launch.token, mig);
-  log(`   Claiming: rateWad ${rate} (${(Number(rate / 10n ** 12n) / 1e6).toFixed(6)} new per KAIRO), outstanding ${outstanding0}, the migration holds ${migNew0}; surplus ${migNew0 - outstanding0} raw (the rate's rounding)`);
+  const dust0 = migNew0 - outstanding0 - reserve0;
+  assert(rate === (migNew0 * 10n ** 18n) / (totalDeposited + lateTotal) && reserve0 === (lateTotal * rate) / 10n ** 18n && BigInt(p9.lateReserve) === reserve0, "HH5: the rate or the reserve isn't plan-step10's floor(C * 1e18 / (D + L))");
+  log(`   Claiming (HH5): rateWad ${rate} = floor(${migNew0} x 1e18 / (D ${totalDeposited} + L ${lateTotal})) (${(Number(rate / 10n ** 12n) / 1e6).toFixed(6)} new per KAIRO on time, ${(Number((rate * 3n) / 4n / 10n ** 12n) / 1e6).toFixed(6)} late); outstanding ${outstanding0}, late reserve ${reserve0}, dust ${dust0} raw (the rate's rounding)`);
 
   // ================================================================ step 10: claims, a late claim, day 90, burnAll
   head("runbook step 10: on-time claims, a late claim, day 90, burnAll");
@@ -679,57 +766,55 @@ async function main() {
     claimed += got;
     log(`   ${d.address} claimed ${fmt(got, 18)} (deposited x rate, floored)`);
   }
-  // As in the table: a late claim comes long after the launch, so a minute passes and the launch's surcharge window is shut.
-  await raw("evm_increaseTime", [60]);
-  await raw("evm_mine", []);
   const lateAmount = lateHolder.balance;
   const quoteJson = join(out, "late-quote.json");
-  passes(toolRun("late-quote", ["--migration", mig, "--amount", lateAmount.toString(), "--json", quoteJson]), /minNewOut/, "late-quote");
+  passes(toolRun("late-quote", ["--migration", mig, "--amount", lateAmount.toString(), "--json", quoteJson, "--holder", lateHolder.address, "--snapshot", join(snapDir, "proofs.json"), "--checkpoint", join(cpDir, "proofs.json")]), /You will receive .*75% of the on-time rate/, "late-quote --holder for the honest late claimer (HH5: a fixed number)");
   const lq = JSON.parse(readFileSync(quoteJson, "utf8"));
-  assert(BigInt(lq.surcharge) === 0n, `the late quote still pays a launch surcharge of ${lq.surcharge}`);
+  const lateGrossWant = (lateAmount * rate) / 10n ** 18n;
+  assert(BigInt(lq.payout) === (lateGrossWant * 7_500n) / 10_000n && BigInt(lq.gross) === lateGrossWant, "late-quote's payout isn't floor(floor(amount x rate) x 75%)");
   await fuel(lateHolder.address);
   await tx(lateHolder.address, KAIRO, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [mig, lateAmount] }), "approve exactly the late deposit");
-  const deadline = (await client.getBlock()).timestamp + 600n;
-  const tooGreedy = await send(lateHolder.address, mig, mcall("lateDepositAndClaim", [lateAmount, lateHolder.balance, lateHolder.proof, eligibilityOf(lateHolder.address), BigInt(lq.minUsdcOut), BigInt(lq.payout) + 1n, deadline]));
-  assert(tooGreedy.status === "reverted", "a late claim asking one raw unit more than the quote's payout should revert");
-  log("   REFUSED as it should be: a late claim with minNewOut one raw unit above the quoted payout reverted");
   const lateBefore = await bal(launch.token, lateHolder.address);
   const penaltyBefore = await mread<bigint>(mig, "totalPenaltyHeld");
-  const lateRx = await tx(lateHolder.address, mig, mcall("lateDepositAndClaim", [lateAmount, lateHolder.balance, lateHolder.proof, eligibilityOf(lateHolder.address), BigInt(lq.minUsdcOut), BigInt(lq.minNewOut), deadline]), "the late claim");
+  const deadBefore = await bal(KAIRO, DEAD);
+  const lateRx = await tx(lateHolder.address, mig, mcall("lateDepositAndClaim", [lateAmount, lateHolder.balance, lateHolder.proof, eligibilityOf(lateHolder.address)]), "the late claim");
   const latePaid = (await bal(launch.token, lateHolder.address)) - lateBefore;
   const penalty = (await mread<bigint>(mig, "totalPenaltyHeld")) - penaltyBefore;
-  log(`   ${lateHolder.address} late-claimed ${fmt(lateAmount, 18)} KAIRO: paid ${fmt(latePaid, 18)} (quote ${fmt(BigInt(lq.payout), 18)}, minNewOut ${fmt(BigInt(lq.minNewOut), 18)}), penalty kept ${fmt(penalty, 18)}, in ${lateRx.transactionHash}`);
-  assert(latePaid === BigInt(lq.payout), "the late claim paid other than late-quote's payout at the same state");
+  log(`   ${lateHolder.address} late-claimed ${fmt(lateAmount, 18)} KAIRO: paid ${fmt(latePaid, 18)} (late-quote said ${fmt(BigInt(lq.payout), 18)}; exactly 75% of the on-time ${fmt(lateGrossWant, 18)}), penalty kept ${fmt(penalty, 18)}, its KAIRO to ${DEAD}, in ${lateRx.transactionHash}`);
+  assert(latePaid === BigInt(lq.payout) && latePaid + penalty === lateGrossWant, "the late claim paid other than late-quote's fixed payout");
+  assert((await bal(KAIRO, DEAD)) - deadBefore === lateAmount, "the late claimer's KAIRO didn't all go to dEaD");
   assert((await bal(USDC, mig)) === 0n && (await bal(KAIRO, mig)) === 0n, "the migration kept USDC or KAIRO from the late claim");
   // HH3: the capped attacker. It holds its whole snapshot balance again, and its late claim is held to what it kept at the sale.
   const kept = eligibilityOf(attacker.address)[0].amount;
   assert(kept === attacker.balance - attackerMoved, `the attacker's checkpoint is ${kept}, and it kept ${attacker.balance - attackerMoved}`);
   await fuel(attacker.address);
   await tx(attacker.address, KAIRO, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [mig, attacker.balance] }), "approve the attacker's whole snapshot balance");
-  const greedy = await send(attacker.address, mig, mcall("lateDepositAndClaim", [attacker.balance, attacker.balance, attacker.proof, eligibilityOf(attacker.address), 0n, 1n, (await client.getBlock()).timestamp + 600n]));
+  const greedy = await send(attacker.address, mig, mcall("lateDepositAndClaim", [attacker.balance, attacker.balance, attacker.proof, eligibilityOf(attacker.address)]));
   assert(greedy.status === "reverted", "a late claim of the attacker's whole snapshot balance should revert (ExceedsEligibleBalance)");
   refused(toolRun("late-quote", ["--migration", mig, "--amount", attacker.balance.toString(), "--holder", attacker.address, "--snapshot", join(snapDir, "proofs.json"), "--checkpoint", join(cpDir, "proofs.json")]), /LATE_LIMIT/, "late-quote --holder for more than the attacker's checkpoint");
   const attackerNewBefore = await bal(launch.token, attacker.address);
   const attackerPenaltyBefore = await mread<bigint>(mig, "totalPenaltyHeld");
-  const keptRx = await tx(attacker.address, mig, mcall("lateDepositAndClaim", [kept, attacker.balance, attacker.proof, eligibilityOf(attacker.address), 0n, 1n, (await client.getBlock()).timestamp + 600n]), "the attacker's late claim of exactly what it kept");
-  log(`   HH3: ${attacker.address} moved ${fmt(attackerMoved, 18)} KAIRO away before the sale and got it back after; its late claim of its whole ${fmt(attacker.balance, 18)} reverted, and of exactly the ${fmt(kept, 18)} it kept passed (${keptRx.transactionHash})`);
+  const keptRx = await tx(attacker.address, mig, mcall("lateDepositAndClaim", [kept, attacker.balance, attacker.proof, eligibilityOf(attacker.address)]), "the attacker's late claim of exactly what it kept");
+  log(`   HH6: ${attacker.address} moved ${fmt(attackerMoved, 18)} KAIRO away in the sale's block before the sale and got it back after it; its late claim of its whole ${fmt(attacker.balance, 18)} reverted, and of exactly the ${fmt(kept, 18)} it kept passed (${keptRx.transactionHash})`);
   const attackerPaid = (await bal(launch.token, attacker.address)) - attackerNewBefore;
   const attackerPenalty = (await mread<bigint>(mig, "totalPenaltyHeld")) - attackerPenaltyBefore;
-  assert(attackerPaid > 0n && attackerPenalty > 0n, "the attacker's kept late claim paid nothing or kept no penalty");
+  assert(attackerPaid + attackerPenalty === (kept * rate) / 10n ** 18n && attackerPaid === (((kept * rate) / 10n ** 18n) * 7_500n) / 10_000n, "the attacker's kept late claim isn't 75% of the on-time rate");
+  const reserveLeft = await mread<bigint>(mig, "lateReserve");
+  assert(reserve0 - reserveLeft === latePaid + penalty + attackerPaid + attackerPenalty, "the reserve didn't lose exactly the two draws");
   log(`   HH3: the attacker's kept claim paid ${fmt(attackerPaid, 18)} new tokens; penalty kept ${fmt(attackerPenalty, 18)}`);
   const burnAt = await mread<bigint>(mig, "burnAt");
   await raw("evm_setNextBlockTimestamp", [Number(burnAt) + 1]);
   await raw("evm_mine", []);
   await fuel(tooLate.address);
   await tx(tooLate.address, KAIRO, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [mig, tooLate.balance] }), "approve");
-  const after90 = await send(tooLate.address, mig, mcall("lateDepositAndClaim", [tooLate.balance, tooLate.balance, tooLate.proof, eligibilityOf(tooLate.address), 0n, 1n, (await client.getBlock()).timestamp + 600n]));
+  const after90 = await send(tooLate.address, mig, mcall("lateDepositAndClaim", [tooLate.balance, tooLate.balance, tooLate.proof, eligibilityOf(tooLate.address)]));
   assert(after90.status === "reverted", "a late claim after day 90 should revert");
   log(`   REFUSED as it should be: ${tooLate.address}'s late claim after day 90 reverted (R-7 needs now < burnAt)`);
   refused(toolRun("late-quote", ["--migration", mig, "--amount", "1000000000000000000", "--block", (await client.getBlockNumber({ cacheTime: 0 })).toString()]), /claim window closed/, "late-quote past day 90");
   const newInMig = await bal(launch.token, mig);
   const burn = await tx(STRANGER, mig, mcall("burnAll", []), "burnAll by anyone");
   assert((await mread<number>(mig, "phase")) === 4 && (await bal(launch.token, mig)) === 0n && (await bal(KAIRO, mig)) === 0n, "burnAll");
-  log(`   past day 90: burnAll by a stranger burned ${fmt(newInMig, 18)} new tokens to ${DEAD} (unclaimed on-time entitlements, the penalty and the dust), in ${burn.transactionHash}`);
+  log(`   past day 90: burnAll by a stranger burned ${fmt(newInMig, 18)} new tokens to ${DEAD} (unclaimed on-time entitlements, the unclaimed late reserve ${fmt(reserveLeft, 18)}, the penalties and the dust), in ${burn.transactionHash}`);
 
   // ================================================================ the money, end to end
   head("the money, end to end, to the raw unit");
@@ -745,29 +830,34 @@ async function main() {
     ["  left in the Safe from the sale", (await bal(USDC, SAFE)) - safeUsdc0, "USDC"],
     ["the Safe's own USDC, before and after", safeUsdc0, "USDC"],
     ["new tokens to the Safe (dev buy)", held, "NEW"],
-    ["  deposited into the migration", migNew0, "NEW"],
-    ["  owed on time (outstanding at the start)", outstanding0, "NEW"],
-    ["  surplus at the start (rate rounding)", migNew0 - outstanding0, "NEW"],
+    ["  deposited into the migration (C)", migNew0, "NEW"],
+    ["  owed on time (outstanding = D x rate)", outstanding0, "NEW"],
+    ["  late reserve (L x rate)", reserve0, "NEW"],
+    ["  dust at the start (rate rounding)", dust0, "NEW"],
     ["  claimed on time", claimed, "NEW"],
     ["  late payout (the honest late claim)", latePaid, "NEW"],
     ["  late penalty kept, then burned", penalty, "NEW"],
-    ["  late payout (HH3: the capped attacker)", attackerPaid, "NEW"],
+    ["  late payout (HH6: the capped attacker)", attackerPaid, "NEW"],
     ["  its penalty kept, then burned", attackerPenalty, "NEW"],
+    ["  late reserve unclaimed at day 90", reserveLeft, "NEW"],
     ["  burned at day 90", newInMig, "NEW"],
   ];
   for (const [what, v, unit] of lines) log(`   ${what.padEnd(48)} ${v.toString().padStart(32)} raw ${unit}`);
   assert(dep === withdrawn && dep === totalDeposited, "KAIRO: deposited = withdrawn");
   assert(proceeds === feeRaw + seed + launchFee + openingBuy, "USDC: sale = fee + seed + launch fee + dev buy, to the raw unit");
   assert(held === migNew0, "new tokens: the Safe deposited all it held");
-  const lateIn = latePaid + penalty + attackerPaid + attackerPenalty;
-  assert(migNew0 + lateIn === claimed + latePaid + attackerPaid + newInMig, "new tokens: in = claimed + late payouts + burned (penalties inside the burn)");
-  log(`   reconciled: KAIRO ${dep} = ${withdrawn}; USDC ${proceeds} = ${feeRaw} + ${seed} + ${launchFee} + ${openingBuy}; new tokens ${migNew0} deposited + ${lateIn} bought late (two late claims) = ${claimed} claimed + ${latePaid + attackerPaid} paid late + ${newInMig} burned`);
-  log(`   dust: ${migNew0 - outstanding0} raw at the start is the rate's floor (rateWad = floor(amount x 1e18 / totalDeposited)); each claim floors deposited x rate, so the on-time claims leave ${outstanding0 - claimed} raw below outstanding, which the burn takes; nothing reached any other address`);
+  const lateDrawn = latePaid + penalty + attackerPaid + attackerPenalty;
+  assert(migNew0 === outstanding0 + reserve0 + dust0, "new tokens: C = outstanding + reserve + dust");
+  assert(migNew0 === claimed + latePaid + attackerPaid + newInMig, "new tokens: C = claimed + late payouts + burned (penalties, unclaimed reserve and dust inside the burn)");
+  assert(newInMig === outstanding0 - claimed + (reserve0 - lateDrawn) + penalty + attackerPenalty + dust0, "the burn: unclaimed on time + unclaimed reserve + penalties + dust");
+  assert(reserveLeft === reserve0 - lateDrawn, "the reserve: what was left at day 90");
+  log(`   reconciled: KAIRO ${dep} = ${withdrawn}; USDC ${proceeds} = ${feeRaw} + ${seed} + ${launchFee} + ${openingBuy}; new tokens C ${migNew0} = ${outstanding0} on time + ${reserve0} reserve + ${dust0} dust = ${claimed} claimed + ${latePaid + attackerPaid} paid late + ${newInMig} burned`);
+  log(`   the burn: ${outstanding0 - claimed} unclaimed on time + ${reserveLeft} unclaimed reserve + ${penalty + attackerPenalty} penalties + ${dust0} dust = ${newInMig}; the two late claims' KAIRO, ${lateAmount + kept} raw, went to ${DEAD} at the claims; nothing reached any other address`);
   const safeNonceEnd = await client.readContract({ address: SAFE, abi: SAFE_ABI, functionName: "nonce" });
   const [ownersEnd, thresholdEnd] = await Promise.all([client.readContract({ address: SAFE, abi: SAFE_ABI, functionName: "getOwners" }), client.readContract({ address: SAFE, abi: SAFE_ABI, functionName: "getThreshold" })]);
   assert(ownersEnd.join() === owners.join() && thresholdEnd === threshold && (await readModules(client, SAFE)).join() === modules.join() && (await configSlots()).join() === config0, "the Safe's owners, threshold, modules, fallback handler, guards or singleton changed");
   log(`   the Safe executed ${safeNonceEnd - safeNonce0} transactions (nonce ${safeNonce0} to ${safeNonceEnd}); its owners, threshold, modules, fallback handler, guards and singleton are unchanged`);
-  write("summary.json", { block: block.toString(), feeBps: feeBps.toString(), migration: mig, deployTx, newToken: launch.token, proceeds, feeRaw, seed, launchFee, openingBuy, held, rate, claimed, latePaid, penalty, attackerPaid, attackerPenalty, burned: newInMig, table, lateRange });
+  write("summary.json", { block: block.toString(), feeBps: feeBps.toString(), migration: mig, deployTx, newToken: launch.token, proceeds, feeRaw, seed, launchFee, openingBuy, held, rate, lateTotal, outstanding0, reserve0, dust0, claimed, latePaid, penalty, attackerPaid, attackerPenalty, reserveLeft, burned: newInMig, table, lateRange });
   if (skipped.length > 0) {
     console.log(`\nREHEARSAL INCOMPLETE at Arc block ${block}: these were not run: ${skipped.join("; ")}. Everything that ran passed. Not a pass.`);
     process.exitCode = 2;

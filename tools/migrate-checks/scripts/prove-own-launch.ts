@@ -456,7 +456,7 @@ async function main() {
     const out = join(tmp, `plan-${run.version}.json`);
     const r = await planner([...planArgs(run.mig, run.token, run.held, run.launch.transactionHash), "--json", out]);
     assert(r.status === 0, `the Safe's own launch was refused: exit ${r.status}, ${r.stderr}${r.stdout}`);
-    assert(/PLAN OK: 11 of 11/.test(r.stdout), "expected eleven fork checks, both Safe executions among them (M1.7 Q5)");
+    assert(/PLAN OK: 12 of 12/.test(r.stdout), "expected twelve fork checks, both Safe executions among them (M1.7 Q5; HH5: lateTotal and the late reserve)");
     for (const text of [run.launch.transactionHash, `block ${run.launch.blockNumber}`, run.safe, portal, run.token, USDC]) assert(r.stdout.includes(text), `the evidence doesn't print ${text}`);
     const plan = JSON.parse(readFileSync(out, "utf8"));
     assert(plan.launchedToken === run.token && plan.launchTx === run.launch.transactionHash && plan.portal === portal && plan.launchQuote === USDC, "JSON evidence");
@@ -536,7 +536,7 @@ async function main() {
   pass("M-3: a real launchWithPermit relayed by a stranger, with the Safe's ExecutionSuccess after it through MultiSendCallOnly: refused, NOT_EXECUTED_BY_SAFE");
   const batchHeld = await balance(batched.token, batchSafe);
   const batchRun = await planner(planArgs(batchMigration.mig, batched.token, batchHeld, batchTx.transactionHash));
-  assert(batchRun.status === 0 && /PLAN OK: 11 of 11/.test(batchRun.stdout), `the Safe's batched launch: exit ${batchRun.status}, ${batchRun.stderr}${batchRun.stdout}`);
+  assert(batchRun.status === 0 && /PLAN OK: 12 of 12/.test(batchRun.stdout), `the Safe's batched launch: exit ${batchRun.status}, ${batchRun.stderr}${batchRun.stdout}`);
   pass("M-3: the Safe's own approve and launch batched through a real MultiSendCallOnly: exit 0, 9 fork checks");
   const cloneRun = await planner(planArgs(clone, cloneOf.token, cloneOf.held, cloneOf.launch.transactionHash));
   assert(cloneRun.status === 2 && /MIGRATION_CODE/.test(cloneRun.stderr), `clone: exit ${cloneRun.status}, ${cloneRun.stderr}${cloneRun.stdout}`);
@@ -551,7 +551,7 @@ async function main() {
     pass(what);
   };
   const passes = (r: Awaited<ReturnType<typeof planner>>, what: string) => {
-    assert(r.status === 0 && /PLAN OK: 11 of 11/.test(r.stdout), `${what}: exit ${r.status}, ${r.stderr}${r.stdout}`);
+    assert(r.status === 0 && /PLAN OK: 12 of 12/.test(r.stdout), `${what}: exit ${r.status}, ${r.stderr}${r.stdout}`);
     pass(what);
   };
   const forgedRun = await planner(planArgs(forged, token, held, launch.transactionHash));

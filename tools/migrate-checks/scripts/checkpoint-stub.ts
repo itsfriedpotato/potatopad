@@ -11,7 +11,11 @@
 import { spawnSync } from "node:child_process";
 import { encodeAbiParameters, keccak256, toHex, type Address, type Hex } from "viem";
 
-/** `forge inspect ArgusMigration storageLayout`: eligibilityRoots, a dynamic array of { bytes32 root; uint64 checkpointBlock } (two slots each). */
+/**
+ * `forge inspect ArgusMigration storageLayout` at M1.12: eligibilityRoots is still slot 26, now a dynamic array of { bytes32 root;
+ * uint64 checkpointBlock; uint256 lateTotal } (three slots each). The stub leaves lateTotal at 0 (HH5's L = 0), so depositNewToken's rate
+ * is C / D, the arithmetic these proofs measured before HH5, and the late reserve is 0: a proof that sends a late claim uploads a real root.
+ */
 export const ELIGIBILITY_ROOTS_SLOT = 26n;
 const STUB_ROOT = keccak256(toHex("stub checkpoint"));
 

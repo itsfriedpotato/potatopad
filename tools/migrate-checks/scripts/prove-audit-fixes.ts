@@ -6,6 +6,7 @@
  * uses the nonce (ExecutionFailure: re-sign). bundle-sell prints its own; the launch's is measured here, as build-launch does.
  * R9-04: bundle-sell has no --recent-reference-blocks any more.
  */
+import { stubCheckpointAtSale } from "./checkpoint-stub.js";
 import { feeOf } from "../src/fee.js";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -274,6 +275,10 @@ async function main() {
     const l = await toLaunch(a);
     const launched = await r.safeCall(safe, l.call);
     const held = await balance(l.token, safe);
+    // HH5: depositNewToken needs a root, and on launch day step 6a's root is on chain before the launch. The stub (checkpoint-stub.ts) is
+    // written here, before the read, so a fork pinned at the read block has it too, as the real one would.
+    stubCheckpointAtSale(r.rpcUrl, s.mig, sale.transactionHash);
+    await r.raw("evm_mine", []);
     const readBlock = await client.getBlockNumber();
     // After the read, a stranger sends the Safe one raw unit. The seed's burned tokens are simply the handiest source of it.
     const DEAD = getAddress("0x000000000000000000000000000000000000dEaD");

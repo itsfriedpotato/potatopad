@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Address, Chain, PublicClient } from "viem";
 import { useAccount, useConnect, useDisconnect, useWalletClient } from "wagmi";
-import { DEFAULT_SLIPPAGE_BPS, LateQuoteRefused, quoteLateClaim, type LateClaimQuote } from "@tools/late-quote-lib.js";
-import { MAX_SLIPPAGE_BPS, byHandShare, floorPercent, floorSentence, parseSlippage, staleDataSentence } from "../lib/late";
+import { LateQuoteRefused, quoteLateClaim } from "@tools/late-quote-lib.js";
+import { latePayout, lateShare, payoutProblem, staleDataSentence } from "../lib/late";
 import { TICK_MS, isRateLimited, nextTickMs, verifyRound } from "../lib/poll";
 import { multicallProblem, takeRateLimited } from "../lib/arc";
 import { checkpointUrl, KEEP_KAIRO_WARNING, lateLimit, limitSentence, NO_CHECKPOINT_YET, type LateLimit } from "../lib/eligibility";
-import { LP_CREDIT_WARNING, byHandWarning, feeWarning, usdcFlowWarning, deadlineDay, withdrawDeadlineText, withdrawDeadlineWarning } from "../lib/wording";
+import { LP_CREDIT_WARNING, lateRateSentence, sharedRateWarning, feeWarning, usdcFlowWarning, deadlineDay, withdrawDeadlineText, withdrawDeadlineWarning } from "../lib/wording";
 import { newSymbolCheck, newTokenLabel, revealSymbol } from "../lib/token-label";
 import { contractHolderWarning, isContractHolder } from "../lib/contract-holder";
 import { ContractHolder } from "./ContractHolder";
@@ -22,7 +22,6 @@ import { explainError } from "../lib/errors";
 
 /** The day-90 warning starts this long before the burn. */
 export const BURN_WARNING_SECONDS = 14n * 86_400n;
-const LATE_DEADLINE_SECONDS = 300n;
 
 interface Props {
   config: PageConfig;
@@ -353,7 +352,8 @@ function Warnings({ m, config }: { m: MigrationState; config: PageConfig }) {
         <li>{config.carryOverText}.</li>
         <li data-testid="w9">You can deposit up to your snapshot balance.</li>
         <li data-testid="keep-kairo-warning">{KEEP_KAIRO_WARNING}</li>
-        <li>If you don't deposit, you keep far less: a late claim pays your {m.old.symbol}'s market value, swapped into the new token, minus {penalty}.</li>
+        <li data-testid="shared-rate">{sharedRateWarning(lateShare(m.latePenaltyBps), Number(m.claimDuration / 86_400n))}</li>
+        <li>If you don't deposit, you get less: a late claim pays {lateShare(m.latePenaltyBps)} of the on-time rate, and only until the claim window closes.</li>
         <li data-testid="fee">{feeWarning(config.feeBps)}</li>
         <li data-testid="usdc-flow">{usdcFlowWarning(config.feeBps)}</li>
         <li data-testid="lp-credit">{LP_CREDIT_WARNING}</li>
@@ -362,9 +362,8 @@ function Warnings({ m, config }: { m: MigrationState; config: PageConfig }) {
         <li>From the Safe's withdrawal until it deposits the new token, the Portal 9 admin Safe holds the depositors' value. Nothing on chain forces that deposit (AR-1).</li>
         <li data-testid="withdraw-deadline-warning">{withdrawDeadlineWarning(day, staleOpens === null ? null : utc(staleOpens))}</li>
         <li data-testid="aa4">
-          Late claims pay {config.lateRangeText}. The {penalty} penalty stays in the contract and burns with everything else; nobody can withdraw it.
+          Late claims pay {config.lateRateText}. The {penalty} penalty stays in the contract and burns with everything else; nobody can withdraw it.
         </li>
-        <li data-testid="by-hand">{byHandWarning(byHandShare(m.latePenaltyBps), m.latePenaltyBps)}</li>
       </ul>
     </section>
   );
@@ -646,6 +645,7 @@ function Deposit(p: WalletProps & { snapshotBalance: bigint; proof: `0x${string}
         You can deposit up to {fmt(room, m.old.decimals, m.old.symbol)} more. Your wallet will be asked twice: first to approve exactly this amount (never more), then to deposit it.
       </p>
       <p className="warn" data-testid="keep-kairo">{KEEP_KAIRO_WARNING}</p>
+      <p className="note" data-testid="deposit-shared-rate">{sharedRateWarning(lateShare(m.latePenaltyBps), Number(m.claimDuration / 86_400n))}</p>
       <label>
         Amount ({m.old.symbol})
         <input data-testid="deposit-amount" value={text} onChange={(e) => setText(e.target.value)} placeholder={rawMax(max, m.old.decimals)} />
@@ -690,15 +690,9 @@ function LateClaim(p: WalletProps & { snapshotBalance: bigint; proof: `0x${strin
   const room = limit?.kind === "ok" ? limit.available : 0n;
   const max = w ? (room < w.oldBalance ? room : w.oldBalance) : 0n;
   const [text, setText] = useState("");
-  const [slippageText, setSlippageText] = useState(String(DEFAULT_SLIPPAGE_BPS));
-  // R9-13: capped at MAX_SLIPPAGE_BPS per swap, because the margin compounds over the two swaps.
-  const [quote, setQuote] = useState<LateClaimQuote | null>(null);
-  const [quoteError, setQuoteError] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
   const s = useSend(p);
   const parsed = parseAmount(text, m.old.decimals);
-  const slip = parseSlippage(slippageText);
-  const slippage = slip.ok ? slip.bps : NaN;
-  const slippageOk = slip.ok;
   if (!w) return null;
   if (limit?.kind === "no-checkpoint") return <p className="note" data-testid="late-no-checkpoint">{NO_CHECKPOINT_YET}</p>;
   if (p.checkpointError) return <p className="refused" data-testid="late-checkpoint-error">{p.checkpointError}. Late claims need it; claims don't.</p>;
@@ -718,138 +712,93 @@ function LateClaim(p: WalletProps & { snapshotBalance: bigint; proof: `0x${strin
       </div>
     );
 
-  const getQuote = async (): Promise<LateClaimQuote | null> => {
-    if (parsed === null || parsed === 0n || parsed > max || !slippageOk) return null;
-    try {
-      // R9-11: the head first; on a head older than the tools' limit there is no quote, only how old the data is.
-      const head = await p.read.getBlock();
-      const stale = staleDataSentence(m.chainId, head.timestamp);
-      if (stale) {
-        setQuote(null);
-        setQuoteError(stale);
-        return null;
-      }
-      return await quoteLateClaim(p.read, { chainId: m.chainId, migration: p.config.migration, amount: parsed, blockNumber: head.number, slippageBps: slippage });
-    } catch (e) {
-      setQuoteError(e instanceof LateQuoteRefused ? `No quote: ${e.message}` : explainError(e));
-      return null;
-    }
-  };
   const fresh = { decimals: m.fresh?.decimals ?? 18, symbol: freshLabel(m) };
-  const lateRateOfOnTime = (q: LateClaimQuote) => (m.rateWad === 0n ? null : (q.payout * 10n ** 18n * 10_000n) / (q.amount * m.rateWad));
+  const share = lateShare(m.latePenaltyBps);
+  const valid = parsed !== null && parsed > 0n && parsed <= max;
+  const pay = valid ? latePayout(parsed!, m.rateWad, m.latePenaltyBps) : null;
+  // ZeroPayout and LateReserveExhausted, said before the wallet is asked. A reserve that is fully claimed reads here too.
+  const refusal = valid ? payoutProblem(parsed!, m.rateWad, m.latePenaltyBps, m.lateReserve) : null;
 
   return (
     <div className="action" data-testid="late-claim">
       <h3>Late deposit and claim</h3>
       {limitLine}
-      <p className="warn">
-        You missed the deposit window. A late claim sells your {m.old.symbol} on the old pool for USDC and buys the new token with all of it, in one transaction. You receive{" "}
-        {bps(10_000 - m.latePenaltyBps)} of what that buys: <strong data-testid="late-penalty">the {bps(m.latePenaltyBps)} penalty</strong> stays in the contract and burns. Because the migration drains the old pool, late claims pay {p.config.lateRangeText}.
+      <p className="warn" data-testid="late-rate">
+        You missed the deposit window. {lateRateSentence(share, bps(m.latePenaltyBps))} <strong data-testid="late-penalty">The {bps(m.latePenaltyBps)} penalty</strong> is the only difference from depositors' rate.
       </p>
       <label>
         Amount ({m.old.symbol})
-        <input data-testid="late-amount" value={text} onChange={(e) => { setText(e.target.value); setQuote(null); }} placeholder={rawMax(max, m.old.decimals)} />
+        <input data-testid="late-amount" value={text} onChange={(e) => { setText(e.target.value); setProblem(null); }} placeholder={rawMax(max, m.old.decimals)} />
       </label>
-      <label>
-        Slippage margin per swap (bps)
-        <input data-testid="late-slippage" value={slippageText} onChange={(e) => { setSlippageText(e.target.value); setQuote(null); }} />
-      </label>
-      {!slip.ok && <p className="warn" data-testid="late-slippage-problem">{slip.problem}</p>}
-      <p className="muted">
-        The default margin is {DEFAULT_SLIPPAGE_BPS} bps on each swap, and at most {MAX_SLIPPAGE_BPS}. It applies to both swaps, so the two compound: {slip.ok ? `at ${slip.bps} bps per swap you may receive up to ${floorPercent(slip.bps)} less than the quote` : `at ${MAX_SLIPPAGE_BPS} bps per swap you may receive up to ${floorPercent(MAX_SLIPPAGE_BPS)} less than the quote`}. Someone can trade ahead of you inside your minimums (AR-11): a wider margin costs more when that happens.
+      <button onClick={() => { setText(rawMax(max, m.old.decimals)); setProblem(null); }}>Max</button>
+      {parsed !== null && parsed > max && <p className="warn" data-testid="late-too-much">That's more than you can late-claim ({fmt(max, m.old.decimals, m.old.symbol)}).</p>}
+      {pay && (
+        <p data-testid="late-payout" data-raw={pay.payout.toString()}>
+          You will receive {fmt(pay.payout, fresh.decimals, fresh.symbol)}, <span data-testid="late-vs-ontime">{share} of the on-time rate</span>. Your {fmt(parsed!, m.old.decimals, m.old.symbol)} goes to the burn address.
+        </p>
+      )}
+      {refusal && <p className="refused" data-testid="late-refusal">{refusal}</p>}
+      <p className="muted" data-testid="late-reserve" data-raw={m.lateReserve.toString()}>
+        Late-claim reserve left: {fmt(m.lateReserve, fresh.decimals, fresh.symbol)} of {fmt(m.lateReserveInitial, fresh.decimals, fresh.symbol)}, set aside when claims opened for every KAIRO held through the sale and not deposited.
       </p>
-      <p className="muted" data-testid="late-by-hand">{byHandWarning(byHandShare(m.latePenaltyBps), m.latePenaltyBps)}</p>
+      {problem && <p className="refused" data-testid="late-problem">{problem}</p>}
       <button
-        data-testid="late-quote"
-        disabled={parsed === null || parsed === 0n || parsed > max || !slippageOk}
-        onClick={async () => {
-          setQuoteError(null);
-          setQuote(await getQuote());
-        }}
+        data-testid="late-send"
+        disabled={s.busy || !valid || refusal !== null}
+        onClick={s.guarded(async () => {
+          if (!valid || parsed === null) return;
+          // R10-05 kept: the head first, before anything is asked of the wallet. The payout itself doesn't move, but the phase, burnAt, the
+          // limit and the reserve left on screen are only today's if the head is, so a stale endpoint stops here, with no approval sent.
+          const first = await p.read.getBlock();
+          const staleFirst = staleDataSentence(m.chainId, first.timestamp);
+          if (staleFirst) {
+            setProblem(staleFirst);
+            return;
+          }
+          if (first.timestamp >= m.burnAt) {
+            setProblem("The claim window has closed. What is left in the contract burns.");
+            return;
+          }
+          const before = (await p.read.readContract({ address: m.oldToken, abi: ERC20_ABI, functionName: "allowance", args: [p.account, p.config.migration] })) as bigint;
+          const approved = await approveExact(s, p, m.oldToken, parsed);
+          // R10-05: from here on an exact approval may have been mined; every refusal below says it stands.
+          const stands = approved && before !== parsed ? `The exact approval of this amount from ${p.account} to the migration, mined just now, still stands; only this migration can use it, and only when that account sends.` : "";
+          if (!approved) return;
+          // R9-11: and again immediately before sending.
+          const head = await p.read.getBlock();
+          const stale = staleDataSentence(m.chainId, head.timestamp);
+          if (stale) {
+            setProblem(stale);
+            if (stands) s.setMessage(stands);
+            return;
+          }
+          // HH5: the tools' own quote at this head (late-quote-lib quoteLateClaim): the same fixed amount, to the raw unit, and its refusals
+          // (the phase, burnAt, ZeroPayout, LATE_RESERVE). A different amount means the page's read is old: show the new one, send nothing.
+          let q;
+          try {
+            q = await quoteLateClaim(p.read, { chainId: m.chainId, migration: p.config.migration, amount: parsed, blockNumber: head.number });
+          } catch (e) {
+            setProblem(e instanceof LateQuoteRefused ? `Not sent: ${e.message}` : explainError(e));
+            if (stands) s.setMessage(stands);
+            return;
+          }
+          if (pay && q.payout !== pay.payout) {
+            setProblem(`The migration now pays ${fmt(q.payout, fresh.decimals, fresh.symbol)} for this amount, not the figure shown. Nothing was sent; reload and send again.`);
+            if (stands) s.setMessage(stands);
+            return;
+          }
+          // HH5: four arguments, no minimum and no deadline: the payout is fixed. The send simulates first (useSend).
+          const ok = await s.send(p.config.migration, MIGRATION_ABI, "lateDepositAndClaim", [parsed, p.snapshotBalance, p.proof, okLimit.eligibility.map((e) => ({ amount: e.amount, proof: e.proof }))]);
+          if (!ok && !s.switched()) s.setMessage((prev) => `${prev ?? "The late claim didn't go through."} The exact approval of this amount from ${p.account} to the migration still stands; only this migration can use it, and only when that account sends.`);
+          if (ok) {
+            s.setMessage("Late claim done.");
+            setText("");
+            p.onDone();
+          }
+        })}
       >
-        Get a quote
+        {s.busy ? "Waiting for your wallet…" : "Approve exactly and send"}
       </button>
-      {quoteError && <p className="refused" data-testid="late-quote-error">{quoteError}</p>}
-      {quote && (
-        <dl className="grid" data-testid="late-quote-result">
-          <dt>Quoted at block</dt>
-          <dd data-testid="late-quote-block">{quote.blockNumber.toString()}</dd>
-          <dt>Your {m.old.symbol} sells for</dt>
-          <dd>{fmt(quote.usdcOut, 6, "USDC")}</dd>
-          <dt>Buy tax</dt>
-          <dd>{fmt(quote.tax + quote.surcharge, 6, "USDC")}</dd>
-          <dt>The two swaps buy (what doing them by hand would get)</dt>
-          <dd>{fmt(quote.newGross, fresh.decimals, fresh.symbol)}</dd>
-          <dt>You receive</dt>
-          <dd data-testid="late-payout" data-raw={quote.payout.toString()}>{fmt(quote.payout, fresh.decimals, fresh.symbol)}</dd>
-          <dt>Penalty ({bps(m.latePenaltyBps)}), burned</dt>
-          <dd>{fmt(quote.penalty, fresh.decimals, fresh.symbol)}</dd>
-          <dt>Minimum USDC from the sale</dt>
-          <dd data-testid="late-min-usdc" data-raw={quote.minUsdcOut.toString()}>{fmt(quote.minUsdcOut, 6, "USDC")}</dd>
-          <dt>Minimum new tokens to you</dt>
-          <dd data-testid="late-min-new" data-raw={quote.minNewOut.toString()}>{fmt(quote.minNewOut, fresh.decimals, fresh.symbol)}</dd>
-          <dt>At worst, with both minimums</dt>
-          <dd data-testid="late-floor">You may receive {floorSentence(quote, (raw) => fmt(raw, fresh.decimals, fresh.symbol))}.</dd>
-          {lateRateOfOnTime(quote) !== null && (
-            <>
-              <dt>Per {m.old.symbol}, against depositors' rate</dt>
-              <dd data-testid="late-vs-ontime">{bps(lateRateOfOnTime(quote)!)} of the on-time rate</dd>
-            </>
-          )}
-        </dl>
-      )}
-      {quote && (
-        <button
-          data-testid="late-send"
-          disabled={s.busy}
-          onClick={s.guarded(async () => {
-            // R10-05: the head first, before anything is asked of the wallet: a stale endpoint stops here, with no approval sent.
-            const first = await p.read.getBlock();
-            const staleFirst = staleDataSentence(m.chainId, first.timestamp);
-            if (staleFirst) {
-              setQuote(null);
-              setQuoteError(staleFirst);
-              return;
-            }
-            const before = (await p.read.readContract({ address: m.oldToken, abi: ERC20_ABI, functionName: "allowance", args: [p.account, p.config.migration] })) as bigint;
-            const approved = await approveExact(s, p, m.oldToken, quote.amount);
-            // R10-05: from here on an exact approval may have been mined; every refusal below says it stands.
-            const stands = approved && before !== quote.amount ? `The exact approval of this amount from ${p.account} to the migration, mined just now, still stands; only this migration can use it, and only when that account sends.` : "";
-            // Re-quote right before sending: the minimums are only right at the block they were read.
-            const now = approved ? await getQuote() : null;
-            if (!now) {
-              if (stands) s.setMessage((prev) => `${prev ? `${prev} ` : ""}${stands}`);
-              return;
-            }
-            if (now.payout < quote.payout || now.minNewOut < quote.minNewOut) {
-              setQuote(now);
-              s.setMessage(`The price moved since your quote. Read the new quote above, then send again. The exact approval for this amount from ${p.account} stands; only this migration can use it, and only when that account sends.`);
-              return;
-            }
-            const head = await p.read.getBlock();
-            // R9-11: and again on the head the deadline is taken from, immediately before sending.
-            const stale = staleDataSentence(m.chainId, head.timestamp);
-            if (stale) {
-              setQuote(null);
-              setQuoteError(stale);
-              if (stands) s.setMessage(stands);
-              return;
-            }
-            // R10-32: the deadline never runs past burnAt, when the contract refuses every late claim anyway.
-            const deadline = head.timestamp + LATE_DEADLINE_SECONDS < m.burnAt ? head.timestamp + LATE_DEADLINE_SECONDS : m.burnAt - 1n;
-            const ok = await s.send(p.config.migration, MIGRATION_ABI, "lateDepositAndClaim", [now.amount, p.snapshotBalance, p.proof, okLimit.eligibility.map((e) => ({ amount: e.amount, proof: e.proof })), now.minUsdcOut, now.minNewOut, deadline]);
-            if (!ok && !s.switched()) s.setMessage((prev) => `${prev ?? "The late claim didn't go through."} The exact approval of this amount from ${p.account} to the migration still stands; only this migration can use it, and only when that account sends.`);
-            if (ok) {
-              s.setMessage("Late claim done.");
-              setQuote(null);
-              setText("");
-              p.onDone();
-            }
-          })}
-        >
-          {s.busy ? "Waiting for your wallet…" : "Approve exactly, re-quote, and send"}
-        </button>
-      )}
       {s.message && <p data-testid="late-message" className="note">{s.message}</p>}
     </div>
   );

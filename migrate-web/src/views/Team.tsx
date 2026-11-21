@@ -62,13 +62,14 @@ export function runbook(m: MigrationState, config: PageConfig): { steps: Runbook
     { id: "3", title: "Deploy through the script; preflight; open-check; the Safe calls openDeposits", status: s(opened, !opened), evidence: opened ? `phase ${PHASES[m.phase]}, depositEnd ${utc(m.depositEnd)}, URI ${m.snapshotUri}` : "the migration is deployed and pinned; deposits not open" },
     { id: "4", title: "Announce", status: opened ? "done" : "pending", evidence: "off chain" },
     { id: "5-6", title: "Day 14 or later: the bundled withdrawDeposits + sale (bundle-sell), or cancel()", status: cancelled ? "done" : s(withdrawn, m.phase === PHASE.Open), evidence: cancelled ? "cancelled" : withdrawn ? `withdrawn ${fmt(m.withdrawnAmount, m.old.decimals, m.old.symbol)}` : m.phase === PHASE.Open ? `deposit window ${countdown(m.depositEnd, m.now)}; ${deadline}` : "" },
-    // HH3 (C1): the checkpoint at the end of the sale's block, uploaded by the Safe before depositNewToken opens claims.
-    { id: "6a", title: "Eligibility checkpoint at the sale's block: migrate-snapshot checkpoint, then the Safe calls addEligibilityRoot (eligibility-root)", status: claiming ? "done" : cancelled ? "skipped" : withdrawn ? "next" : "pending", evidence: claiming ? "claims are open, so it ran before step 9 (late claims refuse without one)" : "not readable from the phase: the migration's eligibilityRootCount() must be 1 or more before step 9" },
+    // HH3/HH6 (C1): the checkpoint at the Safe's sale (lowest balance from the window start up to the sale), uploaded by the Safe with
+    // its lateTotal (HH5) before depositNewToken, which refuses without one.
+    { id: "6a", title: "Eligibility checkpoint at the Safe's sale: migrate-snapshot checkpoint, then the Safe calls addEligibilityRoot(root, saleBlock, lateTotal) (eligibility-root)", status: claiming ? "done" : cancelled ? "skipped" : withdrawn ? "next" : "pending", evidence: m.eligibilityRoots.length > 0 ? `${m.eligibilityRoots.length} root(s); the latest states lateTotal ${m.eligibilityRoots[m.eligibilityRoots.length - 1].lateTotal}` : "no root yet: depositNewToken refuses until there is one (NoEligibilityRoot)" },
     ...(waived
       ? []
       : [{ id: "7", title: `The ${feePercent(config.feeBps)} fee (${config.feeBps} bps) to the fee wallet (check-launch --step7; the plan needs feeBps and feeWallet, O3, here)`, status: claiming ? "done" : cancelled ? "skipped" : withdrawn ? "next" : "pending", evidence: claiming ? "claims are open, so step 9 ran after it" : "not readable from the migration alone: check-launch reads it from plan.json's feeTx" } as RunbookStep]),
     { id: "8", title: "Portal 9 launch from the Safe: build-launch, then the USDC approval (check-launch --approve) and the launch (check-launch --tx)", status: claiming ? "done" : cancelled ? "skipped" : "pending", evidence: claiming ? `new token ${m.newToken}` : "not readable from the migration alone until step 9" },
-    { id: "9", title: "Approve and depositNewToken (plan-step10)", status: s(claiming, withdrawn), evidence: claiming ? `rateWad ${m.rateWad}, outstanding ${m.outstanding}` : "" },
+    { id: "9", title: "Approve and depositNewToken (plan-step10)", status: s(claiming, withdrawn), evidence: claiming ? `rateWad ${m.rateWad} = floor(C * 1e18 / (D + L)), outstanding ${m.outstanding}, late reserve ${m.lateReserveInitial} (lateTotal ${m.lateTotal})` : "" },
     { id: "10", title: "Claims and late claims for 90 days, then anyone calls burnAll()", status: m.phase === PHASE.Burned ? "done" : claiming ? "next" : cancelled ? "skipped" : "pending", evidence: claiming ? `burnAt ${countdown(m.burnAt, m.now)}` : "" },
   ];
   const base = `--migration ${config.migration} --safe ${ARC_OWNER_SAFE} --portal ${ARC_PORTAL} --migration-deploy-tx ${config.deployTx ?? "<step 3 hash>"}`;
@@ -77,8 +78,8 @@ export function runbook(m: MigrationState, config: PageConfig): { steps: Runbook
   else if (m.phase === PHASE.Open && m.now < m.depositEnd) next = `# deposits close ${utc(m.depositEnd)}; ${deadline}. Then:\nnpx tsx src/plan-step10.ts --preflight ${base}\nnpx tsx src/bundle-sell.ts ${base} --plan plan.json --builder-json batch.json --json batch-full.json`;
   else if (m.phase === PHASE.Open) next = `# ${deadline}\nnpx tsx src/plan-step10.ts --preflight ${base}\nnpx tsx src/bundle-sell.ts ${base} --plan plan.json --builder-json batch.json --flat-json batch.flat.json --json batch-full.json\n# each other signer, on the flat file (a builder export needs --safe-tx-gas <the printed safeTxGas>):\nnpx tsx src/bundle-sell.ts ${base} --plan plan.json --verify-tx batch.flat.json`;
   else if (m.phase === PHASE.Withdrawn) next = [
-    "# step 6a (HH3), before step 9: the checkpoint at the end of the sale's block (--block: the block holding --sale-tx), from tools/migrate-snapshot, then the Safe's addEligibilityRoot",
-    "(cd ../migrate-snapshot && npm run checkpoint -- --snapshot <snapshot folder> --migration " + config.migration + " --block <the sale's block> --out checkpoint-0)",
+    "# step 6a (HH3, HH6, HH5), before step 9: the checkpoint at the Safe's sale (each address's lowest KAIRO from the window start up to the sale transaction), from tools/migrate-snapshot, then the Safe's addEligibilityRoot(root, saleBlock, lateTotal)",
+    "(cd ../migrate-snapshot && npm run checkpoint -- --snapshot <snapshot folder> --migration " + config.migration + " --sale-tx <hash> --out checkpoint-0)",
     `npx tsx src/eligibility-root.ts ${base} --checkpoint ../migrate-snapshot/checkpoint-0 --snapshot proofs.json --plan plan.json --sale-tx <hash> --json root-tx.json`,
     "# each signer, on the transaction they were handed; a second person first re-runs the checkpoint command and compares the root:",
     `npx tsx src/eligibility-root.ts ${base} --checkpoint ../migrate-snapshot/checkpoint-0 --snapshot proofs.json --plan plan.json --sale-tx <hash> --verify-tx root-tx.json`,
@@ -100,7 +101,7 @@ export function runbook(m: MigrationState, config: PageConfig): { steps: Runbook
     "# each other signer (R9-26), on the deposit they were handed:",
     `npx tsx src/plan-step10.ts ${base} --new-token <addr> --new-tokens-held <raw> --sale-tx <hash> --launch-tx <hash> --plan plan.json --verify-tx proposed-deposit.json`,
   ].join("\n");
-  else if (m.phase === PHASE.Claiming && m.now < m.burnAt) next = `# claims are open until ${utc(m.burnAt)}. Late-claim quotes:\nnpx tsx src/late-quote.ts --migration ${config.migration} --amount <raw>`;
+  else if (m.phase === PHASE.Claiming && m.now < m.burnAt) next = `# claims are open until ${utc(m.burnAt)}. A late claim pays a fixed amount (75% of the on-time rate), limit-capped:\nnpx tsx src/late-quote.ts --migration ${config.migration} --amount <raw>`;
   else if (m.phase === PHASE.Claiming) next = `# anyone: burnAll() on ${config.migration}`;
   else next = "# nothing: the migration is over";
   // HH2's anti-stale guard: every tool that spends or checks the Safe's USDC takes --fee-bps. Page audit round 2, M-1: it is a
@@ -216,7 +217,6 @@ export function Team({ config, read }: { config: PageConfig; read: PublicClient 
               <dt>oldToken</dt><dd className="mono">{m.oldToken} ({m.old.symbol})</dd>
               <dt>quoteToken</dt><dd className="mono">{m.quoteToken}</dd>
               <dt>sourcePool</dt><dd className="mono">{m.sourcePool}</dd>
-              <dt>poolManager</dt><dd className="mono">{m.poolManager}</dd>
               <dt>depositDuration</dt><dd>{days(m.depositDuration)}</dd>
               <dt>claimDuration</dt><dd>{days(m.claimDuration)}</dd>
               <dt>cancelGrace</dt><dd>{days(m.cancelGrace)}</dd>
@@ -237,7 +237,10 @@ export function Team({ config, read }: { config: PageConfig; read: PublicClient 
               <dt>rateWad</dt><dd>{m.rateWad.toString()}</dd>
               <dt>newTokenDeposited / outstanding</dt><dd>{m.newTokenDeposited.toString()} / {m.outstanding.toString()}</dd>
               <dt>totalClaimed</dt><dd>{m.totalClaimed.toString()}</dd>
-              <dt>late: deposited / paid / penalty held</dt><dd>{m.totalLateDeposited.toString()} / {m.totalLatePaid.toString()} / {m.totalPenaltyHeld.toString()}</dd>
+              <dt>lateTotal (L)</dt><dd data-testid="team-late-total">{m.lateTotal.toString()}</dd>
+              <dt>late reserve: initial / left</dt><dd data-testid="team-late-reserve">{m.lateReserveInitial.toString()} / {m.lateReserve.toString()}</dd>
+              <dt>late: deposited (sent to dEaD) / paid / penalty held</dt><dd>{m.totalLateDeposited.toString()} / {m.totalLatePaid.toString()} / {m.totalPenaltyHeld.toString()}</dd>
+              <dt>eligibility roots</dt><dd data-testid="team-roots">{m.eligibilityRoots.length === 0 ? "none" : m.eligibilityRoots.map((r, i) => `#${i} block ${r.checkpointBlock} lateTotal ${r.lateTotal}`).join("; ")}</dd>
             </dl>
           </section>
           <section data-testid="team-safe">

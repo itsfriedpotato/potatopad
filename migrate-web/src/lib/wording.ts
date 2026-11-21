@@ -45,7 +45,17 @@ export function usdcFlowWarning(feeBps: bigint): string {
   return `${lead} the new token's 1% buy tax on the launch's opening (dev) buy (1% of the USDC that goes in; part of it goes to the Portal's treasury), the pool seed (0.01 USDC, burned) and the launch fee (0 today). With the launch's tax allocation [10000, 0, 0, 0], the creator lane of every future tax goes to the KAIRO team's payout wallet for as long as the token trades.`;
 }
 
-/** R9-18: a late claim against doing the two swaps yourself. `share` is byHandShare(latePenaltyBps). */
-export function byHandWarning(share: string, latePenaltyBps: number): string {
-  return `A late claim pays ${share} of what doing the same two swaps by hand would: selling your old tokens on the old pool and buying the new token with the USDC yourself. The other ${bps(latePenaltyBps)} is the penalty, which burns.`;
+/**
+ * HH5 (PRD v2.2): the rate is shared with everyone who holds through the sale. depositNewToken divides the new tokens the launch's opening
+ * buy delivered over the KAIRO deposited on time plus the KAIRO held through the sale and not deposited (the latest balance check's
+ * lateTotal), so one rate applies to every KAIRO held through the sale: depositors claim it in full, late claimers get `share` of it
+ * until the claim window closes, and at day 90 burnAll burns whatever is left. `share` is lateShare(latePenaltyBps).
+ */
+export function sharedRateWarning(share: string, claimDays: number): string {
+  return `The on-time rate is shared with everyone who holds KAIRO through the migration sale: the new tokens the launch buys are divided over the KAIRO deposited on time plus the KAIRO held through the sale and not deposited. Depositors receive that rate. Holders who didn't deposit can late-claim ${share} of it, a fixed amount, until day ${claimDays} of the claim window; the rest of their share stays in the contract and burns at day ${claimDays}, with every unclaimed new token.`;
+}
+
+/** HH5: the late claim's one sentence about what it pays: no swap, no price, a fixed amount. */
+export function lateRateSentence(share: string, penalty: string): string {
+  return `A late claim swaps nothing: you send your KAIRO, which goes to the burn address, and receive new tokens at ${share} of the on-time rate, an amount fixed when claims opened. The ${penalty} penalty stays in the contract and burns at the end of the claim window.`;
 }

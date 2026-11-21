@@ -28,8 +28,9 @@
  * the read-only loopback relay, so the URL is not in anvil's argv (visible to `ps`) or in Foundry's cache, and nothing needs anvil on PATH.
  *
  * There is one dev buy and it lands on the Safe (Y3, X1), so nothing else should hold the tokens. The Safe's share of supply
- * is the check on that: below 70% (X2) the plan is refused until stated by hand. There is no late reserve any more (Y6), so
- * the only surplus is the rate's rounding.
+ * is the check on that: below 70% (X2) the plan is refused until stated by hand. HH5 (PRD v2.2): the rate is floor(amount * 1e18 /
+ * (D + L)), L the latest eligibility root's lateTotal; the contract ring-fences D * rate for on-time claims and L * rate as the late
+ * reserve, and computes the rate itself (a different rateWad is RateMismatch). The only unreserved surplus is the rate's rounding.
  *
  * Ruling Z2: --launch-tx is the owner Safe's launch transaction, and nothing is planned unless that transaction launched
  * exactly --new-token. src/own-launch.ts has the rules and the Portal 9 evidence for them.
@@ -62,7 +63,7 @@ import { ELIGIBILITY_ABI } from "./eligibility.js";
 import { assertPlannedTokenIsLaunched, checkUnsoldHeld, checkDevBuySpend, checkHoldingsMatchDevBuy, checkOwnLaunch, checkSale, launchPoolId, OwnLaunchRefused, SAFE_EXECUTION_FAILURE_TOPIC, SAFE_EXECUTION_SUCCESS_TOPIC, type LaunchRecord, type LaunchTx, type OwnLaunchEvidence } from "./own-launch.js";
 import { execThroughSafe, ForkFailed, startFork, stopFork } from "./fork-sim.js";
 import { parseSafeTxFile, plainCall, readSafeTxHash, SAFE_ABI, TxFileRefused, type SafeCall, type SafeTx } from "./safe-tx.js";
-import { checkHoldingsComplete, computePlan, depositTxProblem, MAX_INITIAL_SURPLUS_BPS, parseBaseUnits, PlanRefused, type Plan } from "./step10-plan.js";
+import { checkHoldingsComplete, computePlan, depositTxProblem, parseBaseUnits, PlanRefused, type Plan } from "./step10-plan.js";
 
 /** M1.11, R10-02: rehearse:live's measured range at 0 bps (M1_11_REPORT.md); re-measured on launch day, when the pool has moved. */
 const SUPPLY_SHARE_AT_ZERO_FEE = "80.75% (10% turnout) to 91.29% (100% turnout)";
@@ -73,18 +74,19 @@ const MIGRATION = parseAbi([
   "function quoteToken() view returns (address)",
   "function portal() view returns (address)",
   "function sourcePool() view returns (address)",
-  "function poolManager() view returns (address)",
   "function withdrawnAmount() view returns (uint256)",
   "function depositDuration() view returns (uint64)",
   "function claimDuration() view returns (uint64)",
   "function cancelGrace() view returns (uint64)",
   "function newToken() view returns (address)",
-  "function newTokenPoolKey() view returns (address currency0, address currency1, uint24 fee, int24 tickSpacing, address hooks)",
   "function rateWad() view returns (uint256)",
   "function totalDeposited() view returns (uint256)",
   "function outstanding() view returns (uint256)",
   "function newTokenDeposited() view returns (uint256)",
-  "function MAX_INITIAL_SURPLUS_BPS() view returns (uint256)",
+  "function lateTotal() view returns (uint256)",
+  "function lateReserve() view returns (uint256)",
+  "function lateReserveInitial() view returns (uint256)",
+  "function latestLateTotal() view returns (uint256)",
   "function latePenaltyBps() view returns (uint16)",
   "function depositNewToken(address newToken_, uint256 amount, uint256 rateWad_)",
 ]);
@@ -134,7 +136,7 @@ async function simulate(
     if (!succeeded) throw new SimulationMismatch(`${what} failed on the fork, through the Safe's execTransaction (status ${run.receipt.status}, gas used ${run.receipt.gasUsed})`);
     check(`${what} executed through the Safe's execTransaction, which logged ExecutionSuccess`, "yes", "yes");
   }
-  const [phase, rateWad, newToken, outstanding, credited, ownerAfter, migrationBalance, allowanceLeft, storedKey] = await Promise.all([
+  const [phase, rateWad, newToken, outstanding, credited, ownerAfter, migrationBalance, allowanceLeft, lateTotal, lateReserve, lateReserveInitial] = await Promise.all([
     m<number>("phase"),
     m<bigint>("rateWad"),
     m<Address>("newToken"),
@@ -143,18 +145,20 @@ async function simulate(
     balance(a.owner),
     balance(a.migration),
     fork.readContract({ address: a.newToken, abi: ERC20, functionName: "allowance", args: [a.owner, a.migration] }),
-    m<readonly [Address, Address, number, number, Address]>("newTokenPoolKey"),
+    m<bigint>("lateTotal"),
+    m<bigint>("lateReserve"),
+    m<bigint>("lateReserveInitial"),
   ]);
-  const storedPoolId = keccak256(encodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "uint24" }, { type: "int24" }, { type: "address" }], storedKey));
   check("phase is Claiming", phase, PHASE_CLAIMING);
-  check("rateWad", rateWad, plan.rateWad);
+  check("rateWad == floor(amount * 1e18 / (totalDeposited + lateTotal)), the contract's own", rateWad, plan.rateWad);
   check("newToken", getAddress(newToken), a.newToken);
   check("outstanding == floor(totalDeposited * rateWad / 1e18)", outstanding, plan.outstanding);
+  check("lateTotal == the latest root's L", lateTotal, plan.lateTotal);
+  check("lateReserve == lateReserveInitial == floor(lateTotal * rateWad / 1e18)", `${lateReserve}/${lateReserveInitial}`, `${plan.lateReserve}/${plan.lateReserve}`);
   check("newTokenDeposited == amount (a shortfall means the token takes a fee on transfer)", credited, plan.amount);
   check("contract balance == amount + any balance accepted beforehand", migrationBalance, plan.amount + a.existing);
   check("Safe balance == 0: it deposited everything", ownerAfter, 0n);
   check("allowance fully spent", allowanceLeft, 0n);
-  check("the pool the contract stored is the launch event's pool", storedPoolId, a.poolId);
 
   return { checks, signers };
 }
@@ -316,10 +320,9 @@ async function main(): Promise<number> {
   for (const l of modulesLines(statedSafe, liveModules)) console.log(l);
   const fee = planRead!.fee;
   console.log(feeLine(fee));
-  const [phase, owner, oldToken, totalDeposited, maxSurplusBps, latePenaltyBps] = await Promise.all([m<number>("phase"), m<Address>("owner"), m<Address>("oldToken"), m<bigint>("totalDeposited"), m<bigint>("MAX_INITIAL_SURPLUS_BPS"), m<number>("latePenaltyBps")]);
+  const [phase, owner, oldToken, totalDeposited, latePenaltyBps] = await Promise.all([m<number>("phase"), m<Address>("owner"), m<Address>("oldToken"), m<bigint>("totalDeposited"), m<number>("latePenaltyBps")]);
   if (phase !== PHASE_WITHDRAWN) throw new PlanRefused(`the migration is in phase ${phase}. depositNewToken needs Withdrawn (${PHASE_WITHDRAWN})`);
   if (getAddress(oldToken) === newToken) throw new PlanRefused(`the new token is the old token ${oldToken}`);
-  if (maxSurplusBps !== MAX_INITIAL_SURPLUS_BPS) throw new PlanRefused(`the contract's MAX_INITIAL_SURPLUS_BPS is ${maxSurplusBps}, and W1 says ${MAX_INITIAL_SURPLUS_BPS}: this isn't the contract that was audited. This reads one getter and is no check of the bytecode: runbook step 3 (W7) is`);
   const { evidence: launch, launchIndex } = await readOwnLaunch(client, { hash: launchTx!.toLowerCase() as Hex, head: blockNumber, migration, owner, newToken, ackTerms, ackShape: ackShape as Hex | undefined });
   if (((await withRetry(() => client.getCode({ address: newToken, blockNumber }))) ?? "0x") === "0x") throw new PlanRefused(`no contract at new token ${newToken}`);
   const sale = await readSale(client, { hash: saleTx, head: blockNumber, migration, owner, launch, launchIndex, ackShort, ackSold, feeBps: fee.feeBps, statedOut });
@@ -329,7 +332,11 @@ async function main(): Promise<number> {
   const [rootCount, saleReceipt] = await Promise.all([withRetry(() => client.readContract({ address: migration, abi: ELIGIBILITY_ABI, functionName: "eligibilityRootCount" })), withRetry(() => client.getTransactionReceipt({ hash: saleTx }))]);
   if (rootCount === 0n) throw new PlanRefused(`NO_ELIGIBILITY_ROOT: the migration has no eligibility root. Runbook step 6a comes first: build the checkpoint at the sale's block ${saleReceipt.blockNumber} (tools/migrate-snapshot npm run checkpoint) and have the Safe call addEligibilityRoot (src/eligibility-root.ts), then plan step 9`);
   const [, firstCheckpointBlock] = await withRetry(() => client.readContract({ address: migration, abi: ELIGIBILITY_ABI, functionName: "eligibilityRoots", args: [0n] }));
-  if (firstCheckpointBlock !== saleReceipt.blockNumber) throw new PlanRefused(`CHECKPOINT_NOT_SALE_BLOCK: the first eligibility root is at block ${firstCheckpointBlock}, and the Safe's sale ${saleTx} is in block ${saleReceipt.blockNumber}. The runbook's checkpoint is the end of the sale's block (HH3)`);
+  if (firstCheckpointBlock !== saleReceipt.blockNumber) throw new PlanRefused(`CHECKPOINT_NOT_SALE_BLOCK: the first eligibility root is at block ${firstCheckpointBlock}, and the Safe's sale ${saleTx} is in block ${saleReceipt.blockNumber}. The runbook's checkpoint is the Safe's sale (HH3, HH6)`);
+  // HH5: L is the latest root's lateTotal, read at the head for the same reason. If another root is added before depositNewToken executes,
+  // the contract computes another rate and refuses this plan's (RateMismatch): plan again.
+  const [lateTotal, latestRoot] = await Promise.all([withRetry(() => client.readContract({ address: migration, abi: ELIGIBILITY_ABI, functionName: "latestLateTotal" })), withRetry(() => client.readContract({ address: migration, abi: ELIGIBILITY_ABI, functionName: "eligibilityRoots", args: [rootCount - 1n] }))]);
+  if (latestRoot[1] !== saleReceipt.blockNumber) throw new PlanRefused(`CHECKPOINT_NOT_SALE_BLOCK: the latest eligibility root (index ${rootCount - 1n}) is at block ${latestRoot[1]}, and every HH6 checkpoint is built at the Safe's sale, block ${saleReceipt.blockNumber}`);
   const [ownerBalance, existing, decimals, symbol, supply] = await Promise.all([t<bigint>("balanceOf", [owner]), t<bigint>("balanceOf", [migration]), t<number>("decimals"), t<string>("symbol"), t<bigint>("totalSupply")]);
 
   // The input that F-1 abuses. If holdings were worked out backwards from a rate, this is where it stops.
@@ -342,7 +349,7 @@ async function main(): Promise<number> {
   }
   if (existing === 0n && acceptExisting !== undefined && acceptExisting !== 0n) throw new PlanRefused(`--accept-existing-balance ${acceptExisting}, but the migration holds none`);
 
-  const plan = computePlan({ newTokensHeld: held, totalDeposited });
+  const plan = computePlan({ newTokensHeld: held, totalDeposited, lateTotal, latePenaltyBps: BigInt(latePenaltyBps) });
 
   const unit = (raw: bigint) => `${formatUnits(raw, decimals)} ${symbol}`;
   console.log(`chain ${chainId}, block ${blockNumber} (${blockNumber === head.number ? `head, ${headAge}s old` : `${head.number - blockNumber} BLOCKS BEHIND THE HEAD ${head.number}: anything sent to the Safe since isn't in this plan, and stays there`}), migration ${migration}, owner ${owner}`);
@@ -367,13 +374,14 @@ async function main(): Promise<number> {
   console.log(`  USDC      the Safe still holds ${usdcLeft} raw. Y4 says none of the sale's USDC is left over. Only the signers can tell what this is.`);
   console.log(`  deploy    ${deployTx} is this migration's deployment, by the pinned creation code.\n`);
   for (const line of await migrationSummary({ client, chainId, block: blockNumber, migration })) console.log(line);
-  console.log(`read on-chain: totalDeposited ${totalDeposited}, MAX_INITIAL_SURPLUS_BPS ${maxSurplusBps}, owner holds ${ownerBalance}`);
+  console.log(`read on-chain: totalDeposited D ${totalDeposited}, the latest root's lateTotal L ${lateTotal} (root ${rootCount - 1n}), owner holds ${ownerBalance}`);
   console.log(`amount         = every new token the Safe holds = ${plan.amount} (${unit(plan.amount)})`);
-  console.log(`rateWad        = floor(amount * 1e18 / totalDeposited) = ${plan.rateWad}`);
-  console.log(`outstanding    = floor(totalDeposited * rateWad / 1e18) = ${plan.outstanding}`);
-  console.log(`rounding dust  = amount - outstanding = ${plan.roundingDust} (at most ${plan.roundingBound}). It burns at day 90.`);
+  console.log(`rateWad        = floor(amount * 1e18 / (D + L)) = ${plan.rateWad}: the same for every KAIRO held through the sale (HH5)`);
+  console.log(`outstanding    = floor(D * rateWad / 1e18) = ${plan.outstanding}: on-time claims draw only this`);
+  console.log(`lateReserve    = floor(L * rateWad / 1e18) = ${plan.lateReserve}: late claims draw only this, each paid ${10_000 - latePenaltyBps} bps of its draw (${plan.lateRateWad} per 1e18 old) until day 90`);
+  console.log(`rounding dust  = amount - outstanding - lateReserve = ${plan.roundingDust} (at most ${plan.roundingBound}). It burns at day 90 with the unclaimed reserve and the penalties.`);
   const pctOfSupply = (raw: bigint) => Number((raw * 10_000n) / supply) / 100;
-  console.log(`depositors get ${pctOfSupply(plan.outstanding)}% of the new token's total supply.`);
+  console.log(`depositors get ${pctOfSupply(plan.outstanding)}% of the new token's total supply; ${pctOfSupply(plan.lateReserve)}% is reserved for late claims.`);
   // M1.11 (R10-02): this branch's rehearse:live turnout table (scripts/rehearse-live.ts, "New supply to depositors") at Arc blocks 32,112,712
   // and 32,119,482 with --fee-bps 0, d = 10% to 100% (M1_11_REPORT.md). The figures move with the pool; M1.10b read 81.18% to 91.37% at
   // 31,977,957 with the example paid fee (EXAMPLE_PAID_FEE_BPS).
@@ -430,7 +438,7 @@ async function main(): Promise<number> {
   if (values.json) {
     writeFileSync(
       values.json,
-      `${JSON.stringify({ ok: true, readAt: new Date().toISOString(), statedByHand: { safeSupplyBps: ackSupply?.toString() ?? null, heldBelowDevBuy: ackBelow?.toString() ?? null, heldAboveDevBuy: ackAbove?.toString() ?? null, devBuyShort: ackShort?.toString() ?? null, saleBelowWithdrawn: ackSold?.toString() ?? null, launchTerms: ackTerms ?? null, launchShape: ackShape ?? null, existingBalance: acceptExisting?.toString() ?? null }, chainId, block: blockNumber.toString(), migration, owner, newToken, launchTx: launch.txHash, launchBlock: launch.block.toString(), portal: launch.portal, launchedToken: launch.token, launchQuote: launch.quote, poolId: launch.poolId, hook: launch.hook, amount: plan.amount.toString(), rateWad: plan.rateWad.toString(), outstanding: plan.outstanding.toString(), roundingDust: plan.roundingDust.toString(), approveData, depositData, safeNonce: safeNonce.toString(), approveSafeTxHash, depositSafeTxHash, verifiedDepositSafeTxHash: verifiedSafeTxHash }, null, 2)}\n`,
+      `${JSON.stringify({ ok: true, readAt: new Date().toISOString(), statedByHand: { safeSupplyBps: ackSupply?.toString() ?? null, heldBelowDevBuy: ackBelow?.toString() ?? null, heldAboveDevBuy: ackAbove?.toString() ?? null, devBuyShort: ackShort?.toString() ?? null, saleBelowWithdrawn: ackSold?.toString() ?? null, launchTerms: ackTerms ?? null, launchShape: ackShape ?? null, existingBalance: acceptExisting?.toString() ?? null }, chainId, block: blockNumber.toString(), migration, owner, newToken, launchTx: launch.txHash, launchBlock: launch.block.toString(), portal: launch.portal, launchedToken: launch.token, launchQuote: launch.quote, poolId: launch.poolId, hook: launch.hook, amount: plan.amount.toString(), rateWad: plan.rateWad.toString(), outstanding: plan.outstanding.toString(), lateTotal: plan.lateTotal.toString(), lateReserve: plan.lateReserve.toString(), lateRateWad: plan.lateRateWad.toString(), roundingDust: plan.roundingDust.toString(), approveData, depositData, safeNonce: safeNonce.toString(), approveSafeTxHash, depositSafeTxHash, verifiedDepositSafeTxHash: verifiedSafeTxHash }, null, 2)}\n`,
     );
   }
   console.log(`\nPLAN OK: ${checks.length} of ${checks.length} checks passed.`);

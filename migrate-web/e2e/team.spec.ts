@@ -24,6 +24,12 @@ for (const [name, phase] of PHASES) {
     for (const o of OWNERS) await expect(page.getByTestId("team-owners")).toContainText(o);
     if (name === "open") await expect(page.getByTestId("team-next")).toContainText("is the deadline: after it, withdrawDeposits still works only until someone calls cancelStale()");
     if (name === "withdrawn") await expect(page.getByTestId("team-next")).toContainText("--ack-usdc-left");
+    // HH5: the rate, the reserve and lateTotal, read on chain.
+    if (name === "claiming") {
+      await expect(page.getByTestId("team-late-total")).not.toHaveText("0");
+      await expect(page.getByTestId("team-late-reserve")).not.toHaveText(/^0 \//);
+      await expect(page.getByTestId("team-roots")).toContainText("lateTotal");
+    }
     await expect(page.getByTestId("team-modules")).toContainText("0xb4f1f596EBa7014634dE2CD2581175D46f28204b");
     if (name === "open") await expect(page.getByTestId("team-modules-flag")).toContainText("no allowedModules list was stated");
     else await expect(page.getByTestId("team-modules-flag")).toHaveCount(0);
@@ -44,9 +50,11 @@ test("HH2: team view at the default fee (0): the fee reads 0 bps, there is no st
   await expect(page.getByTestId("team-next")).not.toContainText("--fee-expected");
   await expect(page.getByTestId("team-next")).not.toContainText("--step7");
   await expect(page.getByTestId("team-next")).toContainText(`build-launch.ts --plan plan.json`);
-  // HH3: step 6a, the checkpoint at the sale's block, before step 9.
-  await expect(page.getByTestId("team-runbook")).toContainText("Eligibility checkpoint at the sale's block");
+  // HH3/HH6/HH5: step 6a, the checkpoint at the Safe's sale with its lateTotal, before step 9.
+  await expect(page.getByTestId("team-runbook")).toContainText("Eligibility checkpoint at the Safe's sale");
+  await expect(page.getByTestId("team-runbook")).toContainText("addEligibilityRoot(root, saleBlock, lateTotal)");
   await expect(page.getByTestId("team-next")).toContainText("npm run checkpoint -- --snapshot");
+  await expect(page.getByTestId("team-next")).toContainText("--sale-tx <hash> --out checkpoint-0");
   await expect(page.getByTestId("team-next")).toContainText("eligibility-root.ts");
   await expect(page.getByTestId("team-next")).toContainText(sc.migration);
   await expect(page.locator("button")).toHaveCount(0);

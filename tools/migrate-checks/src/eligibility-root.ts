@@ -4,15 +4,19 @@
  *
  *   ARC_RPC_URL=... npx tsx src/eligibility-root.ts --migration 0x.. --migration-deploy-tx 0x.. --safe 0x.. --portal 0x.. \
  *       --checkpoint <folder from tools/migrate-snapshot checkpoint> --snapshot <the snapshot's proofs.json> --plan plan.json \
- *       --sale-tx 0x.. (--json root-tx.json | --verify-tx proposed.json) [--block N]
+ *       --sale-tx 0x.. [--previous <earlier checkpoint folder>]... (--json root-tx.json | --verify-tx proposed.json) [--block N]
  *
  * It holds the checkpoint file to itself (its root rebuilds from every leaf, every proof verifies, the tag is the contract's) and to the
  * chain: the migration is the pinned code from the pinned creation (as every tool checks), Withdrawn or Claiming before burnAt, its old
  * token, snapshot root and block are the file's, the file's rootIndex is the migration's eligibilityRootCount(), and the checkpoint
  * block's hash is the chain's. Every snapshot address has a leaf (zero allowed), and every amount is at least what the address had
- * deposited at that block. The first checkpoint (rootIndex 0) must be at the block holding the Safe's sale (--sale-tx, the
- * withdrawDeposits that emitted DepositsWithdrawn): the runbook's default, so anyone who sold before the sale and hadn't bought back
- * by the end of that block is capped at what they still held. Later roots are optional and can only lower limits.
+ * deposited at that block. HH6: every checkpoint is built at the Safe's sale (--sale-tx, the bundled withdrawDeposits that emitted
+ * DepositsWithdrawn): the file's saleTx, its first log index and its block must be the receipt's. No leaf is above its snapshot balance
+ * or its amount in any earlier root (--previous, one per existing root, each the root the chain holds) (QUOTA_RISES).
+ *
+ * HH5: the transaction carries lateTotal, recomputed here from the leaves and the migration's deposits at the checkpoint block (the sum of
+ * max(0, amount - deposited - lateDeposited)); it must equal the checkpoint folder's manifest.json (CHECKPOINT_LATE_TOTAL), the calldata's
+ * (CALLDATA_LATE_TOTAL), and not exceed the latest root's (LATE_TOTAL_RISES, which the contract also refuses).
  *
  * --json writes the flat Safe transaction (nothing is simulated: each signer runs --verify-tx). --verify-tx decodes a proposed one
  * (flat or a transaction-builder export), holds it byte for byte, runs it through the Safe's real execTransaction on a fork, reads the
@@ -24,11 +28,11 @@
  *
  * Exit codes: 0 every check passed; 1 bad input or RPC failure; 2 refused, with a named reason; 3 the simulation disagreed.
  */
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { createPublicClient, decodeEventLog, getAddress, http, isAddress, parseAbi, type Address, type Hex, type PublicClient } from "viem";
-import { addEligibilityRootData, checkAddRootCall, checkCheckpointAgainstChain, checkCheckpointCoversSnapshot, ELIGIBILITY_ABI, EligibilityRefused, lateLimitOf, parseCheckpoint, type Checkpoint } from "./eligibility.js";
+import { addEligibilityRootData, checkAddRootCall, checkCheckpointAgainstChain, checkCheckpointCoversSnapshot, checkNoQuotaRises, ELIGIBILITY_ABI, EligibilityRefused, lateLimitOf, lateTotalOf, parseCheckpoint, type Checkpoint } from "./eligibility.js";
 import { execThroughSafe, ForkFailed, startFork, stopFork } from "./fork-sim.js";
 import { safeMessage, withRetry } from "./lib.js";
 import { migrationProblem, migrationSummary } from "./migration-checks.js";
@@ -80,13 +84,13 @@ async function main(): Promise<number> {
     const path = arg === "--json" ? process.argv[i + 1] : arg.startsWith("--json=") ? arg.slice("--json=".length) : undefined;
     if (path) rmSync(path, { force: true });
   });
-  const { values } = parseArgs({ options: { migration: { type: "string" }, "migration-deploy-tx": { type: "string" }, safe: { type: "string" }, portal: { type: "string" }, checkpoint: { type: "string" }, snapshot: { type: "string" }, plan: { type: "string" }, "sale-tx": { type: "string" }, json: { type: "string" }, "verify-tx": { type: "string" }, block: { type: "string" } } });
+  const { values } = parseArgs({ options: { migration: { type: "string" }, "migration-deploy-tx": { type: "string" }, safe: { type: "string" }, portal: { type: "string" }, checkpoint: { type: "string" }, snapshot: { type: "string" }, plan: { type: "string" }, "sale-tx": { type: "string" }, previous: { type: "string", multiple: true }, json: { type: "string" }, "verify-tx": { type: "string" }, block: { type: "string" } } });
   const url = process.env.ARC_RPC_URL;
   if (!url) throw new Error("ARC_RPC_URL is not set, so nothing was checked. Do not sign");
   if ((values.json !== undefined) === (values["verify-tx"] !== undefined)) throw new Error("exactly one of --json and --verify-tx is required");
   for (const name of ["migration", "safe", "portal"] as const) if (!values[name] || !isAddress(values[name]!, { strict: true })) throw new Error(`--${name} must be an address, with a valid checksum if it's mixed case`);
   if (!values["migration-deploy-tx"] || !/^0x[0-9a-fA-F]{64}$/.test(values["migration-deploy-tx"])) throw new Error("--migration-deploy-tx must be the migration's deployment transaction hash, recorded at runbook step 3");
-  if (values["sale-tx"] !== undefined && !/^0x[0-9a-fA-F]{64}$/.test(values["sale-tx"])) throw new Error("--sale-tx must be the Safe's sale transaction hash (the bundled withdrawDeposits)");
+  if (!values["sale-tx"] || !/^0x[0-9a-fA-F]{64}$/.test(values["sale-tx"])) throw new Error("--sale-tx must be the Safe's sale transaction hash (the bundled withdrawDeposits): HH6 builds every checkpoint at it");
   if (!values.checkpoint) throw new Error("--checkpoint must be the folder `npm run checkpoint` wrote in tools/migrate-snapshot");
   if (!values.snapshot) throw new Error("--snapshot must be the snapshot's proofs.json (the one open-check checked at step 3)");
   if (values.block !== undefined && !/^\d+$/.test(values.block)) throw new Error("--block must be digits only");
@@ -95,6 +99,12 @@ async function main(): Promise<number> {
   const portal = getAddress(values.portal!);
   const { allowedModules } = planFromFile(values.plan, [["--safe", safe], ["--migration", migration], ["--portal", portal]]);
   const checkpoint: Checkpoint = parseCheckpoint(readFileSync(join(values.checkpoint, "proofs.json"), "utf8"));
+  const previous: Checkpoint[] = (values.previous ?? []).map((f) => parseCheckpoint(readFileSync(join(f, "proofs.json"), "utf8")));
+  const manifestPath = join(values.checkpoint, "manifest.json");
+  if (!existsSync(manifestPath)) throw new EligibilityRefused("CHECKPOINT_FILE", `${manifestPath} doesn't exist: --checkpoint must be the whole folder the checkpoint command wrote`);
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { root?: string; lateTotal?: string };
+  if (typeof manifest.lateTotal !== "string" || !/^(0|[1-9]\d*)$/.test(manifest.lateTotal)) throw new EligibilityRefused("CHECKPOINT_FILE", "manifest.json has no lateTotal: it was built before HH5. Rebuild it");
+  if (typeof manifest.root !== "string" || BigInt(manifest.root) !== BigInt(checkpoint.root)) throw new EligibilityRefused("CHECKPOINT_FILE", "manifest.json's root isn't proofs.json's: they aren't one run");
   const snapshot = parseSnapshot(readFileSync(values.snapshot, "utf8"));
 
   const client = createPublicClient({ transport: http(url, { retryCount: 0, timeout: 60_000 }) }) as PublicClient;
@@ -119,28 +129,37 @@ async function main(): Promise<number> {
   if (checkpoint.checkpointBlock >= block) throw new EligibilityRefused("CHECKPOINT_BLOCK", `the checkpoint block ${checkpoint.checkpointBlock} isn't before the read block ${block}`);
   const cpBlock = await withRetry(() => client.getBlock({ blockNumber: checkpoint.checkpointBlock }));
   if (cpBlock.hash!.toLowerCase() !== checkpoint.checkpointBlockHash) throw new EligibilityRefused("CHECKPOINT_BLOCK", `block ${checkpoint.checkpointBlock}'s hash is ${cpBlock.hash}, and the file says ${checkpoint.checkpointBlockHash}: it was built on another chain or a fork`);
-  // The runbook default: the first checkpoint is the sale's own block.
-  let saleLine = "";
-  if (count === 0n) {
-    if (!values["sale-tx"]) throw new EligibilityRefused("CHECKPOINT_BLOCK", "--sale-tx is required for the first checkpoint: it must be at the block holding the Safe's sale");
-    const sale = await withRetry(() => client.getTransactionReceipt({ hash: values["sale-tx"] as Hex }));
-    if (sale.status !== "success") throw new EligibilityRefused("CHECKPOINT_BLOCK", `--sale-tx ${values["sale-tx"]} reverted`);
-    const withdrew = sale.logs.some((l) => {
-      if (getAddress(l.address) !== migration) return false;
-      try {
-        return decodeEventLog({ abi: MIGRATION, eventName: "DepositsWithdrawn", topics: l.topics as [Hex, ...Hex[]], data: l.data, strict: true }).args.to !== undefined;
-      } catch {
-        return false;
-      }
-    });
-    if (!withdrew) throw new EligibilityRefused("CHECKPOINT_BLOCK", `--sale-tx ${values["sale-tx"]} has no DepositsWithdrawn from the migration, so it isn't the Safe's sale`);
-    if (sale.blockNumber !== checkpoint.checkpointBlock) throw new EligibilityRefused("CHECKPOINT_BLOCK", `the first checkpoint must be at the sale's block ${sale.blockNumber} (state at the end of it), and the file is at ${checkpoint.checkpointBlock}`);
-    saleLine = `the block holding the Safe's sale ${values["sale-tx"]} (state at the end of it), the runbook default`;
+  // HH6: every checkpoint is built at the Safe's sale: the file's saleTx, first log index and block are the receipt's.
+  if (checkpoint.saleTx !== (values["sale-tx"] as string).toLowerCase()) throw new EligibilityRefused("CHECKPOINT_BLOCK", `the file was built at sale ${checkpoint.saleTx}, and --sale-tx is ${values["sale-tx"]}`);
+  const sale = await withRetry(() => client.getTransactionReceipt({ hash: values["sale-tx"] as Hex }));
+  if (sale.status !== "success") throw new EligibilityRefused("CHECKPOINT_BLOCK", `--sale-tx ${values["sale-tx"]} reverted`);
+  const withdrew = sale.logs.some((l) => {
+    if (getAddress(l.address) !== migration) return false;
+    try {
+      return decodeEventLog({ abi: MIGRATION, eventName: "DepositsWithdrawn", topics: l.topics as [Hex, ...Hex[]], data: l.data, strict: true }).args.to !== undefined;
+    } catch {
+      return false;
+    }
+  });
+  if (!withdrew) throw new EligibilityRefused("CHECKPOINT_BLOCK", `--sale-tx ${values["sale-tx"]} has no DepositsWithdrawn from the migration, so it isn't the Safe's sale`);
+  if (sale.blockNumber !== checkpoint.checkpointBlock) throw new EligibilityRefused("CHECKPOINT_BLOCK", `the checkpoint must be at the sale's block ${sale.blockNumber}, and the file is at ${checkpoint.checkpointBlock}`);
+  const firstLog = Math.min(...sale.logs.map((l) => l.logIndex));
+  if (firstLog !== checkpoint.saleFirstLogIndex) throw new EligibilityRefused("CHECKPOINT_BLOCK", `the sale's first log is index ${firstLog}, and the file's replay stopped at ${checkpoint.saleFirstLogIndex}`);
+  if (checkpoint.windowStart > sale.blockNumber) throw new EligibilityRefused("CHECKPOINT_BLOCK", `the window starts at ${checkpoint.windowStart}, after the sale's block`);
+  const saleLine = `the Safe's sale ${values["sale-tx"]} (block ${sale.blockNumber}, first log ${firstLog}); window from block ${checkpoint.windowStart}, lowest balance up to the sale (HH6)`;
+  // Earlier roots: one --previous per existing root, each the root the chain holds.
+  if (BigInt(previous.length) !== count) throw new EligibilityRefused("CHECKPOINT_INDEX", `the migration has ${count} root${count === 1n ? "" : "s"}, and ${previous.length} --previous folder${previous.length === 1 ? " was" : "s were"} given: give each earlier root's folder, index 0 first`);
+  let latestLate: bigint | null = null;
+  for (const [i, p] of previous.entries()) {
+    const [r, b, l] = await m<readonly [Hex, bigint, bigint]>("eligibilityRoots", [BigInt(i)]);
+    if (p.rootIndex !== BigInt(i) || BigInt(r) !== BigInt(p.root) || b !== p.checkpointBlock) throw new EligibilityRefused("CHECKPOINT_ROOT", `--previous number ${i} is root ${p.root} at index ${p.rootIndex}, and the chain's root ${i} is ${r}`);
+    latestLate = l;
   }
   // Every snapshot address has a leaf; every leaf is at least that address's deposits at the checkpoint block.
   const snapshotHolders = snapshot.holders.map((h) => ({ address: h.address, balance: h.balance }));
   if (BigInt(snapshot.root) !== BigInt(merkleRoot)) throw new EligibilityRefused("CHECKPOINT_SNAPSHOT", `--snapshot's root ${snapshot.root} isn't the migration's ${merkleRoot}`);
   const covered = checkCheckpointCoversSnapshot(checkpoint, snapshotHolders);
+  checkNoQuotaRises(checkpoint, snapshotHolders, previous);
   const deposits = await depositsAt(client, migration, checkpoint.accounts.map((a) => a.address), checkpoint.checkpointBlock);
   const below = checkpoint.accounts.filter((a) => a.amount < deposits.get(a.address)!);
   if (below.length > 0) throw new EligibilityRefused("CHECKPOINT_DEPOSITS", `${below.length} leaf amount${below.length === 1 ? " is" : "s are"} below the address's own deposits in the migration at block ${checkpoint.checkpointBlock} (first: ${below[0].address}, ${below[0].amount} < ${deposits.get(below[0].address)}). A checkpoint amount is KAIRO held plus KAIRO deposited, so it is never below the deposit (HH3)`);
@@ -150,7 +169,11 @@ async function main(): Promise<number> {
   const liveModules = await requireStatedModules(client, safe, allowedModules, block);
   for (const l of modulesLines(safe, liveModules)) console.log(l);
   const safeNonce = await withRetry(() => client.readContract({ address: safe, abi: SAFE_ABI, functionName: "nonce", blockNumber: block }));
-  const data = addEligibilityRootData(checkpoint.root, checkpoint.checkpointBlock);
+  // HH5: L, recomputed from the leaves and the chain's deposits; the folder's manifest must say the same.
+  const lateTotal = lateTotalOf(checkpoint, deposits);
+  if (BigInt(manifest.lateTotal) !== lateTotal) throw new EligibilityRefused("CHECKPOINT_LATE_TOTAL", `manifest.json says lateTotal ${manifest.lateTotal}, and recomputed from the leaves and the migration's deposits at block ${checkpoint.checkpointBlock} it is ${lateTotal}`);
+  if (latestLate !== null && lateTotal > latestLate) throw new EligibilityRefused("LATE_TOTAL_RISES", `this root's lateTotal ${lateTotal} is above the latest root's ${latestLate}; the contract refuses it (LateTotalRises)`);
+  const data = addEligibilityRootData(checkpoint.root, checkpoint.checkpointBlock, lateTotal);
   const total = checkpoint.accounts.reduce((s, a) => s + a.amount, 0n);
 
   console.log(`ELIGIBILITY-ROOT, chain ${chainId}${chainId === 31337 ? " (LOCAL CHAIN, NOT FOR SIGNING)" : ""}, block ${block}${block === head.number ? " (head)" : ` (${head.number - block} blocks behind the head ${head.number})`}.`);
@@ -160,8 +183,10 @@ async function main(): Promise<number> {
   console.log(`  2. Checkpoint block ${checkpoint.checkpointBlock}${saleLine ? `: ${saleLine}` : ""}. Its hash ${checkpoint.checkpointBlockHash} is the chain's.`);
   console.log(`  3. Every one of the snapshot's ${snapshotHolders.length} addresses has a leaf; ${covered.zero} are 0. ${covered.capped} are below their snapshot balance, ${covered.reduction} raw in all: those holders' late claims are capped at what they still held. Total ${total} raw.`);
   console.log(`  4. Every leaf is at least the address's deposits (deposited + lateDeposited) at that block, all ${checkpoint.accounts.length} read.`);
-  console.log(`  5. The amounts are the checkpoint tool's. A second person re-runs it at block ${checkpoint.checkpointBlock} and compares the root before anyone signs.`);
-  console.log(`  6. The caller is the Safe ${safe}: a CALL to ${migration}, no value, no refund, safeTxGas 0, at Safe nonce ${safeNonce}.`);
+  console.log(`  5. lateTotal ${lateTotal} raw (HH5's L: the sum of max(0, leaf - deposits)), recomputed here and equal to the folder's manifest.${latestLate !== null ? ` The latest root's is ${latestLate}.` : ""} depositNewToken sizes the late reserve from the latest root's.`);
+  console.log(`  6. No leaf is above its snapshot balance${previous.length > 0 ? ` or its amount in the ${previous.length} earlier root${previous.length === 1 ? "" : "s"}` : ""} (HH6: no quota rises).`);
+  console.log(`  7. The amounts are the checkpoint tool's. A second person re-runs it at the same sale and compares the root before anyone signs.`);
+  console.log(`  8. The caller is the Safe ${safe}: a CALL to ${migration}, no value, no refund, safeTxGas 0, at Safe nonce ${safeNonce}.`);
 
   if (values.json !== undefined) {
     writeFileSync(values.json, `${JSON.stringify({ to: migration, value: "0", data, operation: 0, nonce: safeNonce.toString() }, null, 2)}\n`);
@@ -171,7 +196,7 @@ async function main(): Promise<number> {
   }
 
   const tx = parseSafeTxFile(readFileSync(values["verify-tx"]!, "utf8"), { chainId, safe });
-  checkAddRootCall(tx, { migration, root: checkpoint.root, checkpointBlock: checkpoint.checkpointBlock, safeNonce });
+  checkAddRootCall(tx, { migration, root: checkpoint.root, checkpointBlock: checkpoint.checkpointBlock, lateTotal, safeNonce });
   const fork = await startFork(url, block, chainId);
   const execution = await execThroughSafe(fork.rpc, fork.client, safe, tx);
   const { receipt } = execution;
@@ -185,10 +210,10 @@ async function main(): Promise<number> {
       return [];
     }
   });
-  if (added.length !== 1 || added[0].index !== checkpoint.rootIndex || BigInt(added[0].root) !== BigInt(checkpoint.root) || added[0].checkpointBlock !== checkpoint.checkpointBlock) throw new SimFailed("the migration didn't emit exactly one EligibilityRootAdded with this index, root and block");
+  if (added.length !== 1 || added[0].index !== checkpoint.rootIndex || BigInt(added[0].root) !== BigInt(checkpoint.root) || added[0].checkpointBlock !== checkpoint.checkpointBlock || added[0].lateTotal !== lateTotal) throw new SimFailed("the migration didn't emit exactly one EligibilityRootAdded with this index, root, block and lateTotal");
   const f = <T>(functionName: string, args: readonly unknown[] = []) => fork.client.readContract({ address: migration, abi: ELIGIBILITY_ABI, functionName: functionName as never, args: args as never }) as Promise<T>;
-  const [newCount, stored] = await Promise.all([f<bigint>("eligibilityRootCount"), f<readonly [Hex, bigint]>("eligibilityRoots", [checkpoint.rootIndex])]);
-  if (newCount !== count + 1n || BigInt(stored[0]) !== BigInt(checkpoint.root) || stored[1] !== checkpoint.checkpointBlock) throw new SimFailed("eligibilityRootCount or eligibilityRoots doesn't read back as this root");
+  const [newCount, stored, latest] = await Promise.all([f<bigint>("eligibilityRootCount"), f<readonly [Hex, bigint, bigint]>("eligibilityRoots", [checkpoint.rootIndex]), f<bigint>("latestLateTotal")]);
+  if (newCount !== count + 1n || BigInt(stored[0]) !== BigInt(checkpoint.root) || stored[1] !== checkpoint.checkpointBlock || stored[2] !== lateTotal || latest !== lateTotal) throw new SimFailed("eligibilityRootCount, eligibilityRoots or latestLateTotal doesn't read back as this root");
   // For the first root, the contract's own limit for sample accounts: min(snapshot, checkpoint).
   let sampled = 0;
   if (checkpoint.rootIndex === 0n) {
@@ -203,8 +228,8 @@ async function main(): Promise<number> {
   }
   const safeTxHash = await readSafeTxHash(client, safe, tx, tx.nonce ?? safeNonce, block);
   console.log(`\nSIMULATED through the Safe's real execTransaction on a local fork at block ${block}, ${execution.signers.length} of its owners approving, gas ${receipt.gasUsed}:`);
-  console.log(`  ok the Safe logged ExecutionSuccess, and the migration emitted one EligibilityRootAdded(${checkpoint.rootIndex}, ${checkpoint.root}, ${checkpoint.checkpointBlock})`);
-  console.log(`  ok eligibilityRootCount is ${newCount}, and eligibilityRoots(${checkpoint.rootIndex}) reads back equal`);
+  console.log(`  ok the Safe logged ExecutionSuccess, and the migration emitted one EligibilityRootAdded(${checkpoint.rootIndex}, ${checkpoint.root}, ${checkpoint.checkpointBlock}, ${lateTotal})`);
+  console.log(`  ok eligibilityRootCount is ${newCount}, eligibilityRoots(${checkpoint.rootIndex}) reads back equal, and latestLateTotal is ${lateTotal}`);
   if (sampled > 0) console.log(`  ok the forked contract's own lateClaimLimit, for ${sampled} sample accounts (zero, capped and uncapped leaves), is min(snapshot, checkpoint) with this file's proofs`);
   console.log(`\nSAFE TRANSACTION. Nothing has been sent. IRREVERSIBLE: roots can't be removed or replaced.`);
   console.log(`  to ${tx.to}, value 0, operation 0, safeTxGas 0\n  data ${tx.data}`);

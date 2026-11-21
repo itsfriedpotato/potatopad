@@ -34,7 +34,13 @@ test("HH2: the fee warning follows VITE_FEE_BPS: the exact sentence at 0, the pe
   for (const bps of [0n, 250n]) for (const s of [w.feeWarning(bps), w.usdcFlowWarning(bps)]) expect(s).not.toMatch(/Argus takes no fee|no fee to Argus/i);
 });
 
-test("R9-18: holders are told a late claim pays 3/4 of doing the same two swaps by hand", () => {
-  expect(w.byHandWarning("3/4", 2_500)).toMatch(/^A late claim pays 3\/4 of what doing the same two swaps by hand would/);
-  expect(w.byHandWarning("3/4", 2_500)).toMatch(/25\.00% is the penalty/);
+test("HH5: holders are told the on-time rate is shared with everyone who holds through the sale, and late claimers get 75% of it until day 90", () => {
+  const t = w.sharedRateWarning("75%", 90);
+  expect(t).toMatch(/shared with everyone who holds KAIRO through the migration sale/);
+  expect(t).toMatch(/late-claim 75% of it, a fixed amount, until day 90/);
+  expect(t).toMatch(/burns at day 90/);
+  const l = w.lateRateSentence("75%", "25.00%");
+  expect(l).toMatch(/swaps nothing/);
+  expect(l).toMatch(/75% of the on-time rate/);
+  for (const s of [t, l]) expect(s).not.toMatch(/quote|slippage|sells your|buys the new token|by hand/i);
 });

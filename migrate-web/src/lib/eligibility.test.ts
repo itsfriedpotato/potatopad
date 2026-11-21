@@ -25,14 +25,14 @@ function checkpoint(entries: Array<[Address, bigint]>, rootIndex: number, block 
     return out;
   };
   const accounts = entries.map(([address, amount]) => ({ address, amount: amount.toString(), proof: proof(eligibilityLeaf(BigInt(rootIndex), address, amount)) }));
-  const text = JSON.stringify({ chainId: 5042, token: TOKEN, migration: MIG, rootIndex, checkpointBlock: block, checkpointBlockHash: `0x${"cd".repeat(32)}`, snapshotRoot: SNAP_ROOT, snapshotBlock: 100, eligibilityTag: ELIGIBILITY_TAG, root: tree[0], accounts });
+  const text = JSON.stringify({ chainId: 5042, token: TOKEN, migration: MIG, rootIndex, checkpointBlock: block, checkpointBlockHash: `0x${"cd".repeat(32)}`, snapshotRoot: SNAP_ROOT, snapshotBlock: 100, windowStart: block, saleTx: `0x${"ef".repeat(32)}`, saleFirstLogIndex: 0, eligibilityTag: ELIGIBILITY_TAG, root: tree[0], accounts });
   return { text, root: tree[0], block: BigInt(block) };
 }
 
 const HONEST = a(0xa1);
 const DUMPER = a(0xa2);
 const HALF = a(0xa3);
-const facts = (roots: Array<{ root: Hex; checkpointBlock: bigint }>) => ({ chainId: 5042, migration: MIG, oldToken: TOKEN, merkleRoot: SNAP_ROOT, snapshotBlock: 100n, roots });
+const facts = (roots: Array<{ root: Hex; checkpointBlock: bigint; lateTotal?: bigint }>) => ({ chainId: 5042, migration: MIG, oldToken: TOKEN, merkleRoot: SNAP_ROOT, snapshotBlock: 100n, roots });
 
 test("HH3: before any root, late claims are closed with the exact sentence", () => {
   expect(lateLimit([], facts([]), HONEST, 1_000n, 0n)).toEqual({ kind: "no-checkpoint" });

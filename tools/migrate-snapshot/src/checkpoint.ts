@@ -37,8 +37,8 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { createPublicClient, getAddress, http, isAddress, isHex, parseAbi, parseAbiItem, toEventSelector, type Address, type Hex, type PublicClient } from "viem";
 import { buildCheckpoint, FolderError, parsePreviousCheckpoint, parseSnapshotFolder } from "./checkpoint-lib.js";
-import { computeCredits, ERC20, mcRead, RPC_BATCH, TRANSFER, type Credited } from "./credit.js";
-import { applyTransfers, checkedBatchFetch, DecisionNeeded, normaliseRaw, ReplayError, safeMessage, SelfCheckError, withRetry, type TransferLike } from "./lib.js";
+import { computeCredits, ERC20, LOG_BATCH, mcRead, RPC_BATCH, TRANSFER, type Credited } from "./credit.js";
+import { applyTransfers, checkedBatchFetch, checkedLogFetch, DecisionNeeded, fetchRangesBatched, normaliseRaw, ReplayError, safeMessage, SelfCheckError, withRetry, type TransferLike } from "./lib.js";
 import { lowestWalletBalances, lpByOwner, touchedBeforeSale, windowCredit, type ManagerLog, type SaleCut } from "./window.js";
 
 const MIGRATION = parseAbi([
@@ -154,8 +154,19 @@ async function main(): Promise<void> {
   const owner = await withRetry(`owner ${migration} ${saleBlock}`, () => client.readContract({ address: migration, abi: MIGRATION, functionName: "owner", blockNumber: saleBlock }));
   const sold = receipt.logs.filter((l) => getAddress(l.address) === folder.token && l.topics[0] === TRANSFER_TOPIC && l.topics.length === 3 && addrTopic(l.topics[1]) === getAddress(owner) && addrTopic(l.topics[2]) === getAddress(sourcePool));
   if (sold.length === 0) throw new ReplayError(`SALE_TX: ${saleTx} moves no ${folder.token} from the migration's owner ${owner} to its sourcePool ${sourcePool}: it isn't the Safe's sale`);
-  const withdrawals = await withRetry("DepositsWithdrawn", () => client.getLogs({ address: migration, event: DEPOSITS_WITHDRAWN, fromBlock: folder.snapshotBlock, toBlock: saleBlock, strict: true }));
-  if (withdrawals.length !== 1) throw new ReplayError(`WINDOW: the migration emitted ${withdrawals.length} DepositsWithdrawn between the snapshot block and the sale's block; the window needs exactly one`);
+  // withdrawDeposits runs once (it moves the phase to Withdrawn). With bundle-sell it is inside the sale's own transaction, so the receipt
+  // says where the window starts; for the sell-floor fallback (withdrawn alone, earlier) the range is scanned in --chunk blocks, as the
+  // replay is, because an endpoint may refuse a 14-day getLogs range.
+  const withdrawTopic = toEventSelector(DEPOSITS_WITHDRAWN);
+  const inSale = receipt.logs.filter((l) => getAddress(l.address) === migration && l.topics[0] === withdrawTopic);
+  const withdrawals =
+    inSale.length > 0
+      ? inSale.map((l) => ({ blockNumber: saleBlock, transactionHash: l.transactionHash as Hex }))
+      : await fetchRangesBatched(folder.snapshotBlock, saleBlock, chunk, LOG_BATCH, checkedLogFetch(
+          (from, to) => batchClient.getLogs({ address: migration, event: DEPOSITS_WITHDRAWN, fromBlock: from, toBlock: to, strict: true }),
+          (l) => ({ blockNumber: l.blockNumber, transactionHash: l.transactionHash as Hex }),
+        ));
+  if (withdrawals.length !== 1) throw new ReplayError(`WINDOW: the migration emitted ${withdrawals.length} DepositsWithdrawn ${inSale.length > 0 ? "in the sale's transaction" : "between the snapshot block and the sale's block"}; the window needs exactly one`);
   const withdrawBlock = withdrawals[0].blockNumber;
   const windowStart = values["window-start"] === undefined ? withdrawBlock : BigInt(values["window-start"]);
   if (windowStart > withdrawBlock) fail(1, `--window-start ${windowStart} is after withdrawDeposits' block ${withdrawBlock}: an operator may only state an earlier start`);

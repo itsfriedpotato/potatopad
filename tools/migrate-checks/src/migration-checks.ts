@@ -14,7 +14,6 @@ const MIGRATION = parseAbi([
   "function quoteToken() view returns (address)",
   "function portal() view returns (address)",
   "function sourcePool() view returns (address)",
-  "function poolManager() view returns (address)",
   "function latePenaltyBps() view returns (uint16)",
   "function depositDuration() view returns (uint64)",
   "function claimDuration() view returns (uint64)",
@@ -31,7 +30,11 @@ const V3_BOUNDS = { depositDuration: [DAY, 60n * DAY], claimDuration: [30n * DAY
  * a typo (15 days). A unit test holds these equal to the script's.
  */
 export const ARC_DURATIONS = { depositDuration: 1_209_600n, claimDuration: 7_776_000n, cancelGrace: 2_592_000n } as const;
-/** What R-13's deploy script pins on Arc. Read back here, because the bytecode check masks the immutables. */
+/**
+ * What R-13's deploy script pins on Arc. Read back here, because the bytecode check masks the immutables. poolManager is Arc's v4
+ * PoolManager, which the deploy script still requires the pinned Portal to answer; since HH5 the migration stores no copy of it (its
+ * swaps are gone), so it is no longer read from the migration.
+ */
 export const ARC_PINS = { oldToken: getAddress("0x3EAd4E80e9e5bC0e01682D7Ee74C4881b040D3EA"), quoteToken: getAddress("0x3600000000000000000000000000000000000000"), sourcePool: getAddress("0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db"), poolManager: getAddress("0x8366a39CC670B4001A1121B8F6A443A643e40951"), latePenaltyBps: 2500 };
 
 /**
@@ -107,8 +110,8 @@ type Read = <T>(address: Address, abi: Abi, functionName: string) => Promise<T>;
 
 /** On Arc: every immutable R-13 and Y6 pin, and V3's duration bounds. */
 async function arcImmutablesProblem(read: Read, migration: Address): Promise<string | null> {
-  const [oldToken, quoteToken, sourcePool, poolManager, penalty] = await Promise.all([read<Address>(migration, MIGRATION, "oldToken"), read<Address>(migration, MIGRATION, "quoteToken"), read<Address>(migration, MIGRATION, "sourcePool"), read<Address>(migration, MIGRATION, "poolManager"), read<number>(migration, MIGRATION, "latePenaltyBps")]);
-  const wrong = [getAddress(oldToken) !== ARC_PINS.oldToken && `oldToken ${oldToken}`, getAddress(quoteToken) !== ARC_PINS.quoteToken && `quoteToken ${quoteToken}`, getAddress(sourcePool) !== ARC_PINS.sourcePool && `sourcePool ${sourcePool}`, getAddress(poolManager) !== ARC_PINS.poolManager && `poolManager ${poolManager}`, penalty !== ARC_PINS.latePenaltyBps && `latePenaltyBps ${penalty}`].filter(Boolean);
+  const [oldToken, quoteToken, sourcePool, penalty] = await Promise.all([read<Address>(migration, MIGRATION, "oldToken"), read<Address>(migration, MIGRATION, "quoteToken"), read<Address>(migration, MIGRATION, "sourcePool"), read<number>(migration, MIGRATION, "latePenaltyBps")]);
+  const wrong = [getAddress(oldToken) !== ARC_PINS.oldToken && `oldToken ${oldToken}`, getAddress(quoteToken) !== ARC_PINS.quoteToken && `quoteToken ${quoteToken}`, getAddress(sourcePool) !== ARC_PINS.sourcePool && `sourcePool ${sourcePool}`, penalty !== ARC_PINS.latePenaltyBps && `latePenaltyBps ${penalty}`].filter(Boolean);
   if (wrong.length > 0) return `MIGRATION_IMMUTABLES: not what R-13 and Y6 pin on Arc: ${wrong.join(", ")}`;
   for (const [name, [min, max]] of Object.entries(V3_BOUNDS)) {
     const value = await read<bigint>(migration, MIGRATION, name);

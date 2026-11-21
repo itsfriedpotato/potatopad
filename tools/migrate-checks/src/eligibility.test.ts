@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { getAddress, keccak256, type Address, type Hex } from "viem";
-import { addEligibilityRootData, checkAddRootCall, checkCheckpointAgainstChain, checkCheckpointCoversSnapshot, checkpointEntry, ELIGIBILITY_TAG, EligibilityRefused, eligibilityLeaf, eligibilityProofVerifies, eligibilityRootOf, lateAvailable, lateLimitOf, parseCheckpoint } from "./eligibility.js";
+import { addEligibilityRootData, checkAddRootCall, checkCheckpointAgainstChain, checkCheckpointCoversSnapshot, checkNoQuotaRises, checkpointEntry, ELIGIBILITY_TAG, EligibilityRefused, eligibilityLeaf, eligibilityProofVerifies, eligibilityRootOf, lateAvailable, lateLimitOf, lateTotalOf, parseCheckpoint } from "./eligibility.js";
 import type { SafeTx } from "./safe-tx.js";
 
 const a = (n: number) => getAddress(`0x${n.toString(16).padStart(40, "0")}`);
@@ -53,7 +53,7 @@ const ENTRIES = [
 
 function file(o: Record<string, unknown> = {}, rootIndex = 0n, entries = ENTRIES) {
   const t = build(entries, rootIndex);
-  return JSON.stringify({ chainId: 5042, token: TOKEN, migration: MIG, rootIndex: Number(rootIndex), checkpointBlock: 200, checkpointBlockHash: `0x${"cd".repeat(32)}`, snapshotRoot: `0x${"ab".repeat(32)}`, snapshotBlock: 100, eligibilityTag: ELIGIBILITY_TAG, root: t.root, accounts: t.accounts, ...o });
+  return JSON.stringify({ chainId: 5042, token: TOKEN, migration: MIG, rootIndex: Number(rootIndex), checkpointBlock: 200, checkpointBlockHash: `0x${"cd".repeat(32)}`, snapshotRoot: `0x${"ab".repeat(32)}`, snapshotBlock: 100, windowStart: "200", saleTx: `0x${"5e".repeat(32)}`, saleFirstLogIndex: 4, eligibilityTag: ELIGIBILITY_TAG, root: t.root, accounts: t.accounts, ...o });
 }
 
 test("HH3: a whole checkpoint parses, its root rebuilds, and zero leaves are kept", () => {
@@ -130,9 +130,9 @@ test("HH3: the limit is the minimum, and what's left is floored at 0", () => {
 
 test("HH3: the Safe's addEligibilityRoot is held byte for byte", () => {
   const root = `0x${"5a".repeat(32)}` as Hex;
-  const data = addEligibilityRootData(root, 200n);
+  const data = addEligibilityRootData(root, 200n, 1_257n);
   const tx = (o: Partial<SafeTx> = {}): SafeTx => ({ to: MIG, value: 0n, data, operation: 0, nonce: 7n, safeTxGas: 0n, baseGas: 0n, gasPrice: 0n, gasToken: a(0), refundReceiver: a(0), form: "flat", ...o }) as SafeTx;
-  const want = { migration: MIG, root, checkpointBlock: 200n, safeNonce: 7n };
+  const want = { migration: MIG, root, checkpointBlock: 200n, lateTotal: 1_257n, safeNonce: 7n };
   assert.doesNotThrow(() => checkAddRootCall(tx(), want));
   assert.doesNotThrow(() => checkAddRootCall(tx({ nonce: null }), want));
   assert.throws(() => checkAddRootCall(tx({ to: a(9) }), want), code("NOT_THE_MIGRATION"));
@@ -141,10 +141,43 @@ test("HH3: the Safe's addEligibilityRoot is held byte for byte", () => {
   assert.throws(() => checkAddRootCall(tx({ safeTxGas: 1n }), want), code("SAFE_TX_GAS"));
   assert.throws(() => checkAddRootCall(tx({ nonce: 8n }), want), code("STALE_NONCE"));
   assert.throws(() => checkAddRootCall(tx({ gasPrice: 1n }), want), code("REFUND_FIELDS"));
-  assert.throws(() => checkAddRootCall(tx({ data: addEligibilityRootData(`0x${"5b".repeat(32)}`, 200n) }), want), code("CALLDATA_ROOT"));
-  assert.throws(() => checkAddRootCall(tx({ data: addEligibilityRootData(root, 201n) }), want), code("CALLDATA_BLOCK"));
+  assert.throws(() => checkAddRootCall(tx({ data: addEligibilityRootData(`0x${"5b".repeat(32)}`, 200n, 1_257n) }), want), code("CALLDATA_ROOT"));
+  assert.throws(() => checkAddRootCall(tx({ data: addEligibilityRootData(root, 201n, 1_257n) }), want), code("CALLDATA_BLOCK"));
+  // HH5: one raw unit off the recomputed L, either way, is refused.
+  assert.throws(() => checkAddRootCall(tx({ data: addEligibilityRootData(root, 200n, 1_256n) }), want), code("CALLDATA_LATE_TOTAL"));
+  assert.throws(() => checkAddRootCall(tx({ data: addEligibilityRootData(root, 200n, 1_258n) }), want), code("CALLDATA_LATE_TOTAL"));
   assert.throws(() => checkAddRootCall(tx({ data: "0x12345678" }), want), code("NOT_ADD_ELIGIBILITY_ROOT"));
   // The same values with a dirty high word in the uint64: decodes, isn't canonical.
   const dirty = `${data.slice(0, 10 + 64)}${"ff".repeat(24)}${data.slice(10 + 64 + 48)}` as Hex;
   assert.throws(() => checkAddRootCall(tx({ data: dirty }), want), (e: unknown) => e instanceof EligibilityRefused && ["NON_CANONICAL_CALLDATA", "NOT_ADD_ELIGIBILITY_ROOT", "CALLDATA_BLOCK"].includes(e.code));
+});
+
+test("HH5: lateTotal is the sum of max(0, leaf - deposits), recomputed from the leaves; a missing deposits read refuses", () => {
+  const c = parseCheckpoint(file());
+  // 0xa1 deposited 400 of its 1,000 leaf, 0xa3 deposited all 250, 0xa4 deposited more than its leaf (a leaf is never below the deposit
+  // in a real checkpoint; here it floors at 0).
+  const deposits = new Map<Address, bigint>([[a(0xa1), 400n], [a(0xa2), 0n], [a(0xa3), 250n], [a(0xa4), 9n], [a(0xa5), 0n]]);
+  assert.equal(lateTotalOf(c, deposits), 600n);
+  assert.equal(lateTotalOf(c, new Map(ENTRIES.map((e) => [e.address, 0n]))), 1_257n);
+  deposits.delete(a(0xa5));
+  assert.throws(() => lateTotalOf(c, deposits), code("CHECKPOINT_DEPOSITS"));
+});
+
+test("HH6: a file without windowStart (built before HH6) is refused; a window outside snapshot..checkpoint is refused", () => {
+  const o = JSON.parse(file());
+  delete o.windowStart;
+  assert.throws(() => parseCheckpoint(JSON.stringify(o)), code("CHECKPOINT_FILE"));
+  assert.throws(() => parseCheckpoint(file({ windowStart: "201" })), code("CHECKPOINT_BLOCK"));
+  assert.throws(() => parseCheckpoint(file({ windowStart: "100" })), code("CHECKPOINT_BLOCK"));
+  assert.equal(parseCheckpoint(file({ windowStart: "101" })).windowStart, 101n);
+});
+
+test("HH6: no quota rises above the snapshot or an earlier root", () => {
+  const c = parseCheckpoint(file());
+  const snap = ENTRIES.map((e) => ({ address: e.address, balance: 1_000n }));
+  assert.doesNotThrow(() => checkNoQuotaRises(c, snap, []));
+  assert.throws(() => checkNoQuotaRises(c, snap.map((h) => (h.address === a(0xa1) ? { ...h, balance: 999n } : h)), []), code("QUOTA_RISES"));
+  const lower = parseCheckpoint(file({}, 0n, ENTRIES.map((e) => (e.address === a(0xa3) ? { ...e, amount: 249n } : e))));
+  assert.throws(() => checkNoQuotaRises(c, snap, [lower]), code("QUOTA_RISES"));
+  assert.doesNotThrow(() => checkNoQuotaRises(lower, snap, [c]));
 });

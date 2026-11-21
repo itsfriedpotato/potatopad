@@ -1,14 +1,12 @@
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { createPublicClient, encodeFunctionData, http, parseAbi, type Address, type Hex, type PublicClient } from "viem";
 import { execThroughSafe } from "../../tools/migrate-checks/src/fork-sim.js";
 import { plainCall } from "../../tools/migrate-checks/src/safe-tx.js";
+import { quoteLateClaim } from "../../tools/migrate-checks/src/late-quote-lib.js";
 import { connect, scenario, servers, serveSnapshot, shot, state, useTestWallet } from "./helpers";
 
-const TOOLS = resolve(import.meta.dirname, "../../tools/migrate-checks");
+const DEAD = "0x000000000000000000000000000000000000dEaD" as Address;
+const SAFE_ADDR = "0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB" as Address;
 
 test("Open: the snapshot holder sees their balance and deposits with an exact approval", async ({ page }) => {
   const sc = scenario("open");
@@ -146,45 +144,85 @@ test("Claiming: the depositor claims, and the burn warning shows", async ({ page
   await shot(page, "10-holder-claimed");
 });
 
-/** Parity: the page's quote equals `late-quote`'s output to the raw unit, at the same block, at three sizes. */
-test("Claiming: late quote parity with late-quote at 3 sizes, then a late claim with minOut", async ({ page }) => {
+/**
+ * HH5: the page shows a fixed amount, the tools' own quoteLateClaim (late-quote-lib) gives the same raw number at three sizes, and the
+ * honest late claimer (held through the sale) is paid exactly floor(floor(amount * rate) * 75%), its KAIRO going to 0x...dEaD.
+ */
+test("Claiming: the late claim shows the fixed amount (= the tools' quote at 3 sizes) and the honest holder is paid exactly 75% of the on-time rate", async ({ page }) => {
   const sc = scenario("claiming");
-  const who = sc.holders.late;
+  const who = sc.holders.late as Address;
+  const client = createPublicClient({ transport: http(state().rpcUrl) }) as PublicClient;
+  const R = parseAbi(["function rateWad() view returns (uint256)", "function newToken() view returns (address)", "function oldToken() view returns (address)", "function lateReserve() view returns (uint256)"]);
+  const E = parseAbi(["function balanceOf(address) view returns (uint256)"]);
+  const mig = sc.migration as Address;
+  const [rate, newT, oldT] = await Promise.all([client.readContract({ address: mig, abi: R, functionName: "rateWad" }), client.readContract({ address: mig, abi: R, functionName: "newToken" }), client.readContract({ address: mig, abi: R, functionName: "oldToken" })]);
   await useTestWallet(page, { account: who });
   await serveSnapshot(page, sc.snapshot, sc.checkpoints);
   await page.goto(servers().claiming);
   await connect(page);
   await expect(page.getByTestId("late-claim")).toBeVisible();
+  await expect(page.getByTestId("late-rate")).not.toContainText(/quote|slippage|sells your|buys the new token/i);
   const snap = JSON.parse(sc.snapshot!).holders.find((h: { address: string }) => h.address === who);
   const whole = BigInt(snap.balance) / 10n ** 18n;
   const sizes = [whole / 100n, whole / 10n, whole / 3n].map((n) => (n === 0n ? 1n : n));
-  const tmp = mkdtempSync(join(tmpdir(), "parity-"));
   const results: string[] = [];
-  for (const [i, size] of sizes.entries()) {
+  for (const size of sizes) {
     await page.getByTestId("late-amount").fill(size.toString());
-    await page.getByTestId("late-quote").click();
-    await expect(page.getByTestId("late-quote-result")).toBeVisible();
-    const block = await page.getByTestId("late-quote-block").innerText();
-    const pageNums = { payout: await page.getByTestId("late-payout").getAttribute("data-raw"), minUsdcOut: await page.getByTestId("late-min-usdc").getAttribute("data-raw"), minNewOut: await page.getByTestId("late-min-new").getAttribute("data-raw") };
-    const out = join(tmp, `q${i}.json`);
-    const cli = spawnSync(process.execPath, ["--import", "tsx", "src/late-quote.ts", "--migration", sc.migration, "--amount", (size * 10n ** 18n).toString(), "--block", block, "--slippage-bps", "100", "--json", out], { cwd: TOOLS, env: { ...process.env, ARC_RPC_URL: state().rpcUrl }, encoding: "utf8" });
-    expect(cli.status, cli.stderr + cli.stdout).toBe(0);
-    const j = JSON.parse(readFileSync(out, "utf8"));
-    expect(j.block).toBe(block);
-    expect(pageNums).toEqual({ payout: j.payout, minUsdcOut: j.minUsdcOut, minNewOut: j.minNewOut });
-    results.push(`size ${size} KAIRO at block ${block}: payout ${j.payout}, minUsdcOut ${j.minUsdcOut}, minNewOut ${j.minNewOut} (page = CLI)`);
+    await expect(page.getByTestId("late-payout")).toBeVisible();
+    await expect(page.getByTestId("late-vs-ontime")).toHaveText("75% of the on-time rate");
+    const shown = BigInt((await page.getByTestId("late-payout").getAttribute("data-raw"))!);
+    const head = await client.getBlockNumber();
+    const q = await quoteLateClaim(client, { chainId: 5042, migration: mig, amount: size * 10n ** 18n, blockNumber: head });
+    expect(shown).toBe(q.payout);
+    expect(shown).toBe((((size * 10n ** 18n * rate) / 10n ** 18n) * 7_500n) / 10_000n);
+    results.push(`size ${size} KAIRO at block ${head}: payout ${q.payout} (page = tools = 75% of floor(amount * rateWad ${rate}))`);
   }
-  console.log(`PARITY\n${results.join("\n")}`);
-  await shot(page, "11-holder-late-quote");
-  // The late claim itself, at the middle size, with the minimums the page computed.
+  console.log(`FIXED LATE PAYOUT\n${results.join("\n")}`);
+  await shot(page, "11-holder-late-fixed-amount");
+  // The late claim itself, at the middle size.
   await page.getByTestId("late-amount").fill(sizes[1].toString());
-  await page.getByTestId("late-quote").click();
-  const minNew = BigInt((await page.getByTestId("late-min-new").getAttribute("data-raw"))!);
+  const expected = BigInt((await page.getByTestId("late-payout").getAttribute("data-raw"))!);
+  const [newBefore, deadBefore] = await Promise.all([client.readContract({ address: newT, abi: E, functionName: "balanceOf", args: [who] }), client.readContract({ address: oldT, abi: E, functionName: "balanceOf", args: [DEAD] })]);
   await page.getByTestId("late-send").click();
   await expect(page.getByTestId("late-message")).toHaveText("Late claim done.", { timeout: 180_000 });
-  await expect(page.getByTestId("new-balance")).not.toHaveText(/^0 /);
-  expect(minNew).toBeGreaterThan(0n);
+  const [newAfter, deadAfter] = await Promise.all([client.readContract({ address: newT, abi: E, functionName: "balanceOf", args: [who] }), client.readContract({ address: oldT, abi: E, functionName: "balanceOf", args: [DEAD] })]);
+  expect(newAfter - newBefore).toBe(expected);
+  expect(deadAfter - deadBefore).toBe(sizes[1] * 10n ** 18n);
+  console.log(`LATE CLAIM: ${sizes[1]} KAIRO to dEaD, paid ${expected} raw new tokens, exactly 75% of floor(amount * rateWad)`);
   await shot(page, "12-holder-late-claimed");
+});
+
+/** HH5: a reserve that is spent. The Safe stated lateTotal as H2's quota alone and H2 claimed it all, so H3's claim is refused before the wallet is asked. */
+test("HH5: a late-claim reserve that is fully claimed refuses the next late claim with a sentence, and the contract agrees", async ({ page }) => {
+  const sc = scenario("claiming-reserve-short");
+  const who = sc.holders.late as Address;
+  const client = createPublicClient({ transport: http(state().rpcUrl) }) as PublicClient;
+  const R = parseAbi(["function lateReserve() view returns (uint256)", "function lateReserveInitial() view returns (uint256)"]);
+  const reserve = await client.readContract({ address: sc.migration as Address, abi: R, functionName: "lateReserve" });
+  expect(await client.readContract({ address: sc.migration as Address, abi: R, functionName: "lateReserveInitial" })).toBeGreaterThan(0n);
+  expect(reserve).toBe(0n);
+  await useTestWallet(page, { account: who });
+  await serveSnapshot(page, sc.snapshot, sc.checkpoints);
+  await page.goto(servers()["claiming-reserve-short"]);
+  await connect(page);
+  await expect(page.getByTestId("late-reserve")).toHaveAttribute("data-raw", "0");
+  await page.getByTestId("late-amount").fill("1");
+  await expect(page.getByTestId("late-refusal")).toHaveText("The late-claim reserve has too little left for this amount. Try a smaller amount.");
+  await expect(page.getByTestId("late-send")).toBeDisabled();
+  await shot(page, "29-holder-late-reserve-spent");
+  // The contract refuses the same claim: LateReserveExhausted, simulated from the holder.
+  const cp = JSON.parse(sc.checkpoints[0]) as { accounts: Array<{ address: string; amount: string; proof: Hex[] }> };
+  const e = cp.accounts.find((x) => x.address === who)!;
+  const snapE = JSON.parse(sc.snapshot!).holders.find((h: { address: string }) => h.address === who) as { balance: string; proof: Hex[] };
+  const LATE = parseAbi(["function lateDepositAndClaim(uint256 amount, uint256 snapshotBalance, bytes32[] proof, (uint256 amount, bytes32[] proof)[] eligibility)", "error LateReserveExhausted(uint256 remaining, uint256 required)"]);
+  // The pull comes before the reserve check, so the holder approves first (on the fork, impersonated); then the only refusal left is the
+  // reserve's.
+  const rawCall = (method: string, params: unknown[]) => client.request({ method: method as never, params: params as never }) as Promise<unknown>;
+  await rawCall("anvil_setBalance", [who, "0x56BC75E2D63100000"]);
+  const approveData = encodeFunctionData({ abi: parseAbi(["function approve(address,uint256) returns (bool)"]), functionName: "approve", args: [sc.migration as Address, 10n ** 18n] });
+  const kairo = (await client.readContract({ address: sc.migration as Address, abi: parseAbi(["function oldToken() view returns (address)"]), functionName: "oldToken" })) as Address;
+  await client.waitForTransactionReceipt({ hash: (await rawCall("eth_sendTransaction", [{ from: who, to: kairo, data: approveData, value: "0x0" }])) as Hex });
+  await expect(client.simulateContract({ account: who, address: sc.migration as Address, abi: LATE, functionName: "lateDepositAndClaim", args: [10n ** 18n, BigInt(snapE.balance), snapE.proof, [{ amount: BigInt(e.amount), proof: e.proof }]] })).rejects.toThrow(/LateReserveExhausted/);
 });
 
 test("Burned: the holder view says the migration is over", async ({ page }) => {
@@ -209,6 +247,24 @@ test("Claiming, before burnAt: Burn what's left is refused with a sentence, and 
   await expect(page.getByTestId("burn-all-send")).toHaveCount(0);
   await shot(page, "16-holder-burn-refused-before-burnAt");
 });
+
+test("HH5: past burnAt the late claim is refused: the page offers none, and the contract says the claim window has closed", async ({ page }) => {
+  const sc = scenario("expired");
+  const who = state().holders.H3 as Address;
+  const client = createPublicClient({ transport: http(state().rpcUrl) }) as PublicClient;
+  await useTestWallet(page, { account: who });
+  await serveSnapshot(page, sc.snapshot, sc.checkpoints);
+  await page.goto(servers().expired);
+  await connect(page);
+  await expect(page.getByTestId("burn-passed")).toBeVisible();
+  await expect(page.getByTestId("late-send")).toHaveCount(0);
+  const cp = JSON.parse(sc.checkpoints[0]) as { accounts: Array<{ address: string; amount: string; proof: Hex[] }> };
+  const e = cp.accounts.find((x) => x.address === who)!;
+  const snapE = JSON.parse(sc.snapshot!).holders.find((h: { address: string }) => h.address === who) as { balance: string; proof: Hex[] };
+  const LATE = parseAbi(["function lateDepositAndClaim(uint256 amount, uint256 snapshotBalance, bytes32[] proof, (uint256 amount, bytes32[] proof)[] eligibility)", "error ClaimWindowClosed(uint256 burnAt)"]);
+  await expect(client.simulateContract({ account: who, address: sc.migration as Address, abi: LATE, functionName: "lateDepositAndClaim", args: [1n, BigInt(snapE.balance), snapE.proof, [{ amount: BigInt(e.amount), proof: e.proof }]] })).rejects.toThrow(/ClaimWindowClosed/);
+});
+
 
 test("Past burnAt: a wallet that isn't in the snapshot burns what's left with burnAll (M1.9)", async ({ page }) => {
   const sc = scenario("expired");
@@ -343,19 +399,30 @@ test("HH2: built with the default fee (0) the warnings say exactly that no migra
   await shot(page, "19-holder-withdrawn-fee-250");
 });
 
-test("HH3: before any balance check is uploaded, the late claim says it opens after the team publishes it, and offers nothing", async ({ page }) => {
-  const sc = scenario("claiming-noroot");
-  await useTestWallet(page, { account: sc.holders.late });
+/**
+ * HH5: there is no Claiming without a root any more (depositNewToken refuses: NoEligibilityRoot), so "before any root" is the Withdrawn
+ * migration: the holder is offered no late claim, the view refuses, and the team view says step 9 waits for one.
+ */
+test("HH5: before any balance check is uploaded, no late claim exists: depositNewToken and lateClaimLimit refuse, and the page offers nothing", async ({ page }) => {
+  const sc = scenario("withdrawn");
+  const client = createPublicClient({ transport: http(state().rpcUrl) }) as PublicClient;
+  const A = parseAbi(["function depositNewToken(address,uint256,uint256)", "function eligibilityRootCount() view returns (uint256)", "function lateClaimLimit(address holder, uint256 snapshotBalance, bytes32[] proof, (uint256 amount, bytes32[] proof)[] eligibility) view returns (uint256, uint256, uint256)", "error NoEligibilityRoot()"]);
+  expect(await client.readContract({ address: sc.migration as Address, abi: A, functionName: "eligibilityRootCount" })).toBe(0n);
+  await expect(client.simulateContract({ account: SAFE_ADDR, address: sc.migration as Address, abi: A, functionName: "depositNewToken", args: ["0x00000000000000000000000000000000000c0ffe", 1n, 1n] })).rejects.toThrow(/NoEligibilityRoot/);
+  await expect(client.readContract({ address: sc.migration as Address, abi: A, functionName: "lateClaimLimit", args: [state().holders.H3 as Address, 1n, [], []] })).rejects.toThrow(/NoEligibilityRoot/);
+  await useTestWallet(page, { account: state().holders.H3 });
   await serveSnapshot(page, sc.snapshot, sc.checkpoints);
-  await page.goto(servers()["claiming-noroot"]);
+  await page.goto(servers().withdrawn);
   await connect(page);
-  await expect(page.getByTestId("phase")).toHaveText("Claiming");
-  await expect(page.getByTestId("late-no-checkpoint")).toHaveText("Late claims open after the team publishes the pre-sale balance check.");
+  await expect(page.getByTestId("phase")).toHaveText("Withdrawn");
   await expect(page.getByTestId("late-amount")).toHaveCount(0);
   await expect(page.getByTestId("late-send")).toHaveCount(0);
   await shot(page, "27-holder-late-before-checkpoint");
+  await page.goto(`${servers().withdrawn}/team`);
+  await expect(page.getByTestId("team-runbook")).toContainText("no root yet: depositNewToken refuses until there is one (NoEligibilityRoot)");
 });
 
+/** HH5, day 90: past burnAt no late claim is offered, and the contract refuses one (ClaimWindowClosed). */
 test("HH3: a holder who moved KAIRO away before the sale and got it back is capped at what it still held; the honest holder isn't", async ({ page, browser }) => {
   const sc = scenario("claiming");
   const capped = sc.holders.capped;
@@ -371,10 +438,11 @@ test("HH3: a holder who moved KAIRO away before the sale and got it back is capp
   await connect(page);
   await expect(page.getByTestId("late-limit")).toHaveAttribute("data-raw", kept.toString());
   await expect(page.getByTestId("late-limit")).toContainText("can't use KAIRO bought back after the sale");
-  // It holds its whole snapshot balance again, but the field's maximum is the limit: one whole KAIRO past it can't be quoted.
+  // It holds its whole snapshot balance again, but the field's maximum is the limit: one whole KAIRO past it can't be sent.
   const over = (kept / 10n ** 18n + 1n).toString();
   await page.getByTestId("late-amount").fill(over);
-  await expect(page.getByTestId("late-quote")).toBeDisabled();
+  await expect(page.getByTestId("late-too-much")).toBeVisible();
+  await expect(page.getByTestId("late-send")).toBeDisabled();
   await shot(page, "28-holder-late-capped");
   // The honest late claimer held through the sale: its limit is its snapshot balance.
   const honest = sc.holders.late;
@@ -402,7 +470,7 @@ test("HH3: a tampered checkpoint file is refused, and nothing is offered", async
   await expect(page.getByTestId("late-amount")).toHaveCount(0);
 });
 
-test("R10-04: a head more than 60 s off this device's clock, either way, shows no quote and names both causes", async ({ page, browser }) => {
+test("R10-04: a head more than 60 s off this device's clock, either way, sends nothing, asks the wallet nothing, and names both causes", async ({ page, browser }) => {
   const sc = scenario("claiming");
   // This device's clock, 10 minutes ahead of the fork's head.
   await useTestWallet(page, { account: sc.holders.late, clockSkewSeconds: 600 });
@@ -410,9 +478,9 @@ test("R10-04: a head more than 60 s off this device's clock, either way, shows n
   await page.goto(servers().claiming);
   await connect(page);
   await page.getByTestId("late-amount").fill("1");
-  await page.getByTestId("late-quote").click();
-  await expect(page.getByTestId("late-quote-error")).toContainText("Either the chain's RPC is behind or this device's clock is wrong");
-  await expect(page.getByTestId("late-quote-result")).toHaveCount(0);
+  await page.getByTestId("late-send").click();
+  await expect(page.getByTestId("late-problem")).toContainText("Either the chain's RPC is behind or this device's clock is wrong");
+  await expect(page.getByTestId("late-message")).toHaveCount(0);
   // And 10 minutes behind it: the head "from the future" is refused the same way.
   const page2 = await browser.newPage(); // a fresh context: the first page's connection must not carry over
   await useTestWallet(page2, { account: sc.holders.late, clockSkewSeconds: -600 });
@@ -420,7 +488,7 @@ test("R10-04: a head more than 60 s off this device's clock, either way, shows n
   await page2.goto(servers().claiming);
   await connect(page2);
   await page2.getByTestId("late-amount").fill("1");
-  await page2.getByTestId("late-quote").click();
-  await expect(page2.getByTestId("late-quote-error")).toContainText("ahead of this device's clock");
+  await page2.getByTestId("late-send").click();
+  await expect(page2.getByTestId("late-problem")).toContainText("ahead of this device's clock");
   await page2.close();
 });

@@ -11,10 +11,10 @@ const MULTICALL3 = "0xcA11bde05977b3631167028862bE2a173976CA11";
 /** Answers for every view the page reads, by function name (balanceOf, symbol and decimals by token). */
 const VALUES: Record<string, unknown> = {
   phase: 3, owner: "0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB", portal: "0x4B3E00D773BF865804acDb956aFB5993285d50EB", oldToken: KAIRO, quoteToken: "0x3600000000000000000000000000000000000000",
-  sourcePool: "0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db", poolManager: "0x8366a39CC670B4001A1121B8F6A443A643e40951", newToken: NEW, depositDuration: 1_209_600n, claimDuration: 7_776_000n, cancelGrace: 2_592_000n,
+  sourcePool: "0xe59c7FaDA87C866cfFC9261c4E7Cb19848f0F3Db", newToken: NEW, depositDuration: 1_209_600n, claimDuration: 7_776_000n, cancelGrace: 2_592_000n,
   latePenaltyBps: 2_500, merkleRoot: `0x${"12".repeat(32)}`, snapshotBlock: 29_194_401n, snapshotUri: "ipfs://x", depositEnd: 10n, claimStart: 20n, burnAt: 30n, rateWad: 5n, totalDeposited: 1n, withdrawnAmount: 1n,
-  newTokenDeposited: 1n, outstanding: 1n, totalClaimed: 0n, totalRefunded: 0n, totalLateDeposited: 0n, totalLatePaid: 0n, totalPenaltyHeld: 0n, allowance: 0n, deposited: 7n, lateDeposited: 0n, entitlementOf: 9n, claimed: false, refunded: false,
-  eligibilityRootCount: 0n, eligibilityRoots: [`0x${"34".repeat(32)}`, 200n],
+  newTokenDeposited: 1n, outstanding: 1n, totalClaimed: 0n, totalRefunded: 0n, totalLateDeposited: 0n, totalLatePaid: 0n, totalPenaltyHeld: 0n, lateTotal: 0n, lateReserveInitial: 0n, lateReserve: 0n, allowance: 0n, deposited: 7n, lateDeposited: 0n, entitlementOf: 9n, claimed: false, refunded: false,
+  eligibilityRootCount: 0n, eligibilityRoots: [`0x${"34".repeat(32)}`, 200n, 7n],
 };
 
 /** A client that answers through multicall only: any unbatched readContract fails the test. It counts every request. */
@@ -71,7 +71,7 @@ test("HH3: the eligibility roots are read at the same block, in one more batch, 
     const m = await reads.readMigration(client, MIGRATION);
     expect(count.multicall - before.multicall).toBe(2);
     expect(count.readContract).toBe(0);
-    expect(m.eligibilityRoots).toEqual([{ root: `0x${"34".repeat(32)}`, checkpointBlock: 200n }, { root: `0x${"34".repeat(32)}`, checkpointBlock: 200n }]);
+    expect(m.eligibilityRoots).toEqual([{ root: `0x${"34".repeat(32)}`, checkpointBlock: 200n, lateTotal: 7n }, { root: `0x${"34".repeat(32)}`, checkpointBlock: 200n, lateTotal: 7n }]);
   } finally {
     VALUES.eligibilityRootCount = 0n;
   }

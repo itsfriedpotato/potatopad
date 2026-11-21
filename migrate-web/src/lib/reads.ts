@@ -27,7 +27,6 @@ export interface MigrationState {
   oldToken: Address;
   quoteToken: Address;
   sourcePool: Address;
-  poolManager: Address;
   newToken: Address;
   depositDuration: bigint;
   claimDuration: bigint;
@@ -49,8 +48,13 @@ export interface MigrationState {
   totalLateDeposited: bigint;
   totalLatePaid: bigint;
   totalPenaltyHeld: bigint;
-  /** HH3: the balance checkpoints the Safe has uploaded, in index order. Empty until the first: late claims refuse until then. */
-  eligibilityRoots: ReadonlyArray<{ root: Hex; checkpointBlock: bigint }>;
+  /** HH5: L as depositNewToken fixed it (0 before), the reserve it bought (L * rate), and what of it is not yet drawn. */
+  lateTotal: bigint;
+  lateReserveInitial: bigint;
+  lateReserve: bigint;
+  /** HH3: the balance checkpoints the Safe has uploaded, in index order. Empty until the first: late claims refuse until then. HH5: each
+   *  carries the lateTotal it stated; depositNewToken uses the latest. */
+  eligibilityRoots: ReadonlyArray<{ root: Hex; checkpointBlock: bigint; lateTotal: bigint }>;
   old: TokenMeta;
   fresh: TokenMeta | null;
 }
@@ -70,9 +74,9 @@ export interface WalletState {
 const ZERO = "0x0000000000000000000000000000000000000000";
 
 /** ArgusMigration's immutables (contracts-migrate/src/ArgusMigration.sol: `immutable`). Read once. */
-const IMMUTABLES = ["portal", "oldToken", "quoteToken", "sourcePool", "poolManager", "depositDuration", "claimDuration", "cancelGrace", "latePenaltyBps"] as const;
+const IMMUTABLES = ["portal", "oldToken", "quoteToken", "sourcePool", "depositDuration", "claimDuration", "cancelGrace", "latePenaltyBps"] as const;
 /** Everything else the page shows: read every tick, in one batch. */
-const STATE = ["phase", "owner", "newToken", "merkleRoot", "snapshotBlock", "snapshotUri", "depositEnd", "claimStart", "burnAt", "rateWad", "totalDeposited", "withdrawnAmount", "newTokenDeposited", "outstanding", "totalClaimed", "totalRefunded", "totalLateDeposited", "totalLatePaid", "totalPenaltyHeld", "eligibilityRootCount"] as const;
+const STATE = ["phase", "owner", "newToken", "merkleRoot", "snapshotBlock", "snapshotUri", "depositEnd", "claimStart", "burnAt", "rateWad", "totalDeposited", "withdrawnAmount", "newTokenDeposited", "outstanding", "totalClaimed", "totalRefunded", "totalLateDeposited", "totalLatePaid", "totalPenaltyHeld", "lateTotal", "lateReserveInitial", "lateReserve", "eligibilityRootCount"] as const;
 
 interface Fixed {
   chainId: number;
@@ -130,7 +134,7 @@ export async function readMigration(client: PublicClient, migration: Address): P
   const newToken = getAddress(v.newToken as Address);
   // HH3: every uploaded root, at the same block. At most 8 (MAX_ELIGIBILITY_ROOTS).
   const rootCount = Number(v.eligibilityRootCount as bigint);
-  const roots = rootCount === 0 ? [] : ((await batch(client, Array.from({ length: rootCount }, (_, i) => ({ address: migration, abi: MIGRATION_ABI, functionName: "eligibilityRoots", args: [BigInt(i)] })), blockNumber)) as Array<readonly [Hex, bigint]>);
+  const roots = rootCount === 0 ? [] : ((await batch(client, Array.from({ length: rootCount }, (_, i) => ({ address: migration, abi: MIGRATION_ABI, functionName: "eligibilityRoots", args: [BigInt(i)] })), blockNumber)) as Array<readonly [Hex, bigint, bigint]>);
   return {
     block: blockNumber,
     now: block.timestamp,
@@ -141,7 +145,6 @@ export async function readMigration(client: PublicClient, migration: Address): P
     oldToken: getAddress(f.oldToken as Address),
     quoteToken: getAddress(f.quoteToken as Address),
     sourcePool: getAddress(f.sourcePool as Address),
-    poolManager: getAddress(f.poolManager as Address),
     newToken,
     depositDuration: BigInt(f.depositDuration as bigint),
     claimDuration: BigInt(f.claimDuration as bigint),
@@ -163,7 +166,10 @@ export async function readMigration(client: PublicClient, migration: Address): P
     totalLateDeposited: v.totalLateDeposited as bigint,
     totalLatePaid: v.totalLatePaid as bigint,
     totalPenaltyHeld: v.totalPenaltyHeld as bigint,
-    eligibilityRoots: roots.map(([root, checkpointBlock]) => ({ root, checkpointBlock: BigInt(checkpointBlock) })),
+    lateTotal: v.lateTotal as bigint,
+    lateReserveInitial: v.lateReserveInitial as bigint,
+    lateReserve: v.lateReserve as bigint,
+    eligibilityRoots: roots.map(([root, checkpointBlock, lateTotal]) => ({ root, checkpointBlock: BigInt(checkpointBlock), lateTotal: BigInt(lateTotal) })),
     old: fixed.old,
     fresh: newToken === ZERO ? null : await tokenMeta(client, newToken),
   };

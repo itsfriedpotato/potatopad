@@ -2,11 +2,12 @@
  * Ruling Z3: what a late claim pays as a share of the on-time rate, on Arc's current state, using M1.3's method. On a local
  * arc-anvil fork at the current head: deposit d of the 832.4M, sell it through the real pool with sell-floor's printed
  * calldata, take the --fee-bps fee (HH1: required, 0 to 500; none when 0), launch on the Portal 9 line from the pinned bytecode with all the rest as one dev buy, deposit
- * it at rateWad = floor(amount * 1e18 / totalDeposited), then run late-quote and send the real late claim to hold it to the swaps.
+ * it at HH5's rateWad = floor(amount * 1e18 / (D + L)), L the holder's own late quota stated on the root, then run late-quote and send
+ * the real late claim to hold the tool to the contract.
  *
  *   on-time rate = rateWad / 1e18 new tokens per KAIRO.
- *   late rate    = payout / KAIRO sold, from late-quote at this state.
- *   share        = late rate / on-time rate.
+ *   late rate    = payout / KAIRO, from late-quote at this state: 75% of the on-time rate by construction since HH5 (M1.12), which
+ *                  decided Z3. The script keeps measuring it so the number is the contract's, not a formula's.
  *
  * The balance is written into the fork, as M1.3's `deal` did: the point is the size of the sale, and real holders can't all be
  * made to deposit. Everything is sent to the local fork. Re-measure at launch (Z3).
@@ -145,20 +146,21 @@ async function main() {
     const supply = await client.readContract({ address: token, abi: ERC20, functionName: "totalSupply" });
 
     // Step 9.
-    const rateWad = (amount * 10n ** 18n) / deposit;
+    // HH5: the holder held through the sale, so the one-leaf checkpoint is its snapshot balance, and L is what it didn't deposit.
+    const lateTotal = snapshotBalance - deposit;
+    const rateWad = (amount * 10n ** 18n) / (deposit + lateTotal);
     await tx(safe, token, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [mig, amount] }), "approve new");
-    // HH3: the holder held through the sale, so the one-leaf checkpoint is its snapshot balance and changes nothing it measures.
-    await tx(safe, mig, mcall("addEligibilityRoot", [eligibilityLeaf(0n, HOLDER, snapshotBalance), (await client.getBlockNumber({ cacheTime: 0 })) - 1n]), "addEligibilityRoot");
+    await tx(safe, mig, mcall("addEligibilityRoot", [eligibilityLeaf(0n, HOLDER, snapshotBalance), (await client.getBlockNumber({ cacheTime: 0 })) - 1n, lateTotal]), "addEligibilityRoot");
     await tx(safe, mig, mcall("depositNewToken", [token, amount, rateWad]), "depositNewToken");
     await raw("evm_increaseTime", [60]);
     await raw("evm_mine", []);
 
     console.log(`\nd = ${share}%: deposited ${formatUnits(deposit, 18)} KAIRO, recovered ${formatUnits(recovered, 6)} USDC, fee ${formatUnits(fee, 6)}, dev buy ${formatUnits(net - seed, 6)}, Safe got ${(amount * 10_000n) / supply} bps of supply`);
-    console.log(`  on-time rate: amount / totalDeposited = ${formatUnits(rateWad, 18)} new tokens per KAIRO`);
+    console.log(`  on-time rate: amount / (D + L) = ${formatUnits(rateWad, 18)} new tokens per KAIRO (L ${formatUnits(lateTotal, 18)})`);
     for (const late of LATE_SIZES) {
       const out = join(tmp, `q-${share}-${late}.json`);
       const blockNow = await client.getBlockNumber({ cacheTime: 0 });
-      const r = spawnSync(process.execPath, [...TSX_NODE, "src/late-quote.ts", "--migration", mig, "--amount", late.toString(), "--block", blockNow.toString(), "--slippage-bps", "100", "--json", out], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
+      const r = spawnSync(process.execPath, [...TSX_NODE, "src/late-quote.ts", "--migration", mig, "--amount", late.toString(), "--block", blockNow.toString(), "--rehearsal", "--json", out], { cwd: root, env: { ...process.env, ARC_RPC_URL: rpc }, encoding: "utf8" });
       if (r.status !== 0) {
         console.log(`  late ${formatUnits(late, 18)} KAIRO: late-quote exit ${r.status}: ${r.stderr.trim()}`);
         continue;
@@ -170,13 +172,12 @@ async function main() {
       // The real claim, from a snapshot: the quote is right to the raw unit, or it isn't.
       const s = (await raw("evm_snapshot", [])) as Hex;
       const before = await balance(token, HOLDER);
-      const deadline = (await client.getBlock()).timestamp + 600n;
-      await tx(HOLDER, mig, mcall("lateDepositAndClaim", [late, snapshotBalance, [], [{ amount: snapshotBalance, proof: [] }], BigInt(q.minUsdcOut), BigInt(q.minNewOut), deadline]), "the real late claim");
+      await tx(HOLDER, mig, mcall("lateDepositAndClaim", [late, snapshotBalance, [], [{ amount: snapshotBalance, proof: [] }]]), "the real late claim");
       const paid = (await balance(token, HOLDER)) - before;
       assert(paid === payout, `late-quote said ${payout}, the real claim paid ${paid}`);
       await raw("evm_revert", [s]);
       const pct = `${(Number(ppm) / 10_000).toFixed(3)}%`;
-      console.log(`  late ${formatUnits(late, 18)} KAIRO: USDC ${formatUnits(BigInt(q.usdcOut), 6)}, payout ${formatUnits(payout, 18)}, ${formatUnits((payout * 10n ** 18n) / late, 18)} per KAIRO, ${pct} of the on-time rate. Real claim matched to the raw unit`);
+      console.log(`  late ${formatUnits(late, 18)} KAIRO: payout ${formatUnits(payout, 18)}, ${formatUnits((payout * 10n ** 18n) / late, 18)} per KAIRO, ${pct} of the on-time rate. Real claim matched to the raw unit`);
       results.push(`d=${share}% late=${formatUnits(late, 18)}: ${pct}`);
     }
     await raw("evm_revert", [snap]);

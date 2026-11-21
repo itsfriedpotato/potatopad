@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { openingBuyCurve } from "./launch-curve.js";
 import { sqrtRatioAtTick } from "./v3-math.js";
-import { computeLateQuote, exactInputNoFee, surchargeOnGross, taxOnGross, type V4Pool } from "./v4-math.js";
+import { exactInputNoFee, surchargeOnGross, taxOnGross, type V4Pool } from "./v4-math.js";
 
 const pool: V4Pool = { sqrtPriceX96: 2n ** 96n, tick: 0, tickSpacing: 200, liquidity: 10n ** 24n, ticks: [{ tick: -6000, liquidityNet: -(10n ** 24n) }, { tick: 6000, liquidityNet: -(10n ** 24n) }] };
 
@@ -29,35 +29,6 @@ test("a swap that fits takes everything, and both directions pay less than the i
 test("past the last liquidity it reports what it couldn't take, which R-7 would see as a revert", () => {
   const r = exactInputNoFee(pool, false, 10n ** 30n);
   assert.ok(r.unfilled > 0n);
-});
-
-test("the minimums bound the worst case: minNewOut is what the buy pays for minUsdcOut, less the margin again", () => {
-  const usdcOut = 10n ** 18n;
-  const q = computeLateQuote({ usdcOut, pool, quoteIsCurrency0: true, buyTaxBps: 100, surchargeBps: 0, latePenaltyBps: 2_500, slippageBps: 100 });
-  assert.equal(q.tax, 10n ** 16n);
-  assert.equal(q.netIn, usdcOut - q.tax);
-  assert.equal(q.payout, (q.newGross * 7_500n) / 10_000n);
-  assert.equal(q.payout + q.penalty, q.newGross);
-  assert.equal(q.minUsdcOut, (usdcOut * 9_900n) / 10_000n);
-  const atMin = computeLateQuote({ usdcOut: q.minUsdcOut, pool, quoteIsCurrency0: true, buyTaxBps: 100, surchargeBps: 0, latePenaltyBps: 2_500, slippageBps: 0 });
-  assert.equal(q.minNewOut, (atMin.payout * 9_900n) / 10_000n);
-  assert.ok(q.minNewOut < q.payout);
-});
-
-test("a zero margin asks for exactly what the numbers say", () => {
-  const q = computeLateQuote({ usdcOut: 10n ** 18n, pool, quoteIsCurrency0: false, buyTaxBps: 100, surchargeBps: 0, latePenaltyBps: 2_500, slippageBps: 0 });
-  assert.equal(q.minUsdcOut, q.usdcOut);
-  assert.equal(q.minNewOut, q.payout);
-});
-
-test("the surcharge comes out of the input when the window is live", () => {
-  const q = computeLateQuote({ usdcOut: 10_000n, pool, quoteIsCurrency0: true, buyTaxBps: 100, surchargeBps: 9_900, latePenaltyBps: 2_500, slippageBps: 0 });
-  assert.equal(q.surcharge, 9_800n);
-  assert.equal(q.netIn, 100n);
-});
-
-test("a margin of 100% or more is refused", () => {
-  assert.throws(() => computeLateQuote({ usdcOut: 1n, pool, quoteIsCurrency0: true, buyTaxBps: 100, surchargeBps: 0, latePenaltyBps: 2_500, slippageBps: 10_000 }));
 });
 
 // R9-33: anchors these functions don't compute themselves.
@@ -154,33 +125,6 @@ test("the rehearsal's measured dev buy: 19,894.138495 USDC buys 886,127,214.57 n
     assert.equal(c.unfilled, 0n);
     assert.equal((c.tokensOut + 5n * 10n ** 15n) / 10n ** 16n, 88_612_721_457n, `${token}: ${c.tokensOut}`);
   }
-});
-
-test("a late quote worked by hand: the fork-measured 25,304,101,548 raw USDC into L = 2^96 at price 1, 1% tax, 25% penalty, 1% margins", () => {
-  const q = computeLateQuote({ usdcOut: 25_304_101_548n, pool: unit(), quoteIsCurrency0: true, buyTaxBps: 100, surchargeBps: 0, latePenaltyBps: 2_500, slippageBps: 100 });
-  assert.equal(q.tax, 253_041_016n); // ceil(253,041,015.48)
-  assert.equal(q.surcharge, 0n);
-  assert.equal(q.netIn, 25_051_060_532n);
-  assert.equal(q.newGross, 25_051_060_531n); // a - 1, as above
-  assert.equal(q.payout, 18_788_295_398n); // floor(25,051,060,531 * 0.75)
-  assert.equal(q.penalty, 6_262_765_133n);
-  assert.equal(q.minUsdcOut, 25_051_060_532n); // floor(25,304,101,548 * 0.99)
-  // At minUsdcOut: tax ceil(250,510,605.32) = 250,510,606, net 24,800,549,926, gross 24,800,549,925, pay 18,600,412,443, less 1%.
-  assert.equal(q.minNewOut, 18_414_408_318n);
-  assert.equal(q.unfilled, 0n);
-  assert.equal(q.usdcOut, 25_304_101_548n);
-});
-
-test("a late quote's surcharge comes out before the swap, and the margin's edges: 0 and 9,999 bps are allowed, -1 and 10,000 aren't", () => {
-  const q = computeLateQuote({ usdcOut: 1_000_000n, pool: unit(), quoteIsCurrency0: false, buyTaxBps: 100, surchargeBps: 500, latePenaltyBps: 0, slippageBps: 0 });
-  assert.equal(q.tax, 10_000n);
-  assert.equal(q.surcharge, 50_000n);
-  assert.equal(q.netIn, 940_000n);
-  assert.equal(q.newGross, 939_999n);
-  assert.equal(q.payout, 939_999n, "no penalty");
-  assert.equal(q.minNewOut, 939_999n);
-  assert.equal(computeLateQuote({ usdcOut: 1_000_000n, pool: unit(), quoteIsCurrency0: false, buyTaxBps: 0, surchargeBps: 0, latePenaltyBps: 0, slippageBps: 9_999 }).minUsdcOut, 100n);
-  for (const slippageBps of [-1, 10_000]) assert.throws(() => computeLateQuote({ usdcOut: 1n, pool: unit(), quoteIsCurrency0: false, buyTaxBps: 0, surchargeBps: 0, latePenaltyBps: 0, slippageBps }), /out of range/);
 });
 
 // The bitmap-word stops and the rounding direction of each step. The reference below is SqrtPriceMath and SwapMath written out (LP fee

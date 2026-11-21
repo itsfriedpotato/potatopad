@@ -203,7 +203,7 @@ async function main() {
   assert(BigInt(plan.rateWad) === wantRate, "rate differs from the formula");
   assert(BigInt(plan.outstanding) === (TOTAL * wantRate) / WAD, "outstanding differs");
   assert(BigInt(plan.amount) === HELD, "amount is every new token the Safe holds");
-  assert(/PLAN OK: 11 of 11/.test(good.stdout), "expected eleven checks");
+  assert(/PLAN OK: 12 of 12/.test(good.stdout), "expected twelve checks (HH5: lateTotal and the late reserve; the stored pool key is gone)");
   assert(/to .*\n\s+approve\(spender/.test(good.stdout) && /depositNewToken\(newToken_/.test(good.stdout), "Safe parameters not printed");
   assert((await read<number>("phase")) === 2, "the planner changed the real chain");
   assert((await client.getBlockNumber({ cacheTime: 0 })) === stateBefore, "the planner sent something to the chain it was pointed at");
@@ -222,8 +222,8 @@ async function main() {
   const anvilDir = dirname(forkBinary);
   const noAnvilPath = (process.env.PATH ?? "").split(":").filter((d) => d && d !== anvilDir && !existsSync(join(d, "anvil"))).join(":");
   const pathless = planner(rpc, baseArgs(mig, newT, HELD), { PATH: noAnvilPath });
-  assert(pathless.status === 0 && /PLAN OK: 11 of 11/.test(pathless.stdout), `with no anvil on PATH: ${pathless.status} ${pathless.stderr.slice(0, 400)}`);
-  pass("R9-26: with no anvil anywhere on PATH, the plan still forks (startFork, its binary named by path) and passes 11 of 11");
+  assert(pathless.status === 0 && /PLAN OK: 12 of 12/.test(pathless.stdout), `with no anvil on PATH: ${pathless.status} ${pathless.stderr.slice(0, 400)}`);
+  pass("R9-26: with no anvil anywhere on PATH, the plan still forks (startFork, its binary named by path) and passes 12 of 12");
 
   // ---- M1.10 R9-26: --verify-tx, a co-signer's check of the proposed depositNewToken
   const proposal = (name: string, o: Record<string, unknown>) => {
@@ -232,7 +232,7 @@ async function main() {
     return path;
   };
   const verified = planner(rpc, [...baseArgs(mig, newT, HELD), "--verify-tx", proposal("good", {})]);
-  assert(verified.status === 0 && verified.stdout.includes(`VERIFIED (--verify-tx`) && verified.stdout.includes(`safeTxHash ${wantDepositHash} at nonce ${safeNonce + 1n}`) && /PLAN OK: 11 of 11/.test(verified.stdout), `verify good: ${verified.status} ${verified.stderr.slice(0, 400)}`);
+  assert(verified.status === 0 && verified.stdout.includes(`VERIFIED (--verify-tx`) && verified.stdout.includes(`safeTxHash ${wantDepositHash} at nonce ${safeNonce + 1n}`) && /PLAN OK: 12 of 12/.test(verified.stdout), `verify good: ${verified.status} ${verified.stderr.slice(0, 400)}`);
   pass("R9-26 --verify-tx: the plan's own deposit, flat, at nonce n + 1: VERIFIED, simulated, and the Safe's own safeTxHash printed");
   const builderPath = join(tmp, "deposit-builder.json");
   writeFileSync(builderPath, JSON.stringify({ version: "1.0", chainId: "31337", createdAt: 1, meta: { name: "step 9 deposit", description: "", createdFromSafeAddress: OWNER }, transactions: [{ to: mig, value: "0", data: plan.depositData, contractMethod: null, contractInputsValues: null }] }));
@@ -431,8 +431,8 @@ async function main() {
   pass("before withdrawDeposits: refused, exit 2");
   const empty = await withdrawnMigration(client, { deposit: false });
   const emptyRun = planner(rpc, baseArgs(empty.mig, empty.newT, HELD));
-  assert(emptyRun.status === 2 && /totalDeposited is zero/.test(emptyRun.stderr), `empty: ${emptyRun.status} ${emptyRun.stderr}`);
-  pass("no on-time deposits: refused, exit 2, because no rate exists");
+  assert(emptyRun.status === 2 && /NOTHING_TO_MIGRATE/.test(emptyRun.stderr), `empty: ${emptyRun.status} ${emptyRun.stderr}`);
+  pass("HH5: no on-time deposits and a root stating L = 0: refused NOTHING_TO_MIGRATE, exit 2 (D + L = 0, the contract refuses it too)");
   const stale = join(tmp, "stale.json");
   writeFileSync(stale, "old");
   const staleRun = planner(rpc, [...baseArgs(mig, newT, HELD), "--rate", "1", "--json", stale]);

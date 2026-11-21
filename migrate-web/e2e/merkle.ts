@@ -56,7 +56,7 @@ export function snapshotFile(a: { chainId: number; token: Address; snapshotBlock
  * HH3: a checkpoint proofs.json in `tools/migrate-snapshot checkpoint`'s shape, built from the tools' own eligibility leaf, so the page
  * checks exactly what the Safe's signers check (tools/migrate-checks/src/eligibility.ts parseCheckpoint).
  */
-export function checkpointFile(a: { chainId: number; token: Address; migration: Address; rootIndex: number; checkpointBlock: bigint; checkpointBlockHash: Hex; snapshotRoot: Hex; snapshotBlock: bigint; entries: ReadonlyArray<{ address: Address; amount: bigint }> }): { text: string; root: Hex } {
+export function checkpointFile(a: { chainId: number; token: Address; migration: Address; rootIndex: number; checkpointBlock: bigint; checkpointBlockHash: Hex; snapshotRoot: Hex; snapshotBlock: bigint; windowStart: bigint; saleTx: Hex; saleFirstLogIndex: number; entries: ReadonlyArray<{ address: Address; amount: bigint }> }): { text: string; root: Hex } {
   const idx = BigInt(a.rootIndex);
   const leaves = a.entries.map((e) => ({ address: getAddress(e.address), amount: e.amount, leaf: eligibilityLeaf(idx, getAddress(e.address), e.amount) })).sort((x, y) => (BigInt(x.leaf) < BigInt(y.leaf) ? -1 : BigInt(x.leaf) > BigInt(y.leaf) ? 1 : 0));
   const tree: Hex[] = new Array(2 * leaves.length - 1);
@@ -78,6 +78,9 @@ export function checkpointFile(a: { chainId: number; token: Address; migration: 
       checkpointBlockHash: a.checkpointBlockHash,
       snapshotRoot: a.snapshotRoot,
       snapshotBlock: a.snapshotBlock.toString(),
+      windowStart: a.windowStart.toString(),
+      saleTx: a.saleTx,
+      saleFirstLogIndex: a.saleFirstLogIndex,
       eligibilityTag: ELIGIBILITY_TAG,
       root: tree[0],
       accounts: a.entries.map((e) => ({ address: getAddress(e.address), amount: e.amount.toString(), proof: proofOf(e.address) })),

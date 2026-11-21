@@ -43,6 +43,10 @@ export type EligibilityCode =
   | "NOT_ADD_ELIGIBILITY_ROOT"
   | "CALLDATA_ROOT"
   | "CALLDATA_BLOCK"
+  | "CALLDATA_LATE_TOTAL"
+  | "CHECKPOINT_LATE_TOTAL"
+  | "QUOTA_RISES"
+  | "LATE_TOTAL_RISES"
   | "NON_CANONICAL_CALLDATA";
 
 export class EligibilityRefused extends Error {
@@ -59,11 +63,12 @@ const bad = (code: EligibilityCode, why: string): never => {
 };
 
 export const ELIGIBILITY_ABI = parseAbi([
-  "function addEligibilityRoot(bytes32 root, uint64 checkpointBlock)",
+  "function addEligibilityRoot(bytes32 root, uint64 checkpointBlock, uint256 lateTotal)",
   "function eligibilityRootCount() view returns (uint256)",
-  "function eligibilityRoots(uint256) view returns (bytes32 root, uint64 checkpointBlock)",
+  "function eligibilityRoots(uint256) view returns (bytes32 root, uint64 checkpointBlock, uint256 lateTotal)",
+  "function latestLateTotal() view returns (uint256)",
   "function lateClaimLimit(address holder, uint256 snapshotBalance, bytes32[] proof, (uint256 amount, bytes32[] proof)[] eligibility) view returns (uint256 limit, uint256 alreadyDeposited, uint256 available)",
-  "event EligibilityRootAdded(uint256 indexed index, bytes32 root, uint64 checkpointBlock)",
+  "event EligibilityRootAdded(uint256 indexed index, bytes32 root, uint64 checkpointBlock, uint256 lateTotal)",
 ]);
 
 // ---- the tree
@@ -119,6 +124,10 @@ export interface Checkpoint {
   checkpointBlockHash: Hex;
   snapshotRoot: Hex;
   snapshotBlock: bigint;
+  /** HH6: the window's first block and the Safe's sale transaction the replay stopped at (its first log index). */
+  windowStart: bigint;
+  saleTx: Hex;
+  saleFirstLogIndex: number;
   root: Hex;
   accounts: CheckpointAccount[];
 }
@@ -178,10 +187,14 @@ export function parseCheckpoint(text: string): Checkpoint {
     checkpointBlockHash: hash(o.checkpointBlockHash, "checkpointBlockHash"),
     snapshotRoot: hash(o.snapshotRoot, "snapshotRoot"),
     snapshotBlock: whole(o.snapshotBlock, "snapshotBlock"),
+    windowStart: o.windowStart === undefined ? bad("CHECKPOINT_FILE", "it has no windowStart: it was built before HH6 (the lowest-balance window). Rebuild it with tools/migrate-snapshot checkpoint --sale-tx") : whole(o.windowStart, "windowStart"),
+    saleTx: hash(o.saleTx, "saleTx"),
+    saleFirstLogIndex: Number(whole(o.saleFirstLogIndex, "saleFirstLogIndex")),
     root: hash(o.root, "root"),
     accounts,
   };
   if (c.rootIndex >= BigInt(MAX_ELIGIBILITY_ROOTS)) bad("CHECKPOINT_INDEX", `rootIndex ${c.rootIndex} is past the contract's cap of ${MAX_ELIGIBILITY_ROOTS} roots`);
+  if (c.windowStart > c.checkpointBlock || c.windowStart <= c.snapshotBlock) bad("CHECKPOINT_BLOCK", `the window starts at block ${c.windowStart}, which isn't after the snapshot block ${c.snapshotBlock} and at or before the checkpoint block ${c.checkpointBlock}`);
   if (c.checkpointBlock < c.snapshotBlock) bad("CHECKPOINT_BLOCK", `the checkpoint block ${c.checkpointBlock} is before the snapshot block ${c.snapshotBlock}; the contract refuses it`);
   if (BigInt(eligibilityRootOf(accounts, c.rootIndex)) !== BigInt(c.root)) bad("CHECKPOINT_ROOT", "the file's accounts don't rebuild its root, so the file isn't whole");
   for (const a of accounts) if (!eligibilityProofVerifies(c.root, eligibilityLeaf(c.rootIndex, a.address, a.amount), a.proof)) bad("CHECKPOINT_PROOF", `${a.address}'s proof doesn't verify against the root, so it couldn't late-claim`);
@@ -234,14 +247,45 @@ export function checkpointEntry(c: Checkpoint, wallet: Address): { amount: bigin
   return e ? { amount: e.amount, proof: e.proof } : null;
 }
 
-// ---- the Safe's addEligibilityRoot
-
-export function addEligibilityRootData(root: Hex, checkpointBlock: bigint): Hex {
-  return encodeFunctionData({ abi: ELIGIBILITY_ABI, functionName: "addEligibilityRoot", args: [root, checkpointBlock] });
+/**
+ * HH5: L, the sum over leaves of max(0, amount - what the address had deposited, on time and late, at the checkpoint block). Every
+ * leaf's address must have a deposits read. It is what the contract's reserve is sized from, so it is recomputed, never trusted.
+ */
+export function lateTotalOf(c: Pick<Checkpoint, "accounts">, deposits: ReadonlyMap<Address, bigint>): bigint {
+  let late = 0n;
+  for (const a of c.accounts) {
+    const d = deposits.get(getAddress(a.address));
+    if (d === undefined) bad("CHECKPOINT_DEPOSITS", `no deposits read for ${a.address}`);
+    if (a.amount > d!) late += a.amount - d!;
+  }
+  return late;
 }
 
-/** The proposed Safe transaction must be exactly addEligibilityRoot(root, checkpointBlock) on the migration, a plain CALL, safeTxGas 0. */
-export function checkAddRootCall(tx: SafeTx, expected: { migration: Address; root: Hex; checkpointBlock: bigint; safeNonce: bigint }): void {
+/** HH6: no leaf may rise above the address's snapshot balance or its amount in any earlier root of the same migration. */
+export function checkNoQuotaRises(c: Checkpoint, snapshotHolders: ReadonlyArray<{ address: Address; balance: bigint }>, previous: readonly Checkpoint[]): void {
+  const snap = new Map(snapshotHolders.map((h) => [getAddress(h.address), h.balance] as const));
+  for (const a of c.accounts) {
+    const s = snap.get(getAddress(a.address));
+    if (s !== undefined && a.amount > s) bad("QUOTA_RISES", `${a.address}'s leaf ${a.amount} is above its snapshot balance ${s}`);
+  }
+  for (const p of previous) {
+    const by = new Map(p.accounts.map((x) => [getAddress(x.address), x.amount] as const));
+    for (const a of c.accounts) {
+      const before = by.get(getAddress(a.address));
+      if (before === undefined) bad("QUOTA_RISES", `earlier root ${p.rootIndex} has no leaf for ${a.address}`);
+      if (a.amount > before!) bad("QUOTA_RISES", `${a.address}'s leaf ${a.amount} is above its amount ${before} in root ${p.rootIndex}`);
+    }
+  }
+}
+
+// ---- the Safe's addEligibilityRoot
+
+export function addEligibilityRootData(root: Hex, checkpointBlock: bigint, lateTotal: bigint): Hex {
+  return encodeFunctionData({ abi: ELIGIBILITY_ABI, functionName: "addEligibilityRoot", args: [root, checkpointBlock, lateTotal] });
+}
+
+/** The proposed Safe transaction must be exactly addEligibilityRoot(root, checkpointBlock, lateTotal) on the migration, a plain CALL, safeTxGas 0. */
+export function checkAddRootCall(tx: SafeTx, expected: { migration: Address; root: Hex; checkpointBlock: bigint; lateTotal: bigint; safeNonce: bigint }): void {
   if (getAddress(tx.to) !== getAddress(expected.migration)) bad("NOT_THE_MIGRATION", `the transaction calls ${tx.to}, and the migration is ${expected.migration}`);
   if (tx.operation !== 0) bad("DELEGATECALL", `operation ${tx.operation}: only a CALL (0) runs addEligibilityRoot as the Safe`);
   if (tx.value !== 0n) bad("NONZERO_VALUE", `value ${tx.value}: on Arc native value is USDC, and addEligibilityRoot takes none`);
@@ -249,15 +293,16 @@ export function checkAddRootCall(tx: SafeTx, expected: { migration: Address; roo
   if (refund) bad("REFUND_FIELDS", refund);
   if (tx.safeTxGas !== 0n) bad("SAFE_TX_GAS", `safeTxGas ${tx.safeTxGas}: addEligibilityRoot is signed with safeTxGas 0, so a failed call reverts whole and the nonce isn't used`);
   if (tx.nonce !== null && tx.nonce !== expected.safeNonce) bad("STALE_NONCE", `the file's nonce is ${tx.nonce}, and the Safe's is ${expected.safeNonce}`);
-  let args: readonly [Hex, bigint];
+  let args: readonly [Hex, bigint, bigint];
   try {
     const decoded = decodeFunctionData({ abi: ELIGIBILITY_ABI, data: tx.data });
     if (decoded.functionName !== "addEligibilityRoot") throw new Error("not addEligibilityRoot");
-    args = decoded.args as readonly [Hex, bigint];
+    args = decoded.args as readonly [Hex, bigint, bigint];
   } catch {
-    return bad("NOT_ADD_ELIGIBILITY_ROOT", "the calldata isn't addEligibilityRoot(bytes32,uint64)");
+    return bad("NOT_ADD_ELIGIBILITY_ROOT", "the calldata isn't addEligibilityRoot(bytes32,uint64,uint256)");
   }
   if (BigInt(args[0]) !== BigInt(expected.root)) bad("CALLDATA_ROOT", `the calldata uploads root ${args[0]}, and the checkpoint's rebuilt root is ${expected.root}`);
   if (args[1] !== expected.checkpointBlock) bad("CALLDATA_BLOCK", `the calldata says checkpoint block ${args[1]}, and the checkpoint is at ${expected.checkpointBlock}`);
-  if (tx.data.toLowerCase() !== addEligibilityRootData(expected.root, expected.checkpointBlock).toLowerCase()) bad("NON_CANONICAL_CALLDATA", "the calldata decodes to the right values but isn't their canonical encoding, so the bytes signed aren't the bytes checked");
+  if (args[2] !== expected.lateTotal) bad("CALLDATA_LATE_TOTAL", `the calldata states lateTotal ${args[2]}, and recomputed from the checkpoint's leaves and the migration's deposits it is ${expected.lateTotal}. The reserve is sized from it: a lower one shorts late claimers, a higher one dilutes everyone`);
+  if (tx.data.toLowerCase() !== addEligibilityRootData(expected.root, expected.checkpointBlock, expected.lateTotal).toLowerCase()) bad("NON_CANONICAL_CALLDATA", "the calldata decodes to the right values but isn't their canonical encoding, so the bytes signed aren't the bytes checked");
 }

@@ -172,33 +172,42 @@ export async function startKit(a: { upstream: string; block: bigint; deployWith:
 
   let launchCount = 0;
   /**
-   * Steps 5-9 as the Safe runs them: withdraw, sell, the eligibility checkpoint at the sale's block (HH3, step 6a; `checkpoint: false`
-   * leaves it out, for the page's "before any root" state), the fee (HH2: feeBps, none at 0), launch on the live Portal with all the
-   * rest as the dev buy, deposit. `beforeSale` runs before the Safe's sale (a holder dumping); `afterSale` after it (buying back).
+   * Steps 5-9 as the Safe runs them: withdraw (the window's start, HH6), `beforeSale` (a holder dumping inside the window), the sale,
+   * `afterSale` (buying back), the eligibility checkpoint by HH6's rule with its lateTotal (HH5, step 6a), the fee (HH2: none at 0), launch
+   * on the live Portal with all the rest as the dev buy, then depositNewToken at rate floor(C * 1e18 / (D + L)). HH5: depositNewToken refuses
+   * without a root, so there is always one. `lateTotal` states L by hand (a Safe understating it, for the page's reserve-short state).
    */
-  const toClaiming = async (migration: Address, feeBps: bigint, o: { snap?: string; checkpoint?: boolean; beforeSale?: () => Promise<void>; afterSale?: () => Promise<void> } = {}) => {
+  const toClaiming = async (migration: Address, feeBps: bigint, o: { snap: string; lateTotal?: (entries: ReadonlyArray<{ address: Address; amount: bigint }>, computed: bigint) => bigint; beforeSale?: () => Promise<void>; afterSale?: () => Promise<void> }) => {
+    const accounts = (JSON.parse(o.snap).holders as Array<{ address: Address; balance: string }>).map((h) => ({ address: getAddress(h.address), snap: BigInt(h.balance) }));
+    const kairoAt = (who: Address, blockNumber: bigint) => client.readContract({ address: KAIRO, abi: ERC20, functionName: "balanceOf", args: [who], blockNumber }) as Promise<bigint>;
+    const w = await safeExec(migration, mcall("withdrawDeposits", [SAFE]), "withdrawDeposits");
+    const windowStart = w.blockNumber;
     if (o.beforeSale) await o.beforeSale();
-    await safeExec(migration, mcall("withdrawDeposits", [SAFE]), "withdrawDeposits");
     const amount = (await client.readContract({ address: migration, abi: M, functionName: "withdrawnAmount" })) as bigint;
     const usdcBefore = await bal(USDC, SAFE);
     await safeExec(KAIRO, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [ROUTER, amount] }), "approve router");
-    await safeExec(ROUTER, encodeFunctionData({ abi: ROUTER_ABI, functionName: "exactInputSingle", args: [{ tokenIn: KAIRO, tokenOut: USDC, fee: 10000, recipient: SAFE, amountIn: amount, amountOutMinimum: 1n, sqrtPriceLimitX96: 0n }] }), "sale");
+    const sale = await safeExec(ROUTER, encodeFunctionData({ abi: ROUTER_ABI, functionName: "exactInputSingle", args: [{ tokenIn: KAIRO, tokenOut: USDC, fee: 10000, recipient: SAFE, amountIn: amount, amountOutMinimum: 1n, sqrtPriceLimitX96: 0n }] }), "sale");
     const proceeds = (await bal(USDC, SAFE)) - usdcBefore;
-    // HH3: the checkpoint, state at the end of the sale's block: every snapshot address's KAIRO plus what it had deposited.
-    let checkpoint: string | null = null;
-    if (o.checkpoint !== false && o.snap) {
-      const saleBlock = await client.getBlock();
-      const entries = await Promise.all(
-        (JSON.parse(o.snap).holders as Array<{ address: Address }>).map(async (h) => {
-          const [held, dep, late] = await Promise.all([client.readContract({ address: KAIRO, abi: ERC20, functionName: "balanceOf", args: [h.address], blockNumber: saleBlock.number }), client.readContract({ address: migration, abi: M, functionName: "deposited", args: [h.address], blockNumber: saleBlock.number }), client.readContract({ address: migration, abi: M, functionName: "lateDeposited", args: [h.address], blockNumber: saleBlock.number })]);
-          return { address: h.address, amount: (held as bigint) + (dep as bigint) + (late as bigint) };
-        }),
-      );
-      const c = checkpointFile({ chainId: 5042, token: KAIRO, migration, rootIndex: 0, checkpointBlock: saleBlock.number, checkpointBlockHash: saleBlock.hash!, snapshotRoot: rootOf(o.snap), snapshotBlock: FORK_BLOCK, entries });
-      await safeExec(migration, mcall("addEligibilityRoot", [c.root, saleBlock.number]), "addEligibilityRoot");
-      checkpoint = c.text;
-    }
     if (o.afterSale) await o.afterSale();
+    // HH6: each address's lowest wallet KAIRO from the window start up to the sale. Every transaction here is its own block and this kit
+    // knows every transfer in the window, so the lowest is the lower of the end of the block before the window and the end of the block
+    // before the sale. Plus what it deposited, capped at its snapshot balance. HH5: lateTotal = sum of max(0, amount - deposited).
+    const saleBlock = await client.getBlock({ blockNumber: sale.blockNumber });
+    let late = 0n;
+    const entries = await Promise.all(
+      accounts.map(async (h) => {
+        const [atStart, beforeSale, dep, lateDep] = await Promise.all([kairoAt(h.address, windowStart - 1n), kairoAt(h.address, sale.blockNumber - 1n), client.readContract({ address: migration, abi: M, functionName: "deposited", args: [h.address], blockNumber: sale.blockNumber }), client.readContract({ address: migration, abi: M, functionName: "lateDeposited", args: [h.address], blockNumber: sale.blockNumber })]);
+        const used = (dep as bigint) + (lateDep as bigint);
+        let a = (atStart < beforeSale ? atStart : beforeSale) + used;
+        if (a > h.snap) a = h.snap;
+        late += a - used;
+        return { address: h.address, amount: a };
+      }),
+    );
+    const lateTotal = o.lateTotal ? o.lateTotal(entries, late) : late;
+    const c = checkpointFile({ chainId: 5042, token: KAIRO, migration, rootIndex: 0, checkpointBlock: sale.blockNumber, checkpointBlockHash: saleBlock.hash!, snapshotRoot: rootOf(o.snap), snapshotBlock: FORK_BLOCK, windowStart, saleTx: sale.transactionHash, saleFirstLogIndex: Math.min(...sale.logs.map((l) => l.logIndex)), entries });
+    await safeExec(migration, mcall("addEligibilityRoot", [c.root, sale.blockNumber, lateTotal]), "addEligibilityRoot");
+    const checkpoint = c.text;
     const net = launchSpendOf(proceeds, feeBps);
     const fee = proceeds - net;
     if (fee > 0n) await safeExec(USDC, encodeFunctionData({ abi: ERC20, functionName: "transfer", args: [FEE_WALLET, fee] }), "fee");
@@ -222,12 +231,22 @@ export async function startKit(a: { upstream: string; block: bigint; deployWith:
     await safeExec(PORTAL, encodeFunctionData({ abi: PORTAL_ABI, functionName: "launch", args: [p as never] }), "launch");
     const held = (await bal(token, SAFE)) - newBefore;
     const totalDeposited = (await client.readContract({ address: migration, abi: M, functionName: "totalDeposited" })) as bigint;
-    const rate = (held * 10n ** 18n) / totalDeposited;
+    const rate = (held * 10n ** 18n) / (totalDeposited + lateTotal);
     await safeExec(token, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [migration, held] }), "approve migration");
     await safeExec(migration, mcall("depositNewToken", [token, held, rate]), "depositNewToken");
-    console.log(`  ${migration}: sold ${amount} KAIRO for ${proceeds} raw USDC, fee ${fee}, ${checkpoint ? "checkpoint uploaded" : "NO checkpoint"}, launched ${symbol} ${token}, deposited ${held} at rateWad ${rate}`);
-    checkpoints.set(migration, checkpoint === null ? [] : [checkpoint]);
+    console.log(`  ${migration}: sold ${amount} KAIRO for ${proceeds} raw USDC, fee ${fee}, checkpoint uploaded with lateTotal ${lateTotal}, launched ${symbol} ${token}, deposited ${held} at rateWad ${rate}`);
+    checkpoints.set(migration, [checkpoint]);
     return token;
+  };
+
+  /** HH5: a late claim of `amount` by `h` with its snapshot proof and every checkpoint's proof, as the page sends it. */
+  const lateClaimAs = async (migration: Address, snap: string, h: Holder, amount: bigint) => {
+    const eligibility = (checkpoints.get(migration) ?? []).map((t) => {
+      const e = (JSON.parse(t).accounts as Array<{ address: Address; amount: string; proof: Hex[] }>).find((x) => getAddress(x.address) === h.address)!;
+      return { amount: BigInt(e.amount), proof: e.proof };
+    });
+    await tx(h.address, KAIRO, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [migration, amount] }), "approve");
+    await tx(h.address, migration, mcall("lateDepositAndClaim", [amount, h.balance, proofOf(snap, h.address), eligibility]), "lateDepositAndClaim");
   };
 
   const scenarios: Scenario[] = [];
@@ -238,5 +257,5 @@ export async function startKit(a: { upstream: string; block: bigint; deployWith:
     console.log(`scenario ${name}: ${d.migration} ${scenarios.at(-1)!.phase}`);
   };
 
-  return { rpcUrl, client: client as PublicClient, raw, tx, safeExec, mcall, warp, deploy, open, depositAs, toClaiming, add, scenarios, snapshot, holders, H: { H1, H2, H3, H4 }, forkBlock: FORK_BLOCK };
+  return { rpcUrl, client: client as PublicClient, raw, tx, safeExec, mcall, warp, deploy, open, depositAs, toClaiming, lateClaimAs, add, scenarios, snapshot, holders, H: { H1, H2, H3, H4 }, forkBlock: FORK_BLOCK };
 }
