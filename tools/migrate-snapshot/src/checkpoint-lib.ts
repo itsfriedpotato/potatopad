@@ -1,5 +1,6 @@
 /**
- * HH3 (owner ruling 2026-11-20): the pure half of the checkpoint command. Reads a snapshot folder back, and builds an eligibility
+ * HH3 (owner ruling 2026-11-20): the pure half of the checkpoint command. HH6 (same day): the leaf is the window credit plus deposits,
+ * capped at the snapshot amount and every earlier root, and the manifest carries lateTotal (HH5's L). Reads a snapshot folder back, and builds an eligibility
  * tree whose leaves match ArgusMigration._lateLimit byte for byte:
  *
  *   leaf = keccak256(bytes.concat(keccak256(abi.encode(ELIGIBILITY_TAG, rootIndex, account, amount))))
@@ -177,10 +178,16 @@ export interface CheckpointInput {
   configFingerprint: Hex | null;
   /** snapshot.csv's addresses, in its order. Every one gets a leaf, a zero one too. */
   accounts: readonly Address[];
-  /** The included credit at the checkpoint block (wallet plus credited LP), by the snapshot's rules. Absent is 0. */
+  /** HH6: the window credit (lowest wallet balance plus lowest credited LP, window.ts windowCredit), by the snapshot's rules. Absent is 0. */
   credited: ReadonlyMap<Address, bigint>;
   /** deposited(a) + lateDeposited(a) at the checkpoint block, per account. Every account must have an entry. */
   deposits: ReadonlyMap<Address, { deposited: bigint; lateDeposited: bigint }>;
+  /** HH6: snapshot.csv's amount per account. No leaf may exceed it. */
+  snapshotAmounts: ReadonlyMap<Address, bigint>;
+  /** HH6: every earlier eligibility root of this migration, index 0 first, as account -> amount. No leaf may exceed any of them. */
+  previous: ReadonlyArray<ReadonlyMap<Address, bigint>>;
+  /** HH6: where the window started and the sale transaction it stopped at. */
+  window: { windowStart: bigint; saleTx: Hex; saleFirstLogIndex: number };
 }
 
 export interface Checkpoint {
@@ -190,6 +197,11 @@ export interface Checkpoint {
   totalAmount: bigint;
   /** Addresses the checkpoint run credits that aren't in snapshot.csv: they can't late-claim, so they get no leaf. */
   ignored: number;
+  /** HH5: L, the sum over accounts of max(0, amount - deposited - lateDeposited). addEligibilityRoot commits it on chain. */
+  lateTotal: bigint;
+  /** HH6: leaves lowered to the snapshot amount, and to an earlier root's amount. */
+  cappedBySnapshot: number;
+  cappedByPrevious: number;
   files: { "checkpoint.csv": string; "root.txt": string; "proofs.json": string; "manifest.json": string };
 }
 
@@ -199,11 +211,40 @@ export function buildCheckpoint(c: CheckpointInput): Checkpoint {
   if (c.accounts.length === 0) throw new FolderError("snapshot.csv has no accounts: refusing to build an empty tree");
   const inSnapshot = new Set(c.accounts);
   if (inSnapshot.size !== c.accounts.length) throw new FolderError("snapshot.csv names an address twice");
+  if (c.window.windowStart > c.checkpointBlock) throw new FolderError(`the window starts at block ${c.window.windowStart}, after the checkpoint block ${c.checkpointBlock}`);
+  for (const [i, prev] of c.previous.entries()) for (const a of prev.keys()) if (!inSnapshot.has(a)) throw new FolderError(`earlier root ${i} has a leaf for ${a}, which isn't in snapshot.csv: it isn't this migration's`);
+  // HH6: amount = min(window credit + deposits, snapshot amount, every earlier root's amount). The contract holds a late claim to the same
+  // minimum anyway; writing it into the leaf keeps lateTotal exact (an uncapped leaf would overstate the reserve).
+  let cappedBySnapshot = 0;
+  let cappedByPrevious = 0;
+  let lateTotal = 0n;
   const amounts: Array<[Address, bigint]> = c.accounts.map((a) => {
     const d = c.deposits.get(a);
     if (!d) throw new FolderError(`no deposited/lateDeposited read for ${a}`);
-    return [a, (c.credited.get(a) ?? 0n) + d.deposited + d.lateDeposited];
+    const snap = c.snapshotAmounts.get(a);
+    if (snap === undefined) throw new FolderError(`no snapshot amount for ${a}`);
+    let v = (c.credited.get(a) ?? 0n) + d.deposited + d.lateDeposited;
+    if (v > snap) {
+      v = snap;
+      cappedBySnapshot++;
+    }
+    for (const prev of c.previous) {
+      const p = prev.get(a);
+      if (p === undefined) throw new FolderError(`an earlier root has no leaf for ${a}: every snapshot account has one`);
+      if (v > p) {
+        v = p;
+        cappedByPrevious++;
+      }
+    }
+    const used = d.deposited + d.lateDeposited;
+    if (v > used) lateTotal += v - used;
+    return [a, v];
   });
+  // The refusal the ruling asks for, held after the cap: it can only fire on a bug above.
+  for (const [a, v] of amounts) {
+    if (v > c.snapshotAmounts.get(a)!) throw new FolderError(`QUOTA_RISES: ${a}'s amount ${v} is above its snapshot amount`);
+    for (const [i, prev] of c.previous.entries()) if (v > prev.get(a)!) throw new FolderError(`QUOTA_RISES: ${a}'s amount ${v} is above its amount in root ${i}`);
+  }
   const ignored = [...c.credited.entries()].filter(([a, v]) => v > 0n && !inSnapshot.has(a)).length;
   const values = amounts.map(([a, v]) => [ELIGIBILITY_TAG, c.rootIndex.toString(), a, v.toString()]);
   const tree = StandardMerkleTree.of(values, [...ELIGIBILITY_LEAF_TYPES]);
@@ -221,6 +262,9 @@ export function buildCheckpoint(c: CheckpointInput): Checkpoint {
     checkpointBlockHash: c.checkpointBlockHash,
     snapshotRoot: c.snapshotRoot,
     snapshotBlock: c.snapshotBlock.toString(),
+    windowStart: c.window.windowStart.toString(),
+    saleTx: c.window.saleTx,
+    saleFirstLogIndex: c.window.saleFirstLogIndex,
     eligibilityTag: ELIGIBILITY_TAG,
     root,
   };
@@ -230,11 +274,14 @@ export function buildCheckpoint(c: CheckpointInput): Checkpoint {
     zeroCount,
     totalAmount,
     ignored,
+    lateTotal,
+    cappedBySnapshot,
+    cappedByPrevious,
     files: {
       "checkpoint.csv": ["address,amount", ...amounts.map(([a, v]) => `${a},${v}`)].join("\n") + "\n",
       "root.txt": `${root}\n`,
       "proofs.json": json({ ...head, accounts: amounts.map(([a, v]) => ({ address: a, amount: v.toString(), proof: proofs.get(a)! })) }),
-      "manifest.json": json({ ...head, accountCount: amounts.length, zeroCount, totalAmount: totalAmount.toString(), ...(c.configFingerprint === null ? {} : { snapshotConfigFingerprint: c.configFingerprint }) }),
+      "manifest.json": json({ ...head, accountCount: amounts.length, zeroCount, totalAmount: totalAmount.toString(), lateTotal: lateTotal.toString(), previousRoots: c.previous.length, cappedBySnapshot, cappedByPrevious, ...(c.configFingerprint === null ? {} : { snapshotConfigFingerprint: c.configFingerprint }) }),
     },
   };
 }
@@ -243,4 +290,29 @@ export function buildCheckpoint(c: CheckpointInput): Checkpoint {
 export function parityFixture(cp: Checkpoint, rootIndex: bigint): string {
   const proofs = JSON.parse(cp.files["proofs.json"]) as { accounts: Array<{ address: Address; amount: string; proof: Hex[] }> };
   return json({ holderCount: proofs.accounts.length, eligibilityTag: ELIGIBILITY_TAG, rootIndex: Number(rootIndex), root: cp.root, holders: proofs.accounts });
+}
+
+/** HH6: an earlier checkpoint folder's proofs.json, read back: its root, index, migration and every leaf, held to its own root. */
+export function parsePreviousCheckpoint(text: string): { root: Hex; rootIndex: number; migration: Address; saleTx: Hex | null; amounts: Map<Address, bigint> } {
+  let p: unknown;
+  try {
+    p = JSON.parse(text);
+  } catch {
+    throw new FolderError("an earlier checkpoint's proofs.json isn't JSON");
+  }
+  need(isObject(p) && Array.isArray((p as Record<string, unknown>).accounts), "an earlier checkpoint's proofs.json has no accounts");
+  const o = p as Record<string, unknown>;
+  need(typeof o.rootIndex === "number" && Number.isSafeInteger(o.rootIndex), "an earlier checkpoint's rootIndex must be a whole number");
+  const migration = address("an earlier checkpoint's migration", o.migration);
+  const amounts = new Map<Address, bigint>();
+  for (const [i, e] of (o.accounts as unknown[]).entries()) {
+    need(isObject(e), `an earlier checkpoint's accounts[${i}] isn't an object`);
+    const a = address(`an earlier checkpoint's accounts[${i}].address`, (e as Record<string, unknown>).address);
+    need(!amounts.has(a), `an earlier checkpoint names ${a} twice`);
+    amounts.set(a, digits(`an earlier checkpoint's accounts[${i}].amount`, (e as Record<string, unknown>).amount));
+  }
+  const tree = StandardMerkleTree.of([...amounts.entries()].map(([a, v]) => [ELIGIBILITY_TAG, String(o.rootIndex), a, v.toString()]), [...ELIGIBILITY_LEAF_TYPES]);
+  need(tree.root === o.root, `an earlier checkpoint's leaves have root ${tree.root}, and its proofs.json says ${String(o.root)}`);
+  const saleTx = typeof o.saleTx === "string" && /^0x[0-9a-f]{64}$/i.test(o.saleTx) ? (o.saleTx.toLowerCase() as Hex) : null;
+  return { root: tree.root as Hex, rootIndex: o.rootIndex as number, migration, saleTx, amounts };
 }

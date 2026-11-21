@@ -30,6 +30,9 @@ const input = (o: Partial<CheckpointInput> & Pick<CheckpointInput, "accounts" | 
   snapshotBlock: 90n,
   configFingerprint: null,
   deposits: noDeposits(o.accounts),
+  snapshotAmounts: new Map(o.accounts.map((a) => [a, 10n ** 30n])),
+  previous: [],
+  window: { windowStart: 120n, saleTx: keccak256(toHex("sale")), saleFirstLogIndex: 0 },
   ...o,
 });
 
@@ -47,7 +50,7 @@ test("HH3: same inputs twice give byte-identical files", () => {
   assert.equal(csv[0], "address,amount");
   assert.equal(csv.length, 25);
   const m = JSON.parse(one.files["manifest.json"]);
-  assert.deepEqual(Object.keys(m), ["chainId", "token", "migration", "rootIndex", "checkpointBlock", "checkpointBlockHash", "snapshotRoot", "snapshotBlock", "eligibilityTag", "root", "accountCount", "zeroCount", "totalAmount"]);
+  assert.deepEqual(Object.keys(m), ["chainId", "token", "migration", "rootIndex", "checkpointBlock", "checkpointBlockHash", "snapshotRoot", "snapshotBlock", "windowStart", "saleTx", "saleFirstLogIndex", "eligibilityTag", "root", "accountCount", "zeroCount", "totalAmount", "lateTotal", "previousRoots", "cappedBySnapshot", "cappedByPrevious"]);
   assert.equal(one.files["root.txt"], `${one.root}\n`);
 });
 
@@ -169,7 +172,7 @@ test("parity: the committed forge fixture is what scripts/eligibility-fixture.ts
 
 test("HH3: a checkpoint before the snapshot block is refused", () => {
   assert.throws(() => buildCheckpoint(input({ accounts: [A], credited: new Map(), checkpointBlock: 89n })), (e: unknown) => e instanceof FolderError && /before the snapshot block/.test(String(e)));
-  assert.equal(buildCheckpoint(input({ accounts: [A], credited: new Map(), checkpointBlock: 90n })).amounts.length, 1, "the snapshot block itself is allowed");
+  assert.equal(buildCheckpoint(input({ accounts: [A], credited: new Map(), checkpointBlock: 90n, window: { windowStart: 90n, saleTx: keccak256(toHex("sale")), saleFirstLogIndex: 0 } })).amounts.length, 1, "the snapshot block itself is allowed");
 });
 
 // ---- the snapshot folder, read back

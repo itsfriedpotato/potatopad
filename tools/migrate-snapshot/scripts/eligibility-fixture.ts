@@ -76,6 +76,10 @@ export function syntheticCheckpoint(): Checkpoint {
     accounts,
     credited,
     deposits,
+    // HH6: each account's snapshot amount is what it was minted; nothing here rises above it, so no leaf is capped.
+    snapshotAmounts: new Map(accounts.map((a, i) => [a, BigInt(i + 1) * 1_000n * E + BigInt(i)])),
+    previous: [],
+    window: { windowStart: 120n, saleTx: keccak256(toHex("synthetic sale")), saleFirstLogIndex: 3 },
   });
 }
 
