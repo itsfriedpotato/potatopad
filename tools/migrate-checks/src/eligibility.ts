@@ -319,12 +319,13 @@ const addrTopic = (t: Hex | undefined) => (t === undefined ? null : getAddress(`
  * or before whose block they already were (the sell-floor fallback: the migration was Withdrawn at the end of the block before). Returns
  * why it isn't the sale, or null.
  */
-export function saleProblem(r: { status: string; logs: ReadonlyArray<{ address: Address; topics: readonly Hex[] }> }, c: { migration: Address; owner: Address; sourcePool: Address; oldToken: Address; phaseBeforeSaleBlock: number }): string | null {
+export function saleProblem(r: { status: string; logs: ReadonlyArray<{ address: Address; topics: readonly Hex[] }> }, c: { migration: Address; owner: Address; sourcePool: Address; oldToken: Address; phaseBeforeSaleBlock: number; withdrawnEarlierInBlock?: boolean }): string | null {
   if (r.status !== "success") return "it reverted";
   const sold = r.logs.some((l) => getAddress(l.address) === getAddress(c.oldToken) && l.topics[0] === TRANSFER_TOPIC && l.topics.length === 3 && addrTopic(l.topics[1]) === getAddress(c.owner) && addrTopic(l.topics[2]) === getAddress(c.sourcePool));
   if (!sold) return `it moves no ${c.oldToken} from the migration's owner ${c.owner} to its sourcePool ${c.sourcePool}`;
   const withdrewHere = r.logs.some((l) => getAddress(l.address) === getAddress(c.migration) && l.topics[0] === DEPOSITS_WITHDRAWN_TOPIC);
-  const withdrawnBefore = c.phaseBeforeSaleBlock === 2;
+  // Tools audit round 2, L-1: or in an earlier transaction of the sale's own block (a DepositsWithdrawn log before the sale's first log).
+  const withdrawnBefore = c.phaseBeforeSaleBlock === 2 || c.withdrawnEarlierInBlock === true;
   if (!withdrewHere && !withdrawnBefore) return `the migration's deposits weren't withdrawn in it or before its block (phase ${c.phaseBeforeSaleBlock} at the end of the block before)`;
   return null;
 }

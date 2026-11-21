@@ -201,4 +201,7 @@ test("tools audit round 1, M-1: the sell-floor fallback's sale (withdrawn alone,
   assert.match(saleProblem({ status: "success", logs: [transfer(a(0xbad), POOL)] }, facts(2)) ?? "", /moves no/);
   assert.match(saleProblem({ status: "reverted", logs: [transfer(SAFE, POOL)] }, facts(2)) ?? "", /reverted/);
   assert.match(saleProblem(fallback, facts(1)) ?? "", /weren't withdrawn/);
+  // Tools audit round 2, L-1: withdrawn alone in an earlier transaction of the sale's own block (the phase was still Open at the end of
+  // the block before) is the fallback too.
+  assert.equal(saleProblem(fallback, { ...facts(1), withdrawnEarlierInBlock: true }), null);
 });

@@ -10,8 +10,8 @@
  * chain: the migration is the pinned code from the pinned creation (as every tool checks), Withdrawn or Claiming before burnAt, its old
  * token, snapshot root and block are the file's, the file's rootIndex is the migration's eligibilityRootCount(), and the checkpoint
  * block's hash is the chain's. Every snapshot address has a leaf (zero allowed), and every amount is at least what the address had
- * deposited at that block. HH6: every checkpoint is built at the Safe's sale (--sale-tx, the bundled withdrawDeposits that emitted
- * DepositsWithdrawn): the file's saleTx, its first log index and its block must be the receipt's. No leaf is above its snapshot balance
+ * deposited at that block. HH6: every checkpoint is built at the Safe's sale (--sale-tx: the owner's KAIRO to sourcePool, with the
+ * deposits withdrawn in it or before it, src/eligibility.ts saleProblem): the file's saleTx, its first log index and its block must be the receipt's. No leaf is above its snapshot balance
  * or its amount in any earlier root (--previous, one per existing root, each the root the chain holds) (QUOTA_RISES).
  *
  * HH5: the transaction carries lateTotal, recomputed here from the leaves and the migration's deposits at the checkpoint block (the sum of
@@ -31,7 +31,7 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { createPublicClient, decodeEventLog, getAddress, http, isAddress, parseAbi, type Address, type Hex, type PublicClient } from "viem";
+import { createPublicClient, decodeEventLog, getAddress, http, isAddress, parseAbi, parseAbiItem, type Address, type Hex, type PublicClient } from "viem";
 import { addEligibilityRootData, saleProblem, checkAddRootCall, checkCheckpointAgainstChain, checkCheckpointCoversSnapshot, checkNoQuotaRises, ELIGIBILITY_ABI, EligibilityRefused, lateLimitOf, lateTotalOf, parseCheckpoint, type Checkpoint } from "./eligibility.js";
 import { execThroughSafe, ForkFailed, startFork, stopFork } from "./fork-sim.js";
 import { safeMessage, withRetry } from "./lib.js";
@@ -92,7 +92,7 @@ async function main(): Promise<number> {
   if ((values.json !== undefined) === (values["verify-tx"] !== undefined)) throw new Error("exactly one of --json and --verify-tx is required");
   for (const name of ["migration", "safe", "portal"] as const) if (!values[name] || !isAddress(values[name]!, { strict: true })) throw new Error(`--${name} must be an address, with a valid checksum if it's mixed case`);
   if (!values["migration-deploy-tx"] || !/^0x[0-9a-fA-F]{64}$/.test(values["migration-deploy-tx"])) throw new Error("--migration-deploy-tx must be the migration's deployment transaction hash, recorded at runbook step 3");
-  if (!values["sale-tx"] || !/^0x[0-9a-fA-F]{64}$/.test(values["sale-tx"])) throw new Error("--sale-tx must be the Safe's sale transaction hash (the bundled withdrawDeposits): HH6 builds every checkpoint at it");
+  if (!values["sale-tx"] || !/^0x[0-9a-fA-F]{64}$/.test(values["sale-tx"])) throw new Error("--sale-tx must be the Safe's sale transaction hash (bundle-sell's batch, or sell-floor's sale when the migration was withdrawn first): HH6 builds every checkpoint at it");
   if (!values.checkpoint) throw new Error("--checkpoint must be the folder `npm run checkpoint` wrote in tools/migrate-snapshot");
   if (!values.snapshot) throw new Error("--snapshot must be the snapshot's proofs.json (the one open-check checked at step 3)");
   if (values.block !== undefined && !/^\d+$/.test(values.block)) throw new Error("--block must be digits only");
@@ -140,7 +140,10 @@ async function main(): Promise<number> {
     withRetry(() => client.readContract({ address: migration, abi: SALE_VIEWS, functionName: "sourcePool", blockNumber: sale.blockNumber })),
     withRetry(() => client.readContract({ address: migration, abi: SALE_VIEWS, functionName: "phase", blockNumber: sale.blockNumber - 1n })),
   ]);
-  const notSale = saleProblem({ status: sale.status, logs: sale.logs.map((l) => ({ address: getAddress(l.address), topics: l.topics as Hex[] })) }, { migration, owner: getAddress(saleOwner), sourcePool: getAddress(saleSourcePool), oldToken: getAddress(oldToken), phaseBeforeSaleBlock: Number(phaseBefore) });
+  const saleFirst = Math.min(...sale.logs.map((l) => l.logIndex));
+  const earlier = await withRetry(() => client.getLogs({ address: migration, event: parseAbiItem("event DepositsWithdrawn(address indexed to, uint256 amount)"), fromBlock: sale.blockNumber, toBlock: sale.blockNumber }));
+  const withdrawnEarlierInBlock = earlier.some((l) => l.logIndex !== null && l.logIndex < saleFirst);
+  const notSale = saleProblem({ status: sale.status, logs: sale.logs.map((l) => ({ address: getAddress(l.address), topics: l.topics as Hex[] })) }, { migration, owner: getAddress(saleOwner), sourcePool: getAddress(saleSourcePool), oldToken: getAddress(oldToken), phaseBeforeSaleBlock: Number(phaseBefore), withdrawnEarlierInBlock });
   if (notSale) throw new EligibilityRefused("CHECKPOINT_BLOCK", `--sale-tx ${values["sale-tx"]} isn't the Safe's sale: ${notSale}`);
   if (sale.blockNumber !== checkpoint.checkpointBlock) throw new EligibilityRefused("CHECKPOINT_BLOCK", `the checkpoint must be at the sale's block ${sale.blockNumber}, and the file is at ${checkpoint.checkpointBlock}`);
   const firstLog = Math.min(...sale.logs.map((l) => l.logIndex));
@@ -186,7 +189,7 @@ async function main(): Promise<number> {
   console.log(`  4. Every leaf is at least the address's deposits (deposited + lateDeposited) at that block, all ${checkpoint.accounts.length} read.`);
   console.log(`  5. lateTotal ${lateTotal} raw (HH5's L: the sum of max(0, leaf - deposits)), recomputed here and equal to the folder's manifest.${latestLate !== null ? ` The latest root's is ${latestLate}.` : ""} depositNewToken sizes the late reserve from the latest root's.`);
   console.log(`  6. No leaf is above its snapshot balance${previous.length > 0 ? ` or its amount in the ${previous.length} earlier root${previous.length === 1 ? "" : "s"}` : ""} (HH6: no quota rises).`);
-  console.log(`  7. The amounts are the checkpoint tool's. A second person re-runs it at the same sale and compares the root before anyone signs.`);
+  console.log(`  7. NOT VERIFIED HERE: the leaf amounts themselves. This checks the file is whole, covers the snapshot, never rises and states its own L; only a second person's re-run of the checkpoint tool at the same sale, with the same root, checks the amounts. Do that before anyone signs.`);
   console.log(`  8. The caller is the Safe ${safe}: a CALL to ${migration}, no value, no refund, safeTxGas 0, at Safe nonce ${safeNonce}.`);
 
   if (values.json !== undefined) {

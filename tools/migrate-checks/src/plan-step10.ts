@@ -328,14 +328,15 @@ async function main(): Promise<number> {
   const sale = await readSale(client, { hash: saleTx, head: blockNumber, migration, owner, launch, launchIndex, ackShort, ackSold, feeBps: fee.feeBps, statedOut });
   // HH3 (runbook step 6a): the balance checkpoint is uploaded before depositNewToken opens claims, and the first one is at the sale's
   // block. Without it every late claim refuses (NoEligibilityRoot) until one is uploaded; at another block it isn't the runbook's cap.
-  // Read at the head, not --block: what matters is that the root exists when depositNewToken executes, and roots are append-only.
-  const [rootCount, saleReceipt] = await Promise.all([withRetry(() => client.readContract({ address: migration, abi: ELIGIBILITY_ABI, functionName: "eligibilityRootCount" })), withRetry(() => client.getTransactionReceipt({ hash: saleTx }))]);
+  // Tools audit round 2, L-3: read at the plan's block, like D and the holdings, so the plan's L is the same block's (a root added after
+  // it makes the contract refuse the planned rate, RateMismatch: plan again). The root itself is on chain before the launch.
+  const [rootCount, saleReceipt] = await Promise.all([withRetry(() => client.readContract({ address: migration, abi: ELIGIBILITY_ABI, functionName: "eligibilityRootCount", blockNumber })), withRetry(() => client.getTransactionReceipt({ hash: saleTx }))]);
   if (rootCount === 0n) throw new PlanRefused(`NO_ELIGIBILITY_ROOT: the migration has no eligibility root. Runbook step 6a comes first: build the checkpoint at the sale's block ${saleReceipt.blockNumber} (tools/migrate-snapshot npm run checkpoint) and have the Safe call addEligibilityRoot (src/eligibility-root.ts), then plan step 9`);
-  const [, firstCheckpointBlock] = await withRetry(() => client.readContract({ address: migration, abi: ELIGIBILITY_ABI, functionName: "eligibilityRoots", args: [0n] }));
+  const [, firstCheckpointBlock] = await withRetry(() => client.readContract({ address: migration, abi: ELIGIBILITY_ABI, functionName: "eligibilityRoots", args: [0n], blockNumber }));
   if (firstCheckpointBlock !== saleReceipt.blockNumber) throw new PlanRefused(`CHECKPOINT_NOT_SALE_BLOCK: the first eligibility root is at block ${firstCheckpointBlock}, and the Safe's sale ${saleTx} is in block ${saleReceipt.blockNumber}. The runbook's checkpoint is the Safe's sale (HH3, HH6)`);
   // HH5: L is the latest root's lateTotal, read at the head for the same reason. If another root is added before depositNewToken executes,
   // the contract computes another rate and refuses this plan's (RateMismatch): plan again.
-  const [lateTotal, latestRoot] = await Promise.all([withRetry(() => client.readContract({ address: migration, abi: ELIGIBILITY_ABI, functionName: "latestLateTotal" })), withRetry(() => client.readContract({ address: migration, abi: ELIGIBILITY_ABI, functionName: "eligibilityRoots", args: [rootCount - 1n] }))]);
+  const [lateTotal, latestRoot] = await Promise.all([withRetry(() => client.readContract({ address: migration, abi: ELIGIBILITY_ABI, functionName: "latestLateTotal", blockNumber })), withRetry(() => client.readContract({ address: migration, abi: ELIGIBILITY_ABI, functionName: "eligibilityRoots", args: [rootCount - 1n], blockNumber }))]);
   if (latestRoot[1] !== saleReceipt.blockNumber) throw new PlanRefused(`CHECKPOINT_NOT_SALE_BLOCK: the latest eligibility root (index ${rootCount - 1n}) is at block ${latestRoot[1]}, and every HH6 checkpoint is built at the Safe's sale, block ${saleReceipt.blockNumber}`);
   const [ownerBalance, existing, decimals, symbol, supply] = await Promise.all([t<bigint>("balanceOf", [owner]), t<bigint>("balanceOf", [migration]), t<number>("decimals"), t<string>("symbol"), t<bigint>("totalSupply")]);
 

@@ -220,10 +220,8 @@ async function main(): Promise<void> {
     const full = new Map<Address, bigint>();
     applyTransfers(full, pre.logs);
     applyTransfers(full, saleBlockTransfers);
-    const inSnap = new Set(folder.accounts.map(([a]) => a));
     // Tools audit round 1, L-2: every snapshot account, not only those the returned logs mention, so a transaction whose logs the endpoint
     // dropped whole can't leave its sender's low too high. Through Multicall3 at the end of the sale's block.
-    void inSnap;
     const hit = folder.accounts.map(([a]) => a);
     const saleMc = createBatcher(multicall3Send(async (data) => (await client.call({ to: MULTICALL3, data, blockNumber: saleBlock })).data), MULTICALL_BATCH);
     const onChain = await Promise.all(hit.map((a) => withRetry(`balanceOf ${a} ${saleBlock}`, mcRead<bigint>(saleMc, folder.token, ERC20, "balanceOf", [a]))));
