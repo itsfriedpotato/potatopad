@@ -87,11 +87,35 @@ export type Eligibility =
   | { kind: "eligible"; snapshotBalance: bigint; proof: Hex[] };
 
 /**
- * The connected wallet's entry in proofs.json, held to the contract's own on-chain root. A tampered file can't produce a
- * deposit: its root, block and token must be the contract's, and the wallet's leaf and proof must verify against the root
- * read from the chain, not the one in the file.
+ * The file-level verdict on proofs.json, with no wallet: either why it is refused, or the verified holders with their sum and count.
+ * `total` is the sum of the leaves and `count` their number: both are bound to the on-chain root by the rebuild, unlike the file's own
+ * includedTotal and holderCount fields, which nothing here ties to the leaves.
  */
-export function checkEligibility(text: string, chain: ChainSnapshotFacts, wallet: Address): Eligibility {
+export type SnapshotFile = { kind: "refused"; reason: string } | { kind: "ok"; holders: Snapshot["holders"]; total: bigint; count: number };
+
+/** The last few file verdicts, keyed by the file's text and the on-chain facts, so the whole-file rebuild runs once per file, not per tick or per typed address. */
+const fileMemo: Array<{ text: string; key: string; result: SnapshotFile }> = [];
+const FILE_MEMO_SIZE = 8;
+let fileChecks = 0;
+/** For tests: how many times the whole-file check has really run. */
+export const _snapshotFileChecks = () => fileChecks;
+
+/**
+ * Everything checkEligibility checked before it looked for the wallet, in the same order with the same sentences: the on-chain root isn't
+ * zero, the file parses, its chain, token, block and root are the contract's, no zero entry, and the root rebuilds from every leaf.
+ */
+export function checkSnapshotFile(text: string, chain: ChainSnapshotFacts): SnapshotFile {
+  const key = `${chain.chainId}|${chain.merkleRoot.toLowerCase()}|${chain.snapshotBlock}|${chain.oldToken.toLowerCase()}`;
+  const hit = fileMemo.find((e) => e.key === key && e.text === text);
+  if (hit) return hit.result;
+  fileChecks++;
+  const result = checkSnapshotFileNow(text, chain);
+  fileMemo.unshift({ text, key, result });
+  if (fileMemo.length > FILE_MEMO_SIZE) fileMemo.pop();
+  return result;
+}
+
+function checkSnapshotFileNow(text: string, chain: ChainSnapshotFacts): SnapshotFile {
   if (BigInt(chain.merkleRoot) === 0n) return { kind: "refused", reason: "the migration has no snapshot root yet: deposits haven't opened" };
   let s: Snapshot;
   try {
@@ -108,13 +132,32 @@ export function checkEligibility(text: string, chain: ChainSnapshotFacts, wallet
   // real holder away as "not in the snapshot".
   if (s.holders.some((h) => h.balance === 0n)) return { kind: "refused", reason: "the snapshot file has a zero-balance entry, which the snapshot tool never writes, so the file was changed. Nothing is offered" };
   if (BigInt(standardRoot(s.holders)) !== BigInt(chain.merkleRoot)) return { kind: "refused", reason: "the snapshot file's entries don't rebuild the migration's on-chain root, so the file isn't the whole published snapshot. Nothing is offered, and 'not in the snapshot' can't be told from it" };
+  return { kind: "ok", holders: s.holders, total: s.holders.reduce((sum, h) => sum + h.balance, 0n), count: s.holders.length };
+}
+
+/**
+ * One wallet's entry in a file checkSnapshotFile accepted: exactly one entry, and its leaf and proof must verify against the root read
+ * from the chain. "Not in the snapshot" is only ever said of a file that rebuilt the on-chain root.
+ */
+export function lookupEntry(file: Extract<SnapshotFile, { kind: "ok" }>, merkleRoot: Hex, wallet: Address): Eligibility {
   const me = getAddress(wallet);
-  const entries = s.holders.filter((h) => getAddress(h.address) === me);
+  const entries = file.holders.filter((h) => getAddress(h.address) === me);
   if (entries.length === 0) return { kind: "not-in-snapshot" };
   if (entries.length > 1) return { kind: "refused", reason: "the snapshot file lists this wallet twice" };
   const [entry] = entries;
-  if (!proofVerifies(chain.merkleRoot, standardLeaf(me, entry.balance), entry.proof)) {
+  if (!proofVerifies(merkleRoot, standardLeaf(me, entry.balance), entry.proof)) {
     return { kind: "refused", reason: "this wallet's balance and proof in the snapshot file don't verify against the migration's on-chain root, so the file was changed. Nothing is offered" };
   }
   return { kind: "eligible", snapshotBalance: entry.balance, proof: entry.proof };
+}
+
+/**
+ * The connected wallet's entry in proofs.json, held to the contract's own on-chain root. A tampered file can't produce a
+ * deposit: its root, block and token must be the contract's, and the wallet's leaf and proof must verify against the root
+ * read from the chain, not the one in the file. It is checkSnapshotFile then lookupEntry, with v1's verdicts unchanged.
+ */
+export function checkEligibility(text: string, chain: ChainSnapshotFacts, wallet: Address): Eligibility {
+  const file = checkSnapshotFile(text, chain);
+  if (file.kind === "refused") return file;
+  return lookupEntry(file, chain.merkleRoot, wallet);
 }
