@@ -173,7 +173,7 @@ function previewEntry(): Plugin {
       handler(html) {
         const out = html
           .replace('src="/src/main.tsx"', 'src="/src/demo/preview/main.tsx"')
-          .replace("<title>Argus Migrate</title>", '<meta name="robots" content="noindex, nofollow, noarchive" />\n    <title>PREVIEW · Argus Migrate</title>')
+          .replace("<title>Argus Migrate</title>", '<meta name="robots" content="noindex, nofollow, noarchive" />\n    <link rel="icon" href="data:," />\n    <title>PREVIEW · Argus Migrate</title>')
           .replace(/\n\s*<!-- HH1:[^\n]*-->\n\s*<meta name="argus-migrate-fee-bps"[^\n]*\/>/, "");
         if (!out.includes("/src/demo/preview/main.tsx") || !out.includes('name="robots"') || out.includes("VITE_")) throw new Error("previewEntry: index.html is not the shape the preview expects");
         return out;

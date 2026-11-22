@@ -54,6 +54,8 @@ test("the preview build holds the gallery, the notice, the marker and a noindex 
   const all = texts(out);
   const html = all.find(([f]) => f === "index.html")![1];
   expect(html).toMatch(/<meta name="robots" content="noindex, nofollow, noarchive"/);
+  // The page names an empty icon, so a browser never asks the server for /favicon.ico (a 404 and a red console line otherwise).
+  expect(html).toMatch(/<link rel="icon" href="data:,"/);
   expect(html).toMatch(/<title>PREVIEW/);
   expect(html).not.toMatch(/VITE_|argus-migrate-fee-bps/);
   const js = all.filter(([f]) => f.endsWith(".js")).map(([, t]) => t).join("\n");
