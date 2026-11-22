@@ -44,32 +44,34 @@ open any of the URLs. The banner links to the others. **Ctrl-C stops the fork an
 
 ## What to click through
 
-Pick an account in the banner's **Act as** list. The page reloads as that account; click **Connect wallet**.
+Each URL opens on the start screen: one row for that migration, with its phase, the share deposited and the countdown. Pick an account in the banner's **Act as** list (the page reloads as that account), click **Connect wallet**, then click the row to open the migration's page. There is no amount field anywhere: the card states the amount and has one button.
 
 **Open**
-1. As **holder 1**: your snapshot balance shows. Type an amount and click **Approve exactly and deposit**. The page approves exactly that amount (never unlimited), then deposits. Your deposit appears under Deposited.
-2. Try more than your snapshot balance: the button stays off.
-3. As **holder 2**: the deposit already made shows; you can top it up to your snapshot balance.
-4. As **the stranger**: "Not eligible", and no deposit is offered.
-5. Read **What to know**: every warning the PRD says a holder must see.
+1. Before connecting: type any holder's address into **Or check any address** and click **Check**. That address's figure shows, with **Connect wallet to deposit**. Nothing is asked of a wallet.
+2. As **holder 1**: the card says **You can deposit** and the figure is everything this wallet can deposit (the smaller of its balance and its unused snapshot balance). Click **Deposit all**. The line under the button names the step; the page approves exactly that amount (never unlimited), then deposits. The card becomes **Deposited**, with **View transaction**.
+3. As **holder 2**: it has deposited before; if it holds more, the rest of its snapshot balance is offered the same way.
+4. As **the stranger**: **Not in the snapshot**, and no button.
+5. Under the card: the share deposited so far, **Details** (closed) and the **Questions**, one answer open at a time.
 
 **Withdrawn**
-- As holder 4: the page says the Safe has the deposits and claims open when it deposits the new token. Nothing to click.
+- As holder 4: the badge says **Migrating**, there is no countdown, and the card says the claim opens here once available. Nothing to click.
 
 **Claiming**
-1. As **holder 1 or 2**: **Claim my new tokens**. The new-token balance appears.
-2. As **holder 3** (in the snapshot, never deposited): **Late deposit and claim**. Type an amount, **Get a quote**, read it (the sale, the buy tax, the 25% penalty, the minimums, the share of the on-time rate), then **Approve exactly, re-quote, and send**.
-3. As anyone: **Burn what's left** says nothing can be burned yet, and no burn is offered.
-4. The burn warning shows when 14 days or fewer are left. This demo's Claiming migration has 90 days, so it doesn't show here.
+1. As **holder 1 or 2**: **You can claim**, the figure in the new token, the new contract's full address with a copy button, and **Claim**. The card becomes **Claimed**, with **Trade on Argus**.
+2. As **holder 3** (in the snapshot, never deposited): the same screen and the same **Claim** button. The figure is fixed: the share of the depositors' rate for the old tokens it kept until the pool migrated. No amount to type, no quote to read.
+3. There is no **Burn what's left** section while claims are open.
+4. In the last 14 days the countdown turns red and one red line gives the burn date. This demo's Claiming migration has 90 days, so it doesn't show here.
 
 **Past burnAt**
-- As **anyone**, the stranger included: **Burn what's left** sends `burnAll()`. Everything left in the migration goes to the burn address, and the phase becomes Burned. Nobody receives anything.
+- The badge says **Ended**. As **anyone**, the stranger included: open the closed **Burn what's left** section, tick the box, and **Burn** sends `burnAll()`. Everything left in the migration goes to the burn address, and the section says everything left was burned. Nobody receives anything.
+
+**Every screen without a fork**: `npx vite --mode demo`, then open `/gallery`. It draws each state of the design from fixtures (README, "The state gallery").
 
 **Team view**: add `/team` to any URL. It shows every immutable, the phase, the owner Safe (threshold, owners, the two modules), the source pool and the runbook as a checklist, with the next CLI command. It has no wallet and builds nothing.
 
 ## For the KAIRO team
 
-Potato runs `npm run demo` and shares his screen, or you run it yourself with the steps above (an Arc endpoint is needed). Try the Open and Claiming pages as a holder, and the late claim as holder 3: that is what your holders will see. The numbers are not launch-day numbers. The late-claim range and the carry-over say "DEMO TEXT" because on launch day they come from `npm run rehearse:live`.
+Potato runs `npm run demo` and shares his screen, or you run it yourself with the steps above (an Arc endpoint is needed). Try the Open and Claiming pages as a holder, and the claim as holder 3, who did not deposit: that is what your holders will see. The numbers are not launch-day numbers.
 
 ## What the demo is not
 
