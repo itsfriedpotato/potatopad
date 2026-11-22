@@ -4,6 +4,7 @@
  */
 import { getAddress, isAddress, type Address, type Hex } from "viem";
 import { feeBpsFromSetting } from "@tools/fee.js";
+import { migrationList, usdcMigratedFrom, type MigrationEntry } from "./lib/migrations";
 
 export interface PageConfig {
   rpcUrl: string;
@@ -29,7 +30,7 @@ export interface PageConfig {
  * `import.meta.env` whole would put every VITE_* variable in the build's environment into the shipped JavaScript.
  * src/env.build.test.ts builds with a VITE_UNUSED_SECRET set and proves it never reaches dist/.
  */
-export const PAGE_ENV_KEYS = ["VITE_ARC_RPC_URL", "VITE_MIGRATION_ADDRESS", "VITE_MIGRATION_DEPLOY_TX", "VITE_SNAPSHOT_URL", "VITE_ALLOWED_MODULES", "VITE_LATE_RATE_TEXT", "VITE_LATE_RATE_MEASURED_AT", "VITE_CARRY_OVER_TEXT", "VITE_CARRY_OVER_MEASURED_AT", "VITE_ARGUS_SITE_URL", "VITE_FEE_BPS"] as const;
+export const PAGE_ENV_KEYS = ["VITE_ARC_RPC_URL", "VITE_MIGRATION_ADDRESS", "VITE_MIGRATION_DEPLOY_TX", "VITE_SNAPSHOT_URL", "VITE_ALLOWED_MODULES", "VITE_LATE_RATE_TEXT", "VITE_LATE_RATE_MEASURED_AT", "VITE_CARRY_OVER_TEXT", "VITE_CARRY_OVER_MEASURED_AT", "VITE_ARGUS_SITE_URL", "VITE_FEE_BPS", "VITE_MIGRATIONS_EXTRA", "VITE_USDC_MIGRATED", "VITE_EXPLORER_URL", "VITE_IMAGE_GATEWAY_URL"] as const;
 export type PageEnv = Partial<Record<(typeof PAGE_ENV_KEYS)[number], string>>;
 
 export function buildEnv(): PageEnv {
@@ -46,6 +47,10 @@ export function buildEnv(): PageEnv {
     VITE_CARRY_OVER_MEASURED_AT: s(import.meta.env.VITE_CARRY_OVER_MEASURED_AT),
     VITE_ARGUS_SITE_URL: s(import.meta.env.VITE_ARGUS_SITE_URL),
     VITE_FEE_BPS: s(import.meta.env.VITE_FEE_BPS),
+    VITE_MIGRATIONS_EXTRA: s(import.meta.env.VITE_MIGRATIONS_EXTRA),
+    VITE_USDC_MIGRATED: s(import.meta.env.VITE_USDC_MIGRATED),
+    VITE_EXPLORER_URL: s(import.meta.env.VITE_EXPLORER_URL),
+    VITE_IMAGE_GATEWAY_URL: s(import.meta.env.VITE_IMAGE_GATEWAY_URL),
   };
 }
 
@@ -113,4 +118,14 @@ export function readConfig(env: Record<string, string | undefined>): PageConfig 
     carryOverMeasuredAt,
     feeBps,
   };
+}
+
+/**
+ * Every migration this build lists, migration 1 first: the three keys readConfig already checked, with VITE_USDC_MIGRATED, then
+ * VITE_MIGRATIONS_EXTRA (lib/migrations.ts). A bad entry or a repeated address stops the page with a reason, like any bad setting.
+ * Each migration is verified on its own before anything of it is read or shown.
+ */
+export function readMigrations(env: Record<string, string | undefined>, config: PageConfig): MigrationEntry[] {
+  const first: MigrationEntry = { address: config.migration, deployTx: config.deployTx, snapshotUrl: config.snapshotUrl, usdcMigrated: usdcMigratedFrom("VITE_USDC_MIGRATED", env.VITE_USDC_MIGRATED) };
+  return migrationList(first, env.VITE_MIGRATIONS_EXTRA);
 }
