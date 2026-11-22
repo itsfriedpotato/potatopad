@@ -19,6 +19,8 @@ export interface ScenarioState {
   checkpoints: string[];
   /** HH2: the page's VITE_FEE_BPS. */
   feeBps: number;
+  /** The USDC the Safe's sale brought in (its balance after less before), raw, or null. */
+  saleProceeds: string | null;
 }
 export interface State {
   rpcUrl: string;

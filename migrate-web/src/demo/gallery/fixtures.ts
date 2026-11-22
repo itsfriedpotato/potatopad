@@ -124,6 +124,8 @@ export interface PageFixture extends Base {
   /** The file-level snapshot verdict the page has; the accepted file unless said otherwise. */
   file?: SnapshotFile | null;
   cancelledAt?: bigint | null;
+  /** The USDC migrated the page has (the chain's figure, or the operator's setting). Left out: the design's 22,976.28. null: neither. */
+  usdcMigrated?: bigint | null;
 }
 export interface StartFixture extends Base {
   kind: "start";
@@ -199,6 +201,7 @@ export const FIXTURES = {
   STOP: page("Owner check failed: nothing that needs a proof is offered (not drawn)", null, "STOP", { verdict: "ownerOnly", ...canDeposit }),
   B13A: page("The page can't verify the migration, and the build pins no ticker (not drawn)", null, "B13", { verdict: "hard" }, { ticker: null }),
   A6: { kind: "start", title: "Start, a migration the page can't verify (not drawn)", page: null, tab: "live", counts: { live: 1, claim: 0, ended: 0 }, row: input({ verdict: "hard", subject: nobody, w: null, eligibility: null }), line: null },
+  D14A: page("Details during claims, the USDC migrated neither found on chain nor set (not drawn)", null, "D1", canClaim, { overlay: { details: true }, usdcMigrated: null }),
   WAIT: page("Reading the chain (not drawn)", null, "WAIT", { verdict: "checking", m: null, w: null, eligibility: null, snapshot: { kind: "loading" } }, { file: null }),
   NEW: page("Before deposits open (not drawn)", null, "NEW", { m: deposits({ phase: PHASE.Created, depositEnd: 0n, totalDeposited: 0n }) }),
 } as const satisfies Record<string, Fixture>;

@@ -4,7 +4,8 @@
  * share and rate filled in. Pure: it formats what the engine read, and leaves out whatever is not known yet instead of guessing.
  *
  * Two values the design shows are not stored by the contract. The eligible total and the holder count come from the verified snapshot
- * file (the sum and the number of the leaves that rebuilt the on-chain root). The USDC migrated is an operator setting, or absent.
+ * file (the sum and the number of the leaves that rebuilt the on-chain root). The USDC migrated is read from the source pool's own log
+ * of the Argus Safe's sale (lib/sale.ts); the operator's setting is its fallback, and with neither it is left out.
  */
 import type { Address } from "viem";
 import { PHASE } from "./abi";
@@ -26,7 +27,7 @@ export interface PageFacts {
   snapshotAt: bigint | null;
   /** When the migration was cancelled, or null. */
   cancelledAt: bigint | null;
-  /** The USDC migrated in raw units (6 decimals), or null when the operator hasn't set it. */
+  /** The USDC migrated in raw units (6 decimals): the chain's figure, else the operator's setting, else null (lib/sale.ts usdcMigratedShown). */
   usdcMigrated: bigint | null;
 }
 

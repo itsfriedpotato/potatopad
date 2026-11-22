@@ -6,7 +6,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { E2E_PINNED_TICKER } from "./pins";
+import { E2E_PINNED_TICKER, E2E_WRONG_USDC_MIGRATED } from "./pins";
 import { startFixture, startVite, waitUp } from "./servers";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -29,7 +29,7 @@ export default async function globalSetup() {
   const state = JSON.parse(readFileSync(STATE, "utf8"));
   const servers: Record<string, string> = {};
   for (const sc of state.scenarios) {
-    const env = { ...process.env, VITE_FEE_BPS: String(sc.feeBps), VITE_ARC_RPC_URL: state.rpcUrl, VITE_MIGRATION_ADDRESS: sc.migration, VITE_MIGRATION_DEPLOY_TX: sc.deployTx, VITE_SNAPSHOT_URL: "/snapshot/proofs.json", VITE_LATE_RATE_TEXT: "75% of the on-time rate (E2E FIXTURE TEXT, not a measurement)", VITE_CARRY_OVER_TEXT: "the USDC that carries over (E2E FIXTURE TEXT, not a measurement)", VITE_LATE_RATE_MEASURED_AT: "2026-11-18T00:00Z", VITE_CARRY_OVER_MEASURED_AT: "2026-11-18T00:00Z", VITE_ALLOWED_MODULES: sc.name === "open" ? "" : STATED_MODULES, VITE_ARGUS_SITE_URL: E2E_ARGUS_SITE, VITE_EXPLORER_URL: E2E_EXPLORER, ...(sc.name === "wrong-owner" ? { VITE_OLD_TOKEN_TICKER: E2E_PINNED_TICKER } : {}) };
+    const env = { ...process.env, VITE_FEE_BPS: String(sc.feeBps), VITE_ARC_RPC_URL: state.rpcUrl, VITE_MIGRATION_ADDRESS: sc.migration, VITE_MIGRATION_DEPLOY_TX: sc.deployTx, VITE_SNAPSHOT_URL: "/snapshot/proofs.json", VITE_LATE_RATE_TEXT: "75% of the on-time rate (E2E FIXTURE TEXT, not a measurement)", VITE_CARRY_OVER_TEXT: "the USDC that carries over (E2E FIXTURE TEXT, not a measurement)", VITE_LATE_RATE_MEASURED_AT: "2026-11-18T00:00Z", VITE_CARRY_OVER_MEASURED_AT: "2026-11-18T00:00Z", VITE_ALLOWED_MODULES: sc.name === "open" ? "" : STATED_MODULES, VITE_ARGUS_SITE_URL: E2E_ARGUS_SITE, VITE_EXPLORER_URL: E2E_EXPLORER, ...(sc.name === "wrong-owner" ? { VITE_OLD_TOKEN_TICKER: E2E_PINNED_TICKER } : {}), ...(sc.name === "claiming-reserve-short" ? { VITE_USDC_MIGRATED: E2E_WRONG_USDC_MIGRATED } : {}) };
     const vite = await startVite(env);
     pids.push(vite.child.pid!);
     servers[sc.name] = vite.url;

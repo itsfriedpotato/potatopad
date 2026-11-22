@@ -176,7 +176,7 @@ export interface StepFacts {
   claimDays: string;
   /** "50.0": the share deposited, or null until the snapshot file is verified. */
   share: string | null;
-  /** "23.0K": the USDC migrated, or null when the operator hasn't set it (the contract doesn't store it). */
+  /** "23.0K": the USDC migrated, read from the chain (lib/sale.ts) or else the operator's setting; null with neither. */
   usdc: string | null;
   /** "Mar 17": burnAt. Empty until claims open. */
   burnAt: string;

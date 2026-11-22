@@ -23,6 +23,7 @@ import { pageData, type PageData } from "../lib/page-data";
 import { pinnedToken } from "../lib/pinned";
 import type { MigrationState } from "../lib/reads";
 import { migrationPath, navigate, START_PATH } from "../lib/route";
+import { usdcMigratedShown } from "../lib/sale";
 import { chainProblem } from "../lib/safety";
 import { browserStore, loadSent, saveSent } from "../lib/sent";
 import { BURN_WARNING_SECONDS } from "../lib/stage";
@@ -158,7 +159,7 @@ export function Holder({ read, chain, entry }: Props) {
 
   const engine = useMigration({ read, entry, subject: address ?? checked, ticker });
   const { m } = engine;
-  const extras = useMigrationExtras(read, entry, m);
+  const extras = useMigrationExtras(read, entry, m, { sale: true });
   useStaleRedraw(m?.now ?? null);
 
   // The hashes this page sent, per account: nothing one account did is shown to another. They are also kept in this browser
@@ -191,7 +192,7 @@ export function Holder({ read, chain, entry }: Props) {
   if (m && staleRead === m.now) input.fresh = false;
   const view = resolveWalletView(input);
   const hard = view.id === "B13";
-  const pd = m && !hard ? pageData({ m, migration: entry.address, file: engine.file, snapshotAt: extras.snapshotAt, cancelledAt: extras.cancelledAt, usdcMigrated: entry.usdcMigrated }) : null;
+  const pd = m && !hard ? pageData({ m, migration: entry.address, file: engine.file, snapshotAt: extras.snapshotAt, cancelledAt: extras.cancelledAt, usdcMigrated: usdcMigratedShown(extras.usdcMigrated, entry.usdcMigrated) }) : null;
   const tokens = m && !hard ? tokensOf(m, extras, links) : null;
   // "Can't verify": the contract is refused, or the snapshot file is and this wallet's card is the Stop card. A wallet that still has
   // a claim or a refund, or whose answer is the chain's alone, keeps the stage's own badge.

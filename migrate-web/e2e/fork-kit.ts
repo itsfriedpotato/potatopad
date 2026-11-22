@@ -68,6 +68,11 @@ export interface Scenario {
   feeBps: number;
   /** HH3: the published checkpoint files, one per uploaded eligibility root, served beside the snapshot. */
   checkpoints: string[];
+  /**
+   * The USDC the Safe's sale brought in, in raw units (6 decimals), measured as the Safe's own USDC balance after the sale less before
+   * it; null for a migration that never sold. The page reads the same figure from the pool's log; the specs hold the two together.
+   */
+  saleProceeds: string | null;
 }
 
 export interface Holder {
@@ -188,6 +193,7 @@ export async function startKit(a: { upstream: string; block: bigint; deployWith:
     await safeExec(KAIRO, encodeFunctionData({ abi: ERC20, functionName: "approve", args: [ROUTER, amount] }), "approve router");
     const sale = await safeExec(ROUTER, encodeFunctionData({ abi: ROUTER_ABI, functionName: "exactInputSingle", args: [{ tokenIn: KAIRO, tokenOut: USDC, fee: 10000, recipient: SAFE, amountIn: amount, amountOutMinimum: 1n, sqrtPriceLimitX96: 0n }] }), "sale");
     const proceeds = (await bal(USDC, SAFE)) - usdcBefore;
+    saleProceeds.set(migration, proceeds);
     if (o.afterSale) await o.afterSale();
     // HH6: each address's lowest wallet KAIRO from the window start up to the sale. Every transaction here is its own block and this kit
     // knows every transfer in the window, so the lowest is the lower of the end of the block before the window and the end of the block
@@ -251,9 +257,10 @@ export async function startKit(a: { upstream: string; block: bigint; deployWith:
 
   const scenarios: Scenario[] = [];
   const checkpoints = new Map<Address, string[]>();
+  const saleProceeds = new Map<Address, bigint>();
   const phaseOf = async (m: Address) => ["Created", "Open", "Withdrawn", "Claiming", "Burned", "Cancelled"][Number(await client.readContract({ address: m, abi: M, functionName: "phase" }))];
   const add = async (name: string, d: { migration: Address; deployTx: Hex }, snap: string | null, hs: Record<string, Address>, feeBps: bigint) => {
-    scenarios.push({ name, ...d, snapshot: snap, phase: await phaseOf(d.migration), holders: hs, feeBps: Number(feeBps), checkpoints: checkpoints.get(d.migration) ?? [] });
+    scenarios.push({ name, ...d, snapshot: snap, phase: await phaseOf(d.migration), holders: hs, feeBps: Number(feeBps), checkpoints: checkpoints.get(d.migration) ?? [], saleProceeds: saleProceeds.get(d.migration)?.toString() ?? null });
     console.log(`scenario ${name}: ${d.migration} ${scenarios.at(-1)!.phase}`);
   };
 

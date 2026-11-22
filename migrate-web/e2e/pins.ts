@@ -8,3 +8,9 @@ export const KAIRO = "0x3EAd4E80e9e5bC0e01682D7Ee74C4881b040D3EA";
  * page that can't verify its migration must show this one, which proves the title comes from the build and not from the chain.
  */
 export const E2E_PINNED_TICKER = "KPIN";
+
+/**
+ * A deliberately wrong VITE_USDC_MIGRATED, set on the "claiming-reserve-short" build only: where the chain shows the sale, the page must
+ * show the chain's figure and never this one.
+ */
+export const E2E_WRONG_USDC_MIGRATED = "1.5";

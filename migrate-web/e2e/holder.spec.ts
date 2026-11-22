@@ -9,6 +9,7 @@ import { execThroughSafe } from "../../tools/migrate-checks/src/fork-sim.js";
 import { plainCall } from "../../tools/migrate-checks/src/safe-tx.js";
 import { quoteLateClaim } from "../../tools/migrate-checks/src/late-quote-lib.js";
 import { cardIn, connect, figureRaw, migrationUrl, openMigration, openSection, scenario, servers, serveSnapshot, shot, state, stateOf, useTestWallet, type ScenarioState } from "./helpers";
+import { compact1, figure } from "../src/lib/format";
 import { E2E_PINNED_TICKER, KAIRO } from "./pins";
 
 const DEAD = "0x000000000000000000000000000000000000dEaD" as Address;
@@ -559,6 +560,45 @@ async function countRpc(page: Page) {
   );
   return seen;
 }
+
+/**
+ * Owner ruling of 2026-11-22: "Migrated N USDC" is read from the chain. The fixture measured what each sale brought in as the Safe's
+ * own USDC balance after the sale less before it; the page must show exactly that, found by itself in the pool's log. No build here
+ * sets VITE_USDC_MIGRATED except "claiming-reserve-short", which sets a wrong one on purpose: the chain's figure wins. Four migrations
+ * sold on this fork, two of them back to back twice over, so each page also has to tell its own sale from its neighbour's.
+ */
+test("Claims open and after: the USDC migrated is the chain's own figure, in the step and in Details, for each migration its own", async ({ page }) => {
+  const seen = new Set<string>();
+  for (const name of ["claiming", "claiming-reserve-short", "burned", "expired"]) {
+    const sc = scenario(name);
+    expect(sc.saleProceeds, name).not.toBeNull();
+    const paid = BigInt(sc.saleProceeds!);
+    expect(paid > 0n, name).toBe(true);
+    await serveSnapshot(page, sc.snapshot, sc.checkpoints);
+    await openMigration(page, name);
+    await expect(page.getByTestId("steps").locator(".step").nth(1).locator(".step-caption"), name).toHaveText(`${compact1(paid, 6)} USDC`, { timeout: 30_000 });
+    await openSection(page, "details");
+    const row = page.getByTestId("details").locator(".detail-row").filter({ hasText: "Migrated" });
+    await expect(row.locator("dd"), name).toHaveText(`${figure(paid, 6)} USDC`);
+    seen.add(sc.saleProceeds!);
+  }
+  // Four sales of four different sizes: a page showing a neighbour's figure would have failed above.
+  expect(seen.size).toBe(4);
+});
+
+test("Before claims open nothing is searched for: the Migrate step has no USDC figure and Details no Migrated row", async ({ page }) => {
+  const sc = scenario("withdrawn");
+  expect(sc.saleProceeds).toBeNull();
+  const seen = await countRpc(page);
+  await serveSnapshot(page, sc.snapshot, sc.checkpoints);
+  await openMigration(page, "withdrawn");
+  await expect(page.getByTestId("stage-badge")).toHaveText("Migrating");
+  await page.waitForTimeout(3_000);
+  await expect(page.getByTestId("steps")).not.toContainText("USDC");
+  await openSection(page, "details");
+  await expect(page.getByTestId("details").locator(".detail-row").filter({ hasText: "Migrated" })).toHaveCount(0);
+  expect(seen.methods.eth_getLogs ?? 0).toBe(0);
+});
 
 /**
  * R9-18: the page's RPC load, counted on the wire, over 120 s of an idle migration page with a wallet connected: 8 ticks of 15 s. The

@@ -63,7 +63,7 @@ function PageState({ f }: { f: PageFixture }) {
   const m = i.m;
   const hard = view.id === "B13";
   const file = f.file === undefined ? FILE : f.file;
-  const pd = m && !hard ? pageData({ m, migration: MIGRATION, file, snapshotAt: SNAPSHOT_AT, cancelledAt: f.cancelledAt ?? null, usdcMigrated: m.fresh ? USDC_MIGRATED : null }) : null;
+  const pd = m && !hard ? pageData({ m, migration: MIGRATION, file, snapshotAt: SNAPSHOT_AT, cancelledAt: f.cancelledAt ?? null, usdcMigrated: m.fresh ? (f.usdcMigrated === undefined ? USDC_MIGRATED : f.usdcMigrated) : null }) : null;
   const t = m && !hard ? tokens(i) : null;
   const badge = hard || (view.id === "STOP" && cantVerify(i)) ? CANT_VERIFY_BADGE : (pd?.badge ?? null);
   const burn = m && !hard ? burnView(m, i.session) : null;

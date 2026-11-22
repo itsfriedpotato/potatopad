@@ -14,8 +14,9 @@ export interface MigrationEntry {
   deployTx: Hex;
   snapshotUrl: string;
   /**
-   * The USDC that migrated, in USDC's 6 decimals, or null. The contract doesn't store it, so the operator sets it after the pool has
-   * migrated; unset, the page says "Migrated" in the step and leaves the Details row out.
+   * The USDC that migrated as the operator typed it (VITE_USDC_MIGRATED), in USDC's 6 decimals, or null. Optional, and only a fallback:
+   * the page reads the figure from the chain (lib/sale.ts) and shows that one whenever it finds it. With neither, the page says
+   * "Migrated" in the step and leaves the Details row out.
    */
   usdcMigrated: bigint | null;
   /**

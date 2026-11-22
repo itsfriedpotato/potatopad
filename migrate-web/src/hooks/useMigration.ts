@@ -17,6 +17,7 @@ import type { MigrationEntry } from "../lib/migrations";
 import { isRateLimited, verifyRound } from "../lib/poll";
 import { cancelTime, readMigration, readWallet, snapshotTime, tokenLogo, type MigrationState, type WalletState } from "../lib/reads";
 import { verifyMigration, type Eligibility, type SnapshotFile, type Verdict } from "../lib/safety";
+import { saleFactsOf, usdcMigratedOnChain } from "../lib/sale";
 import type { LateState, SnapshotState } from "../lib/view";
 import type { Ticker } from "./useTicker";
 
@@ -186,14 +187,26 @@ export interface Extras {
   /** Each token's own on-chain logo() value; null when it has none or it isn't read yet. */
   oldLogo: string | null;
   newLogo: string | null;
+  /**
+   * The USDC the pool paid the Argus Safe for the withdrawn old tokens, read from the chain (lib/sale.ts), in USDC's 6 decimals. null
+   * until found, when the chain does not show exactly one such sale, and wherever the caller did not ask for it.
+   */
+  usdcMigrated: bigint | null;
 }
+
+/** A sale search that could not read is tried again this long after, this many times at most, per page load. */
+export const SALE_RETRY_MS = 60_000;
+export const SALE_RETRIES = 4;
 
 /**
  * The reads the new screens add, each made once per migration and kept (lib/reads.ts): the snapshot block's time, the cancel date, and
  * each token's own logo(). They run outside the tick, so the tick's read budget is unchanged, and only once the migration has been read
  * (so only for a verified one). The new token's logo is asked of the new token's own address.
+ *
+ * `o.sale` (the migration's own page, not the start screen, whose rows show no USDC) adds the one search for the USDC migrated, once
+ * claims have opened: lib/sale.ts, kept per page load.
  */
-export function useMigrationExtras(read: PublicClient, entry: MigrationEntry, m: MigrationState | null): Extras {
+export function useMigrationExtras(read: PublicClient, entry: MigrationEntry, m: MigrationState | null, o: { sale?: boolean } = {}): Extras {
   const [snapshotAt, setSnapshotAt] = useState<bigint | null>(null);
   const [cancelledAt, setCancelledAt] = useState<bigint | null>(null);
   const [oldLogo, setOldLogo] = useState<string | null>(null);
@@ -236,5 +249,29 @@ export function useMigrationExtras(read: PublicClient, entry: MigrationEntry, m:
       live = false;
     };
   }, [read, newToken]);
-  return { snapshotAt, cancelledAt, oldLogo, newLogo };
+  // The USDC migrated. The facts are fixed once claims open (claimStart and withdrawnAmount never change again), so the search is
+  // keyed by them and reads the latest state only when it starts.
+  const [sale, setSale] = useState<{ key: string; usdc: bigint | null } | null>(null);
+  const [saleTry, setSaleTry] = useState(0);
+  const facts = o.sale && m ? saleFactsOf(entry.address, m) : null;
+  const factsRef = useRef(facts);
+  factsRef.current = facts;
+  const saleKey = facts ? `${facts.migration}:${facts.claimStart}:${facts.withdrawnAmount}` : null;
+  useEffect(() => {
+    const f = factsRef.current;
+    if (saleKey === null || !f) return;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    usdcMigratedOnChain(read, f).then(
+      (s) => live && setSale({ key: saleKey, usdc: s?.usdc ?? null }),
+      () => {
+        if (live && saleTry < SALE_RETRIES) timer = setTimeout(() => setSaleTry((n) => n + 1), SALE_RETRY_MS);
+      },
+    );
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [read, saleKey, saleTry]);
+  return { snapshotAt, cancelledAt, oldLogo, newLogo, usdcMigrated: sale && sale.key === saleKey ? sale.usdc : null };
 }
