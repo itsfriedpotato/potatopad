@@ -14,11 +14,14 @@ import { DemoBanner } from "./DemoBanner";
 import { installDemoWallet } from "./wallet";
 
 const env = import.meta.env as unknown as Record<string, string | undefined>;
-const status = installDemoWallet(env);
+// The state gallery (src/demo/gallery/): fixtures only, so it is mounted before any demo wallet exists and nothing below runs.
+const gallery = location.pathname === "/gallery" || location.pathname.startsWith("/gallery/");
+if (gallery) void import("./gallery/Gallery").then((g) => g.mountGallery(document.getElementById("root")!, location.pathname));
+const status = gallery ? { ok: false as const, reason: "" } : installDemoWallet(env);
 
 // R10-04: the demo's fork runs days ahead of real time (its scenarios warp the clock), and the late claim refuses a head more than 60 s
 // off this device's clock either way. The demo only, never the production entry: Date.now follows the fork's head, read once at start.
-if (env.VITE_ARC_RPC_URL) {
+if (!gallery && env.VITE_ARC_RPC_URL) {
   void fetch(env.VITE_ARC_RPC_URL, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getBlockByNumber", params: ["latest", false] }) })
     .then((r) => r.json())
     .then((j: { result?: { timestamp?: string } }) => {
@@ -30,7 +33,7 @@ if (env.VITE_ARC_RPC_URL) {
     .catch(() => undefined);
 }
 
-createRoot(document.getElementById("root")!).render(
+if (!gallery) createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <DemoBanner status={status} env={env} />
     {status.ok ? (
