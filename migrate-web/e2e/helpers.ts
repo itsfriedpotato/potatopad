@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
+import { SOCIAL } from "../src/ui/site";
 
 const here = dirname(fileURLToPath(import.meta.url));
 /** Where shot() writes. MIGRATE_WEB_SHOTS_DIR sends a run's screenshots elsewhere, so a check run leaves docs/migrate/ui untouched (M1.10). */
@@ -92,10 +93,39 @@ export async function connect(page: Page) {
   await expect(page.getByTestId("wallet-address")).toBeVisible();
 }
 
-/** A full-page screenshot, after checking that no RPC address is anywhere in the page. */
+/** One migration's page: /m/<address> on that scenario's server. */
+export const migrationUrl = (name: string) => `${servers()[name]}/m/${scenario(name).migration}`;
+export async function openMigration(page: Page, name: string) {
+  await page.goto(migrationUrl(name));
+  await expect(page.getByTestId("migration-page")).toBeVisible();
+}
+
+/** The wallet card, once it shows the state `id` (the resolver's id, lib/view.ts), or one of several. */
+export async function cardIn(page: Page, id: string | RegExp, timeout = 60_000): Promise<Locator> {
+  const card = page.getByTestId("card");
+  await expect(card).toHaveAttribute("data-state", id, { timeout });
+  return card;
+}
+export const stateOf = async (page: Page) => (await page.getByTestId("card").getAttribute("data-state")) ?? "";
+/** The figure's raw value, in the token's base units, exactly as the page would send or was paid. */
+export const figureRaw = async (page: Page) => BigInt((await page.getByTestId("figure").getAttribute("data-raw"))!);
+
+/** Opens a closed section (Details, Burn what's left, the smart-account panel) if it isn't open yet. */
+export async function openSection(page: Page, testid: string) {
+  const section = page.getByTestId(testid);
+  await expect(section).toBeVisible();
+  if ((await section.getAttribute("data-open")) !== "true") await section.locator(".fold-head").click();
+  await expect(section).toHaveAttribute("data-open", "true");
+}
+
+/**
+ * A full-page screenshot, after checking that no RPC address is anywhere in the page, and no address off this machine either. The one
+ * allowance is the footer's two social links, exactly as src/ui/site.ts spells them: the site's own, opened only by a click.
+ */
 export async function shot(page: Page, name: string) {
   const html = await page.content();
   expect(html).not.toContain(state().rpcUrl);
-  expect(html).not.toMatch(/https?:\/\/(?!127\.0\.0\.1)/);
+  const own = html.split(`href="${SOCIAL.x}"`).join("").split(`href="${SOCIAL.telegram}"`).join("");
+  expect(own).not.toMatch(/https?:\/\/(?!127\.0\.0\.1)/);
   await page.screenshot({ path: join(SHOTS, `${name}.png`), fullPage: true });
 }
