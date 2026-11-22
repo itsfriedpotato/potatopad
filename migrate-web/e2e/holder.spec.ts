@@ -42,10 +42,13 @@ async function position(client: PublicClient, sc: ScenarioState, who: Address) {
   return { mig, oldT, newT, held, deposited, lateDeposited };
 }
 
-/** The page offers nothing to send: no main button that sends, and no field to type an amount into. */
+/**
+ * The page offers nothing to send: no main button that sends, and no field to type an amount into. The card's one field is "Or check
+ * any address", shown only while no wallet is connected; it looks an address up and sends nothing.
+ */
 async function offersNothing(page: Page) {
   await expect(page.locator('[data-testid="action"][data-kind="send"]')).toHaveCount(0);
-  await expect(page.getByTestId("card").locator("input")).toHaveCount(0);
+  await expect(page.getByTestId("card").locator('input:not([data-testid="address-input"])')).toHaveCount(0);
 }
 
 test("Start screen: one row per migration, with the wallet's line only once a wallet is connected (A1, A2)", async ({ page }) => {
@@ -308,6 +311,44 @@ test("Claiming: a pending owner set through the Safe keeps the depositor's claim
 });
 
 /**
+ * R9-16: the read-only panel for a contract holder, now a closed section at the end of the page. The visitor types a snapshot holder's
+ * address; the panel shows its leaf, proof and the exact approve and deposit calls; the test then submits exactly those two calls from
+ * that address on the fork, and the migration credits it. The page itself sends nothing: no wallet is connected. Order matters: this runs
+ * before H2 claims in the "claiming" migration below, because with no amount field that claim spends every old token H2 still holds.
+ */
+test("Open: the contract-holder panel's approve and deposit calldata, submitted as shown, deposits (R9-16)", async ({ page }) => {
+  const sc = scenario("open");
+  const holder = state().holders.H2 as Address;
+  const client = fork();
+  const raw = (method: string, params: unknown[]) => client.request({ method: method as never, params: params as never }) as Promise<unknown>;
+  const before = await client.readContract({ address: sc.migration as Address, abi: M, functionName: "deposited", args: [holder] });
+  await serveSnapshot(page, sc.snapshot, sc.checkpoints);
+  await openMigration(page, "open");
+  await expect(page.getByTestId("stage-badge")).toHaveText("Deposits open");
+  await openSection(page, "contract-holder-section");
+  await expect(page.getByTestId("contract-holder-warning")).toContainText("Do not move");
+  await page.getByTestId("contract-holder-address").fill(holder.toLowerCase());
+  await page.getByTestId("contract-holder-show").click();
+  await expect(page.getByTestId("contract-holder-kind")).toContainText("key-held");
+  await expect(page.getByTestId("contract-holder-leaf")).toHaveText(/^0x[0-9a-f]{64}$/);
+  await page.getByTestId("contract-holder-amount").fill("1000");
+  const to1 = (await page.getByTestId("ch-approve-to").innerText()) as Address;
+  const data1 = (await page.getByTestId("ch-approve-data").innerText()) as Hex;
+  const to2 = (await page.getByTestId("ch-deposit-to").innerText()) as Address;
+  const data2 = (await page.getByTestId("ch-deposit-data").innerText()) as Hex;
+  expect(await page.getByTestId("ch-approve-value").innerText()).toBe("0");
+  expect(await page.getByTestId("ch-deposit-value").innerText()).toBe("0");
+  expect(to2).toBe(sc.migration);
+  await raw("anvil_setBalance", [holder, "0x56BC75E2D63100000"]);
+  for (const [to, data] of [[to1, data1], [to2, data2]] as const) {
+    const hash = (await raw("eth_sendTransaction", [{ from: holder, to, data, value: "0x0" }])) as Hex;
+    expect((await client.waitForTransactionReceipt({ hash })).status).toBe("success");
+  }
+  const after = await client.readContract({ address: sc.migration as Address, abi: M, functionName: "deposited", args: [holder] });
+  expect(after - before).toBe(1000n * 10n ** 18n);
+});
+
+/**
  * D1, then D13's red line (the fixture leaves 12 days), then the claim. A depositor that still holds old tokens is then shown the rest
  * it can claim with the same button (D8), and after that the total (D7): the sequence under the design's table.
  */
@@ -356,6 +397,43 @@ test("Claiming: the depositor claims under the burn warning, then claims for the
 });
 
 /**
+ * HH5: a reserve that is spent. The Safe stated lateTotal as H2's quota alone and H2 claimed it all, so H3's claim is refused before the
+ * wallet is asked. Order matters: this runs before H3's own claim in the "claiming" migration below. The page has no amount field, so
+ * that claim burns every old token H3 holds, and a wallet with none left is shown D9 here, not D16.
+ */
+test("HH5: a set-aside that is fully claimed shows Nothing to claim with no button, and the contract agrees (D16)", async ({ page }) => {
+  const sc = scenario("claiming-reserve-short");
+  const who = sc.holders.late as Address;
+  const client = fork();
+  const reserve = await client.readContract({ address: sc.migration as Address, abi: M, functionName: "lateReserve" });
+  expect(await client.readContract({ address: sc.migration as Address, abi: M, functionName: "lateReserveInitial" })).toBeGreaterThan(0n);
+  expect(reserve).toBe(0n);
+  await useTestWallet(page, { account: who });
+  await serveSnapshot(page, sc.snapshot, sc.checkpoints);
+  await openMigration(page, "claiming-reserve-short");
+  await connect(page);
+  await cardIn(page, "D16");
+  await expect(page.getByTestId("card-label")).toHaveText("Nothing to claim");
+  await expect(page.getByTestId("headline")).toHaveText("Everything set aside has been claimed");
+  await expect(page.getByTestId("action")).toHaveCount(0);
+  await expect(page.getByTestId("figure")).toHaveCount(0);
+  await shot(page, "29-holder-late-reserve-spent");
+  // The contract refuses the same claim: LateReserveExhausted, simulated from the holder.
+  const cp = JSON.parse(sc.checkpoints[0]) as { accounts: Array<{ address: string; amount: string; proof: Hex[] }> };
+  const e = cp.accounts.find((x) => x.address === who)!;
+  const snapE = JSON.parse(sc.snapshot!).holders.find((h: { address: string }) => h.address === who) as { balance: string; proof: Hex[] };
+  const LATE = parseAbi(["function lateDepositAndClaim(uint256 amount, uint256 snapshotBalance, bytes32[] proof, (uint256 amount, bytes32[] proof)[] eligibility)", "error LateReserveExhausted(uint256 remaining, uint256 required)"]);
+  // The pull comes before the reserve check, so the holder approves first (on the fork, impersonated); then the only refusal left is the
+  // reserve's.
+  const rawCall = (method: string, params: unknown[]) => client.request({ method: method as never, params: params as never }) as Promise<unknown>;
+  await rawCall("anvil_setBalance", [who, "0x56BC75E2D63100000"]);
+  const approveData = encodeFunctionData({ abi: parseAbi(["function approve(address,uint256) returns (bool)"]), functionName: "approve", args: [sc.migration as Address, 10n ** 18n] });
+  const kairo = await client.readContract({ address: sc.migration as Address, abi: M, functionName: "oldToken" });
+  await client.waitForTransactionReceipt({ hash: (await rawCall("eth_sendTransaction", [{ from: who, to: kairo, data: approveData, value: "0x0" }])) as Hex });
+  await expect(client.simulateContract({ account: who, address: sc.migration as Address, abi: LATE, functionName: "lateDepositAndClaim", args: [10n ** 18n, BigInt(snapE.balance), snapE.proof, [{ amount: BigInt(e.amount), proof: e.proof }]] })).rejects.toThrow(/LateReserveExhausted/);
+});
+
+/**
  * HH5 and U13: there is no amount field. The figure is the payout for everything the wallet can claim, min(held, limit - used), equal to
  * the tools' own quoteLateClaim (late-quote-lib) for that amount and to floor(floor(amount * rate) * 75%); the claim pays exactly that,
  * and the old KAIRO goes to 0x...dEaD.
@@ -401,39 +479,6 @@ test("Claiming: the wallet that did not deposit sees one fixed figure (= the too
   await expect(page.getByTestId("tx-link")).toBeVisible();
   console.log(`CLAIM WITH PROOFS: ${amount} raw KAIRO to dEaD, paid ${shown} raw new tokens, exactly 75% of floor(amount * rateWad)`);
   await shot(page, "12-holder-late-claimed");
-});
-
-/** HH5: a reserve that is spent. The Safe stated lateTotal as H2's quota alone and H2 claimed it all, so H3's claim is refused before the wallet is asked. */
-test("HH5: a set-aside that is fully claimed shows Nothing to claim with no button, and the contract agrees (D16)", async ({ page }) => {
-  const sc = scenario("claiming-reserve-short");
-  const who = sc.holders.late as Address;
-  const client = fork();
-  const reserve = await client.readContract({ address: sc.migration as Address, abi: M, functionName: "lateReserve" });
-  expect(await client.readContract({ address: sc.migration as Address, abi: M, functionName: "lateReserveInitial" })).toBeGreaterThan(0n);
-  expect(reserve).toBe(0n);
-  await useTestWallet(page, { account: who });
-  await serveSnapshot(page, sc.snapshot, sc.checkpoints);
-  await openMigration(page, "claiming-reserve-short");
-  await connect(page);
-  await cardIn(page, "D16");
-  await expect(page.getByTestId("card-label")).toHaveText("Nothing to claim");
-  await expect(page.getByTestId("headline")).toHaveText("Everything set aside has been claimed");
-  await expect(page.getByTestId("action")).toHaveCount(0);
-  await expect(page.getByTestId("figure")).toHaveCount(0);
-  await shot(page, "29-holder-late-reserve-spent");
-  // The contract refuses the same claim: LateReserveExhausted, simulated from the holder.
-  const cp = JSON.parse(sc.checkpoints[0]) as { accounts: Array<{ address: string; amount: string; proof: Hex[] }> };
-  const e = cp.accounts.find((x) => x.address === who)!;
-  const snapE = JSON.parse(sc.snapshot!).holders.find((h: { address: string }) => h.address === who) as { balance: string; proof: Hex[] };
-  const LATE = parseAbi(["function lateDepositAndClaim(uint256 amount, uint256 snapshotBalance, bytes32[] proof, (uint256 amount, bytes32[] proof)[] eligibility)", "error LateReserveExhausted(uint256 remaining, uint256 required)"]);
-  // The pull comes before the reserve check, so the holder approves first (on the fork, impersonated); then the only refusal left is the
-  // reserve's.
-  const rawCall = (method: string, params: unknown[]) => client.request({ method: method as never, params: params as never }) as Promise<unknown>;
-  await rawCall("anvil_setBalance", [who, "0x56BC75E2D63100000"]);
-  const approveData = encodeFunctionData({ abi: parseAbi(["function approve(address,uint256) returns (bool)"]), functionName: "approve", args: [sc.migration as Address, 10n ** 18n] });
-  const kairo = await client.readContract({ address: sc.migration as Address, abi: M, functionName: "oldToken" });
-  await client.waitForTransactionReceipt({ hash: (await rawCall("eth_sendTransaction", [{ from: who, to: kairo, data: approveData, value: "0x0" }])) as Hex });
-  await expect(client.simulateContract({ account: who, address: sc.migration as Address, abi: LATE, functionName: "lateDepositAndClaim", args: [10n ** 18n, BigInt(snapE.balance), snapE.proof, [{ amount: BigInt(e.amount), proof: e.proof }]] })).rejects.toThrow(/LateReserveExhausted/);
 });
 
 test("Burned: the page says the migration has ended, and the burn section says everything left was burned (F1, F3)", async ({ page }) => {
@@ -589,43 +634,6 @@ test("RPC load: the start screen stays within the same limit per tick, and its c
   const perTick = seen.calls / TICKS;
   console.log(`RPC_LOAD start screen over ${TICKS} ticks: ${seen.calls} JSON-RPC calls in ${seen.requests} HTTP requests, ${perTick.toFixed(1)} calls per tick; by method ${JSON.stringify(seen.methods)}`);
   expect(perTick).toBeLessThanOrEqual(12);
-});
-
-/**
- * R9-16: the read-only panel for a contract holder, now a closed section at the end of the page. The visitor types a snapshot holder's
- * address; the panel shows its leaf, proof and the exact approve and deposit calls; the test then submits exactly those two calls from
- * that address on the fork, and the migration credits it. The page itself sends nothing: no wallet is connected.
- */
-test("Open: the contract-holder panel's approve and deposit calldata, submitted as shown, deposits (R9-16)", async ({ page }) => {
-  const sc = scenario("open");
-  const holder = state().holders.H2 as Address;
-  const client = fork();
-  const raw = (method: string, params: unknown[]) => client.request({ method: method as never, params: params as never }) as Promise<unknown>;
-  const before = await client.readContract({ address: sc.migration as Address, abi: M, functionName: "deposited", args: [holder] });
-  await serveSnapshot(page, sc.snapshot, sc.checkpoints);
-  await openMigration(page, "open");
-  await expect(page.getByTestId("stage-badge")).toHaveText("Deposits open");
-  await openSection(page, "contract-holder-section");
-  await expect(page.getByTestId("contract-holder-warning")).toContainText("Do not move");
-  await page.getByTestId("contract-holder-address").fill(holder.toLowerCase());
-  await page.getByTestId("contract-holder-show").click();
-  await expect(page.getByTestId("contract-holder-kind")).toContainText("key-held");
-  await expect(page.getByTestId("contract-holder-leaf")).toHaveText(/^0x[0-9a-f]{64}$/);
-  await page.getByTestId("contract-holder-amount").fill("1000");
-  const to1 = (await page.getByTestId("ch-approve-to").innerText()) as Address;
-  const data1 = (await page.getByTestId("ch-approve-data").innerText()) as Hex;
-  const to2 = (await page.getByTestId("ch-deposit-to").innerText()) as Address;
-  const data2 = (await page.getByTestId("ch-deposit-data").innerText()) as Hex;
-  expect(await page.getByTestId("ch-approve-value").innerText()).toBe("0");
-  expect(await page.getByTestId("ch-deposit-value").innerText()).toBe("0");
-  expect(to2).toBe(sc.migration);
-  await raw("anvil_setBalance", [holder, "0x56BC75E2D63100000"]);
-  for (const [to, data] of [[to1, data1], [to2, data2]] as const) {
-    const hash = (await raw("eth_sendTransaction", [{ from: holder, to, data, value: "0x0" }])) as Hex;
-    expect((await client.waitForTransactionReceipt({ hash })).status).toBe("success");
-  }
-  const after = await client.readContract({ address: sc.migration as Address, abi: M, functionName: "deposited", args: [holder] });
-  expect(after - before).toBe(1000n * 10n ** 18n);
 });
 
 /**
