@@ -4,7 +4,7 @@
  * R9-18: the immutables (and the chain id and the tokens' metadata) are read once per client and migration and kept; each tick is then one
  * block read and one Multicall3 batch for the migration's state, and one batch for the wallet. Every batched call is at the same block.
  */
-import { getAddress, type Abi, type Address, type Hex, type PublicClient } from "viem";
+import { getAddress, parseAbi, parseAbiItem, type Abi, type Address, type Hex, type PublicClient } from "viem";
 import { ERC20_ABI, MIGRATION_ABI, PHASE } from "./abi";
 import { MULTICALL3 } from "./arc";
 import { plainText } from "./text";
@@ -195,3 +195,60 @@ export async function readWallet(client: PublicClient, migration: Address, m: Mi
   const newBalance = m.fresh ? (r[i++] as bigint) : 0n;
   return { address: wallet, oldBalance, oldAllowance, deposited, lateDeposited, entitlement, claimed, refunded, newBalance };
 }
+
+/*
+ * Reads the holder app adds for Details, the steps and the logos. Each is made once per client and key and kept, outside the tick: the
+ * tick's own reads above are unchanged (one block read and one batch for the migration, one batch for the wallet).
+ */
+const timeCache = new WeakMap<object, Map<string, Promise<bigint>>>();
+const logoCache = new WeakMap<object, Map<string, Promise<string | null>>>();
+const cancelCache = new WeakMap<object, Map<string, Promise<bigint | null>>>();
+
+/** The snapshot block's timestamp ("Snapshot Dec 1, 19:00 UTC"). The contract stores only the block number. */
+export const snapshotTime = (client: PublicClient, snapshotBlock: bigint) => cached(timeCache, client, snapshotBlock.toString(), async () => (await client.getBlock({ blockNumber: snapshotBlock })).timestamp);
+
+const LOGO_ABI = parseAbi(["function logo() view returns (string)"]);
+/** A revert or empty return means the token has no logo(): that is an answer. Anything else (the network, a 429) is not, and is retried. */
+const NO_SUCH_FUNCTION = new Set(["ContractFunctionRevertedError", "ContractFunctionZeroDataError", "AbiDecodingZeroDataError"]);
+function isNoFunction(error: unknown): boolean {
+  for (let e = error as { name?: unknown; cause?: unknown } | undefined, i = 0; e && i < 10; e = e.cause as typeof e, i++) {
+    if (typeof e.name === "string" && NO_SUCH_FUNCTION.has(e.name)) return true;
+  }
+  return false;
+}
+
+/** Longest logo() value kept. It is untrusted text; lib/logo.ts decides whether it is an image address at all. */
+const MAX_LOGO_TEXT = 96 * 1024;
+
+/**
+ * The token's own on-chain logo() (every token launched on Argus has one: "the image written at launch"), or null when it has none.
+ * Read for exactly the token asked about, and on its own: it may revert, so it is never part of a batch that must not fail.
+ */
+export const tokenLogo = (client: PublicClient, token: Address) =>
+  cached(logoCache, client, token.toLowerCase(), async () => {
+    try {
+      const v = await client.readContract({ address: token, abi: LOGO_ABI, functionName: "logo" });
+      return typeof v === "string" && v.length > 0 && v.length <= MAX_LOGO_TEXT ? v : null;
+    } catch (error) {
+      if (isNoFunction(error)) return null;
+      throw error;
+    }
+  });
+
+const CANCELLED_EVENT = parseAbiItem("event MigrationCancelled(address indexed by, bool stale)");
+
+/**
+ * When the migration was cancelled ("Cancelled Dec 10"): the block time of its MigrationCancelled log, searched from the deployment's
+ * block. The contract has no getter for it. One attempt per page load: if the logs can't be read, null, and the caption is "Cancelled".
+ */
+export const cancelTime = (client: PublicClient, migration: Address, deployTx: Hex) =>
+  cached(cancelCache, client, migration.toLowerCase(), async () => {
+    try {
+      const receipt = await client.getTransactionReceipt({ hash: deployTx });
+      const logs = await client.getLogs({ address: migration, event: CANCELLED_EVENT, fromBlock: receipt.blockNumber, toBlock: "latest" });
+      if (logs.length === 0 || logs[0].blockNumber === null) return null;
+      return (await client.getBlock({ blockNumber: logs[0].blockNumber })).timestamp;
+    } catch {
+      return null;
+    }
+  });
