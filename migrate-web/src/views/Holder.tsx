@@ -1,27 +1,27 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Address, Chain, PublicClient } from "viem";
 import { useAccount, useConnect, useDisconnect, useWalletClient } from "wagmi";
-import { LateQuoteRefused, quoteLateClaim } from "@tools/late-quote-lib.js";
-import { latePayout, lateShare, payoutProblem, staleDataSentence } from "../lib/late";
-import { TICK_MS, isRateLimited, nextTickMs, verifyRound } from "../lib/poll";
-import { multicallProblem, takeRateLimited } from "../lib/arc";
-import { checkpointUrl, KEEP_KAIRO_WARNING, KEEP_LP_WARNING, lateLimit, limitSentence, NO_CHECKPOINT_YET, type LateLimit } from "../lib/eligibility";
+import { latePayout, lateShare, payoutProblem } from "../lib/late";
+import { KEEP_KAIRO_WARNING, KEEP_LP_WARNING, lateLimit, limitSentence, NO_CHECKPOINT_YET, type LateLimit } from "../lib/eligibility";
 import { LP_CREDIT_WARNING, lateRateSentence, sharedRateWarning, feeWarning, usdcFlowWarning, deadlineDay, withdrawDeadlineText, withdrawDeadlineWarning } from "../lib/wording";
 import { newSymbolCheck, newTokenLabel, revealSymbol } from "../lib/token-label";
 import { contractHolderWarning, isContractHolder } from "../lib/contract-holder";
 import { ContractHolder } from "./ContractHolder";
 import type { PageConfig } from "../config";
-import { ERC20_ABI, MIGRATION_ABI, PHASE, PHASES } from "../lib/abi";
+import { PHASE, PHASES } from "../lib/abi";
 import { amount as fmt, bps, countdown, parseAmount, utc } from "../lib/format";
-import { checkEligibility, chainProblem, verifyMigration, type Eligibility, type Verdict } from "../lib/safety";
-import { readMigration, readWallet, type MigrationState, type WalletState } from "../lib/reads";
-import { sendChecked } from "../lib/send";
+import { chainProblem, type Eligibility } from "../lib/safety";
+import type { MigrationState, WalletState } from "../lib/reads";
 import { holderPanel } from "./panel";
 import { burnAllEarlySentence, burnAllGate } from "../lib/gating";
 import { explainError } from "../lib/errors";
+import { BURN_WARNING_SECONDS } from "../lib/stage";
+import { useTicker } from "../hooks/useTicker";
+import { useMigration } from "../hooks/useMigration";
+import { runBurn, runDeposit, runLateClaim, runSimple, useSend, type SendContext } from "../hooks/useActions";
 
-/** The day-90 warning starts this long before the burn. */
-export const BURN_WARNING_SECONDS = 14n * 86_400n;
+/** The day-90 warning starts this long before the burn. Now defined in lib/stage.ts; re-exported for callers of this module. */
+export { BURN_WARNING_SECONDS };
 
 interface Props {
   config: PageConfig;
@@ -36,88 +36,13 @@ export function Holder({ config, read, chain }: Props) {
   const [refusedWalletChain, setRefusedWalletChain] = useState<number | null>(null);
   const { disconnect } = useDisconnect();
   const { data: wallet } = useWalletClient();
-  const [verdict, setVerdict] = useState<Verdict | null>(null);
-  const [m, setM] = useState<MigrationState | null>(null);
-  const [w, setW] = useState<WalletState | null>(null);
-  const [snapshotText, setSnapshotText] = useState<string | null>(null);
-  // HH3: one checkpoint file per on-chain eligibility root, published beside the snapshot. Keyed by the roots, so a new upload reloads.
-  const [checkpoints, setCheckpoints] = useState<{ key: string; texts: string[] } | null>(null);
-  const [checkpointError, setCheckpointError] = useState<string | null>(null);
-  const [snapshotError, setSnapshotError] = useState<string | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [tick, setTick] = useState(0);
-  const refresh = useCallback(() => setTick((t) => t + 1), []);
-  // R9-18: a read that failed on a 429 backs the next tick off too, as a 429 the transport saw does.
-  const rateLimitedRead = useRef(false);
-  // R9-18: Multicall3 must have code before the page reads through it. undefined: not known yet (retried each tick).
-  const [mcProblem, setMcProblem] = useState<string | null | undefined>(undefined);
-  useEffect(() => {
-    if (mcProblem !== undefined) return;
-    let live = true;
-    multicallProblem(read).then((problem) => live && setMcProblem(problem), () => undefined);
-    return () => {
-      live = false;
-    };
-  }, [read, mcProblem, tick]);
-
-  // R9-18: the full check once at load and then every VERIFY_EVERY_TICKS ticks; every send runs it again first (useSend).
-  const round = verifyRound(tick);
-  useEffect(() => {
-    if (mcProblem !== null) return;
-    let live = true;
-    verifyMigration(read, config.migration, config.deployTx).then((v) => {
-      if (!live) return;
-      // Page audit round 2, L-1: a transient read failure doesn't unmount the actions (and their in-flight lock); a real refusal does.
-      setVerdict((prev) => (prev?.ok && !v.ok && v.transient ? prev : v));
-    });
-    return () => {
-      live = false;
-    };
-  }, [read, config.migration, config.deployTx, round, mcProblem]);
-
-  // R9-18: one tick every TICK_MS; after an HTTP 429 the next one waits twice as long, up to MAX_TICK_MS.
-  useEffect(() => {
-    let delay = TICK_MS;
-    let id: ReturnType<typeof setTimeout>;
-    const schedule = () => {
-      id = setTimeout(() => {
-        const limited = takeRateLimited() || rateLimitedRead.current;
-        rateLimitedRead.current = false;
-        delay = nextTickMs(delay, limited);
-        refresh();
-        schedule();
-      }, delay);
-    };
-    schedule();
-    return () => clearTimeout(id);
-  }, [refresh]);
-
-  // R9-18: the reads run once per tick. They depend on whether the verdict allows reading, not on the verdict object, which a re-check
-  // replaces: depending on the object ran every read twice per tick.
-  const readable = !!verdict && (verdict.ok || !!verdict.ownerOnly);
-  useEffect(() => {
-    // Page audit round 4, M-1: owner-only mode must still read the state, or the claim it promises never renders.
-    if (!readable) return;
-    let live = true;
-    readMigration(read, config.migration)
-      .then(async (state) => {
-        if (!live) return;
-        setM(state);
-        setLoadError(null);
-        if (address) {
-          const wallet = await readWallet(read, config.migration, state, address);
-          // Page audit round 2, L-4: an account switch while this read was in flight must not show the old account's position.
-          if (live) setW(wallet);
-        } else setW(null);
-      })
-      .catch((e) => {
-        if (isRateLimited(e)) rateLimitedRead.current = true;
-        if (live) setLoadError(explainError(e));
-      });
-    return () => {
-      live = false;
-    };
-  }, [readable, read, config.migration, address, tick]);
+  // The tick, the contract check, the reads and the snapshot and checkpoint files live in hooks/useTicker.ts and hooks/useMigration.ts,
+  // moved there as they were. This view is migration 1 with the connected wallet as its subject.
+  const entry = useMemo(() => ({ address: config.migration, deployTx: config.deployTx, snapshotUrl: config.snapshotUrl, usdcMigrated: null }), [config.migration, config.deployTx, config.snapshotUrl]);
+  const ticker = useTicker(read);
+  const { refresh, mcProblem } = ticker;
+  const engine = useMigration({ read, entry, subject: address ?? null, ticker });
+  const { verdict, m, w, loadError, snapshotText, snapshotError, eligibility, checkpointError } = engine;
 
   // R9-16: is the connected wallet itself a contract (a Safe or a smart account, not an EIP-7702 delegated EOA)?
   const [connectedContract, setConnectedContract] = useState<Address | null>(null);
@@ -130,58 +55,6 @@ export function Holder({ config, read, chain }: Props) {
       live = false;
     };
   }, [read, address]);
-
-  useEffect(() => {
-    if (!m || m.phase === PHASE.Created || snapshotText !== null) return;
-    // The snapshot URL is one of the page's two network destinations (PRD v1.9 §9.1). Its contents are checked, never trusted.
-    fetch(config.snapshotUrl, { cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer", redirect: "error" })
-      .then(async (r) => {
-        if (!r.ok) throw new Error(`the snapshot file answered ${r.status}`);
-        setSnapshotText(await r.text());
-        setSnapshotError(null);
-      })
-      .catch((e) => setSnapshotError(`The snapshot file couldn't be loaded: ${e instanceof Error ? e.message : String(e)}`));
-  }, [m, config.snapshotUrl, snapshotText]);
-
-  // HH3: the checkpoint files, once claims are open and the Safe has uploaded at least one root. Checked, never trusted (lib/eligibility).
-  const rootsKey = m ? m.eligibilityRoots.map((r) => `${r.root}:${r.checkpointBlock}`).join(",") : "";
-  useEffect(() => {
-    if (!m || m.phase !== PHASE.Claiming || m.eligibilityRoots.length === 0 || checkpoints?.key === rootsKey) return;
-    let live = true;
-    Promise.all(
-      m.eligibilityRoots.map((_, i) =>
-        fetch(checkpointUrl(config.snapshotUrl, i), { cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer", redirect: "error" }).then(async (r) => {
-          if (!r.ok) throw new Error(`checkpoint-${i}.json answered ${r.status}`);
-          return r.text();
-        }),
-      ),
-    )
-      .then((texts) => {
-        if (!live) return;
-        setCheckpoints({ key: rootsKey, texts });
-        setCheckpointError(null);
-      })
-      .catch((e) => live && setCheckpointError(`The balance check couldn't be loaded: ${e instanceof Error ? e.message : String(e)}`));
-    return () => {
-      live = false;
-    };
-  }, [m, rootsKey, config.snapshotUrl, checkpoints?.key, tick]);
-
-  // Page audit round 3, L-1: a refused or failed snapshot is fetched again on the next tick, so a bad response doesn't stick.
-  const [snapshotRetry, setSnapshotRetry] = useState(0);
-  useEffect(() => {
-    setSnapshotRetry((n) => n + 1);
-  }, [tick]);
-  const eligibility: Eligibility | null = useMemo(() => {
-
-    if (!m || !address || snapshotText === null) return null;
-    return checkEligibility(snapshotText, { chainId: m.chainId, merkleRoot: m.merkleRoot, snapshotBlock: m.snapshotBlock, oldToken: m.oldToken }, address);
-  }, [m, address, snapshotText]);
-
-  useEffect(() => {
-    if (eligibility?.kind === "refused" || snapshotError) setSnapshotText(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [snapshotRetry]);
 
   const wrongChain = m ? chainProblem(isConnected ? walletChainId : (refusedWalletChain ?? undefined), m.chainId) : null;
 
@@ -271,7 +144,7 @@ export function Holder({ config, read, chain }: Props) {
                 </p>
               )}
               {/* R9-18: keyed by account, so nothing one account was told (an approval that "still stands") survives a wallet switch. */}
-              <WalletPanel key={`w-${address}`} m={m} w={w && w.address === address ? w : null} eligibility={eligibility} snapshotError={snapshotError} checkpoints={checkpoints?.key === rootsKey ? checkpoints.texts : null} checkpointError={checkpointError} ownerProblem={verdict && !verdict.ok ? verdict.reason : null} config={config} read={read} chain={chain} wallet={wallet ?? null} account={address} onDone={refresh} />
+              <WalletPanel key={`w-${address}`} m={m} w={w && w.address === address ? w : null} eligibility={eligibility} snapshotError={snapshotError} checkpoints={engine.checkpoints} checkpointError={checkpointError} ownerProblem={verdict && !verdict.ok ? verdict.reason : null} config={config} read={read} chain={chain} wallet={wallet ?? null} account={address} onDone={refresh} />
               {/* M1.9: burnAll() needs no snapshot entry, so any connected wallet sees it, whatever the snapshot file says. */}
               <BurnAll key={`b-${address}`} m={m} w={w && w.address === address ? w : null} eligibility={eligibility} snapshotError={snapshotError} ownerProblem={verdict && !verdict.ok ? verdict.reason : null} config={config} read={read} chain={chain} wallet={wallet ?? null} account={address} onDone={refresh} />
             </>
@@ -482,67 +355,11 @@ function Action(p: WalletProps & { snapshotBalance: bigint; proof: `0x${string}`
   return null;
 }
 
-/**
- * Page audit round 2, L-1: accounts with a transaction that may still land. Module-level, so a re-render or remount of an action
- * can't forget it; only a page reload clears it, and the message tells the holder to check the hash first.
- */
-const pendingByAccount = new Set<Address>();
-
-/** The only sends an owner-only warning still allows: none takes a proof, and none gives the owner anything. */
-const OWNER_ONLY_ALLOWED = new Set(["claim", "refund", "cancelStale", "burnAll"]);
-
-function useSend(p: WalletProps) {
-  const [busyState, setBusyState] = useState(false);
-  const [, setLockTick] = useState(0);
-  const locked = pendingByAccount.has(p.account);
-  const setLocked = (on: boolean) => {
-    if (on) pendingByAccount.add(p.account);
-    setLockTick((t) => t + 1);
-  };
-  const busy = busyState || locked;
-  const setBusy = (v: boolean) => setBusyState(v);
-  const [message, setMessage] = useState<string | null>(null);
-  // R9-18: the last send found the wallet on another account. Nothing is then said about this account's approval.
-  const switchedRef = useRef(false);
-  const send = async (address: Address, abi: import("viem").Abi, functionName: string, args: readonly unknown[], o: { proofFree?: boolean } = {}) => {
-    if (!p.wallet) {
-      setMessage("Your wallet isn't ready. Reconnect it.");
-      return false;
-    }
-    // Re-check the contract before every send: the verdict on screen may be minutes old.
-    const v = await verifyMigration(p.read, p.config.migration, p.config.deployTx);
-    // Round 3, M-1: an owner-only refusal still allows claim, refund and cancelStale; never deposit or a late claim. Page audit M1.9
-    // round 1, L-2: the caller's flag alone isn't enough; the function must be one of the fixed set that gives the owner nothing.
-    if (!v.ok && !(v.ownerOnly && o.proofFree && OWNER_ONLY_ALLOWED.has(functionName))) {
-      setMessage(v.reason);
-      return false;
-    }
-    const r = await sendChecked({ read: p.read, wallet: p.wallet, chain: p.chain, account: p.account, address, abi, functionName, args });
-    switchedRef.current = !r.ok && r.switched === true;
-    if (!r.ok) {
-      setMessage(r.message);
-      // L-3: a transaction that may still land locks every action until the page is reloaded.
-      if (r.pending) setLocked(true);
-    }
-    return r.ok;
-  };
-  /** Page audit round 2, L-5: any throw in a click handler becomes a sentence, and the button is released. */
-  const guarded = (fn: () => Promise<void>) => async () => {
-    setBusy(true);
-    setMessage(null);
-    try {
-      await fn();
-    } catch (error) {
-      setMessage(explainError(error));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return { busy, setBusy, message, setMessage, send, guarded, switched: () => switchedRef.current };
-}
+/** The send context for hooks/useActions.ts, where useSend, the exact approval and every send handler now live, moved as they were. */
+const ctxOf = (p: WalletProps): SendContext => ({ read: p.read, chain: p.chain, wallet: p.wallet, account: p.account, migration: p.config.migration, deployTx: p.config.deployTx });
 
 function Simple(p: WalletProps & { label: string; fn: string; testid: string; note: string }) {
-  const s = useSend(p);
+  const s = useSend(ctxOf(p));
   return (
     <div className="action">
       <p>{p.note}</p>
@@ -550,11 +367,7 @@ function Simple(p: WalletProps & { label: string; fn: string; testid: string; no
         data-testid={p.testid}
         disabled={s.busy}
         onClick={s.guarded(async () => {
-          const ok = await s.send(p.config.migration, MIGRATION_ABI, p.fn, [], { proofFree: ["claim", "refund", "cancelStale"].includes(p.fn) });
-          if (ok) {
-            s.setMessage("Done.");
-            p.onDone();
-          }
+          await runSimple(s, ctxOf(p), p.fn, p.onDone);
         })}
       >
         {s.busy ? "Waiting for your wallet…" : p.label}
@@ -574,7 +387,7 @@ function CancelStale(p: WalletProps) {
  */
 function BurnAll(p: WalletProps) {
   const gate = burnAllGate(p.m);
-  const s = useSend(p);
+  const s = useSend(ctxOf(p));
   const [confirmed, setConfirmed] = useState(false);
   // Page audit M1.9 round 2, L-4: a tick is for one wallet and one attempt.
   useEffect(() => setConfirmed(false), [p.account]);
@@ -605,19 +418,8 @@ function BurnAll(p: WalletProps) {
         data-testid="burn-all-send"
         disabled={s.busy || !confirmed}
         onClick={s.guarded(async () => {
-          // Refused before burnAt with a sentence, read from the chain's clock at the head, not the visitor's.
-          const head = await p.read.getBlock();
-          const now = burnAllGate({ phase: p.m.phase, now: head.timestamp, burnAt: p.m.burnAt });
-          if (now?.kind === "early") {
-            s.setMessage(burnAllEarlySentence(utc(now.burnAt), true));
-            return;
-          }
-          setConfirmed(false);
-          const ok = await s.send(p.config.migration, MIGRATION_ABI, "burnAll", [], { proofFree: true });
-          if (ok) {
-            s.setMessage("Burned.");
-            p.onDone();
-          }
+          // The click-time check on a fresh head, the untick and the send are in hooks/useActions.ts runBurn.
+          await runBurn(s, ctxOf(p), p.m, () => setConfirmed(false), p.onDone);
         })}
       >
         {s.busy ? "Waiting for your wallet…" : "Burn what's left"}
@@ -627,19 +429,12 @@ function BurnAll(p: WalletProps) {
   );
 }
 
-/** Exact-amount approval, never unlimited (PRD v1.9 §9.3). */
-async function approveExact(s: ReturnType<typeof useSend>, p: WalletProps, token: Address, amount: bigint): Promise<boolean> {
-  const allowance = (await p.read.readContract({ address: token, abi: ERC20_ABI, functionName: "allowance", args: [p.account, p.config.migration] })) as bigint;
-  if (allowance === amount) return true;
-  return s.send(token, ERC20_ABI, "approve", [p.config.migration, amount]);
-}
-
 function Deposit(p: WalletProps & { snapshotBalance: bigint; proof: `0x${string}`[] }) {
   const { m, w } = p;
   const room = w ? p.snapshotBalance - w.deposited : 0n;
   const max = w ? (room < w.oldBalance ? room : w.oldBalance) : 0n;
   const [text, setText] = useState("");
-  const s = useSend(p);
+  const s = useSend(ctxOf(p));
   const parsed = parseAmount(text, m.old.decimals);
   const tooMuch = parsed !== null && parsed > max;
   if (room <= 0n) return <p data-testid="deposit-full">You have deposited your whole snapshot balance.</p>;
@@ -662,16 +457,9 @@ function Deposit(p: WalletProps & { snapshotBalance: bigint; proof: `0x${string}
         disabled={s.busy || parsed === null || parsed === 0n || tooMuch}
         onClick={s.guarded(async () => {
           if (parsed === null) return;
-          const approved = await approveExact(s, p, m.oldToken, parsed);
-          const ok = approved && (await s.send(p.config.migration, MIGRATION_ABI, "deposit", [parsed, p.snapshotBalance, p.proof]));
-          // Page audit round 4, L-3: after a mined approval, "nothing was sent" is not the whole story.
-          // R9-18: never after a wallet switch, and always naming the account the approval is from.
-          if (approved && !ok && !s.switched()) s.setMessage((prev) => `${prev ?? "The deposit didn't go through."} The exact approval of this amount from ${p.account} to the migration still stands; only this migration can use it, and only when that account sends.`);
-          if (ok) {
-            s.setMessage("Deposited.");
-            setText("");
-            p.onDone();
-          }
+          // The exact approval, the deposit and the "approval still stands" sentence are in hooks/useActions.ts runDeposit.
+          const hash = await runDeposit(s, ctxOf(p), m, { amount: parsed, snapshotBalance: p.snapshotBalance, proof: p.proof }, p.onDone);
+          if (hash) setText("");
         })}
       >
         {s.busy ? "Waiting for your wallet…" : "Approve exactly and deposit"}
@@ -696,7 +484,7 @@ function LateClaim(p: WalletProps & { snapshotBalance: bigint; proof: `0x${strin
   const max = w ? (room < w.oldBalance ? room : w.oldBalance) : 0n;
   const [text, setText] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
-  const s = useSend(p);
+  const s = useSend(ctxOf(p));
   const parsed = parseAmount(text, m.old.decimals);
   if (!w) return null;
   if (limit?.kind === "no-checkpoint") return <p className="note" data-testid="late-no-checkpoint">{NO_CHECKPOINT_YET}</p>;
@@ -752,54 +540,10 @@ function LateClaim(p: WalletProps & { snapshotBalance: bigint; proof: `0x${strin
         disabled={s.busy || !valid || refusal !== null}
         onClick={s.guarded(async () => {
           if (!valid || parsed === null) return;
-          // R10-05 kept: the head first, before anything is asked of the wallet. The payout itself doesn't move, but the phase, burnAt, the
-          // limit and the reserve left on screen are only today's if the head is, so a stale endpoint stops here, with no approval sent.
-          const first = await p.read.getBlock();
-          const staleFirst = staleDataSentence(m.chainId, first.timestamp);
-          if (staleFirst) {
-            setProblem(staleFirst);
-            return;
-          }
-          if (first.timestamp >= m.burnAt) {
-            setProblem("The claim window has closed. What is left in the contract burns.");
-            return;
-          }
-          const before = (await p.read.readContract({ address: m.oldToken, abi: ERC20_ABI, functionName: "allowance", args: [p.account, p.config.migration] })) as bigint;
-          const approved = await approveExact(s, p, m.oldToken, parsed);
-          // R10-05: from here on an exact approval may have been mined; every refusal below says it stands.
-          const stands = approved && before !== parsed ? `The exact approval of this amount from ${p.account} to the migration, mined just now, still stands; only this migration can use it, and only when that account sends.` : "";
-          if (!approved) return;
-          // R9-11: and again immediately before sending.
-          const head = await p.read.getBlock();
-          const stale = staleDataSentence(m.chainId, head.timestamp);
-          if (stale) {
-            setProblem(stale);
-            if (stands) s.setMessage(stands);
-            return;
-          }
-          // HH5: the tools' own quote at this head (late-quote-lib quoteLateClaim): the same fixed amount, to the raw unit, and its refusals
-          // (the phase, burnAt, ZeroPayout, LATE_RESERVE). A different amount means the page's read is old: show the new one, send nothing.
-          let q;
-          try {
-            q = await quoteLateClaim(p.read, { chainId: m.chainId, migration: p.config.migration, amount: parsed, blockNumber: head.number });
-          } catch (e) {
-            setProblem(e instanceof LateQuoteRefused ? `Not sent: ${e.message}` : explainError(e));
-            if (stands) s.setMessage(stands);
-            return;
-          }
-          if (pay && q.payout !== pay.payout) {
-            setProblem(`The migration now pays ${fmt(q.payout, fresh.decimals, fresh.symbol)} for this amount, not the figure shown. Nothing was sent; reload and send again.`);
-            if (stands) s.setMessage(stands);
-            return;
-          }
-          // HH5: four arguments, no minimum and no deadline: the payout is fixed. The send simulates first (useSend).
-          const ok = await s.send(p.config.migration, MIGRATION_ABI, "lateDepositAndClaim", [parsed, p.snapshotBalance, p.proof, okLimit.eligibility.map((e) => ({ amount: e.amount, proof: e.proof }))]);
-          if (!ok && !s.switched()) s.setMessage((prev) => `${prev ?? "The late claim didn't go through."} The exact approval of this amount from ${p.account} to the migration still stands; only this migration can use it, and only when that account sends.`);
-          if (ok) {
-            s.setMessage("Late claim done.");
-            setText("");
-            p.onDone();
-          }
+          // Both 60 second checks, the window check, the exact approval, the tools' quote at the head and the send are in
+          // hooks/useActions.ts runLateClaim, moved as they were.
+          const hash = await runLateClaim(s, ctxOf(p), m, { amount: parsed, snapshotBalance: p.snapshotBalance, proof: p.proof, eligibility: okLimit.eligibility, shownPayout: pay ? pay.payout : null, fresh }, setProblem, p.onDone);
+          if (hash) setText("");
         })}
       >
         {s.busy ? "Waiting for your wallet…" : "Approve exactly and send"}
