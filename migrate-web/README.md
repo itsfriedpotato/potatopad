@@ -148,3 +148,7 @@ src/views/Holder.tsx  one migration's page: the engine, the resolver and v1's se
 src/views/Team.tsx    the read-only team view and the runbook
 e2e/                  the fork (fork-kit.ts), the fixture, the servers, the test wallet, the specs
 ```
+
+## What the page keeps in the browser
+
+Only the hashes of the transactions it sent, per migration and account (`localStorage`, `src/lib/sent.ts`), so "View transaction" is still there after a reload. A kept hash is a link to the explorer and nothing else: whether a deposit, claim or refund is shown as done is read from the chain every time. Clearing site data only removes the links.

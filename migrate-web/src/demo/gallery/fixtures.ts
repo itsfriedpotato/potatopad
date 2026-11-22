@@ -77,6 +77,8 @@ const limit = (max: bigint, used = 0n): LateState => ({ kind: "ok", limit: max, 
 
 const connected = { kind: "connected", address: HOLDER } as const;
 const checked = { kind: "checked", address: HOLDER } as const;
+/** The design's stand-in for an address that is not in the snapshot (page 10). */
+const stranger = { kind: "checked", address: "0x1111111111111111111111111111111111111111" } as const;
 const nobody = { kind: "none" } as const;
 
 export function input(over: Partial<ViewInput> = {}): ViewInput {
@@ -143,7 +145,7 @@ export const FIXTURES = {
 
   B1: page("Deposits open, not connected", 8, "B1", { subject: nobody, w: null, eligibility: null }, { phonePage: 44 }),
   B2: page("An address checked", 9, "B2", { subject: checked, ...canDeposit }),
-  B3: page("A checked address not in the snapshot", 10, "B3", { subject: checked, eligibility: notInSnapshot }),
+  B3: page("A checked address not in the snapshot", 10, "B3", { subject: stranger, eligibility: notInSnapshot }),
   B4: page("Deposit", 11, "B4", canDeposit, { phonePage: 44 }),
   B5: page("Holds less than its snapshot balance", 12, "B5", { w: wallet({ oldBalance: k(350_000n) }) }),
   B6: page("Sending", 13, "B4", canDeposit, { overlay: { busy: true, step: "approve" } }),

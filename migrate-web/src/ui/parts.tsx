@@ -128,7 +128,7 @@ export function InfoTip({ text, initialOpen = false }: { text: string; initialOp
   return (
     <span className="tip" data-open={open ? "true" : "false"}>
       <button type="button" className="tip-button" aria-label={NAMES.moreInfo} aria-describedby={id} aria-expanded={open} data-testid="tip" onClick={() => setOpen((v) => !v)} onBlur={() => setOpen(false)}>
-        <InfoIcon size={13} />
+        <InfoIcon size={14} />
       </button>
       <span className="tip-box" role="tooltip" id={id}>
         {text}

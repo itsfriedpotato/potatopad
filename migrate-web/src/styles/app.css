@@ -138,7 +138,7 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 .wallet-card .figure + .new-contract { margin-top: 19px; }
 .note, .red-line { position: relative; margin: var(--space-3) 0 0; font-size: var(--text-caption); text-align: center; color: var(--muted-foreground); }
 .note { display: flex; justify-content: center; }
-.note-in { position: relative; display: inline-flex; align-items: center; gap: 6px; }
+.note-in { position: relative; display: inline-flex; align-items: center; gap: 5px; }
 .red-line { margin-top: 13px; font-size: var(--text-small); color: var(--destructive); overflow-wrap: anywhere; }
 .red-line.left { text-align: left; }
 .tx-link { display: flex; width: fit-content; align-items: center; gap: 6px; margin-top: 10px; font-size: var(--text-caption); color: var(--muted-foreground); text-decoration: none; }
