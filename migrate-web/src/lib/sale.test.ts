@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { encodeAbiParameters, pad, toEventSelector, type Address, type Hex } from "viem";
 import { expect, test } from "vitest";
+import { ARC_OWNER_SAFE } from "@tools/migration-checks.js";
 import { V3_SWAP_TOPIC } from "@tools/own-launch.js";
 import { PHASE } from "./abi";
 import type { MigrationState } from "./reads";
@@ -226,6 +227,9 @@ test("the search exists only once claims have opened, and only for a withdrawal 
   for (const phase of [PHASE.Created, PHASE.Open, PHASE.Withdrawn, PHASE.Cancelled]) expect(saleFactsOf(MIGRATION, m({ phase })), String(phase)).toBeNull();
   expect(saleFactsOf(MIGRATION, m({ withdrawnAmount: 0n }))).toBeNull();
   expect(saleFactsOf(MIGRATION, m({ claimStart: 0n }))).toBeNull();
+  // An owner-only verdict still reads the migration, and there owner() can be anyone: only the pinned Safe's sale is looked for.
+  expect(SAFE).toBe(ARC_OWNER_SAFE);
+  expect(saleFactsOf(MIGRATION, m({ owner: STRANGER }))).toBeNull();
 });
 
 test("what is shown: the chain's figure when there is one, the operator's setting only without it, and nothing with neither", () => {

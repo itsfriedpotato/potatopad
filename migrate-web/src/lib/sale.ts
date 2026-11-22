@@ -8,7 +8,7 @@
  * the page reads the same log with the same function and shows what it returns.
  *
  * Why a stranger can't forge or blur it. Every address used is one the page has already verified: the migration (pinned code and
- * deployment), its `owner()` (the pinned Safe) and its immutables `sourcePool`, `oldToken` and `quoteToken` (the tools' Arc pins).
+ * deployment), its `owner()` (held to the pinned Safe by saleFactsOf below, or nothing is searched) and its immutables `sourcePool`, `oldToken` and `quoteToken` (the tools' Arc pins).
  *   - The withdrawal is the verified migration's own `DepositsWithdrawn` log. It is emitted once (the phase leaves Open), must name the
  *     Safe as the receiver, and must state exactly the stored `withdrawnAmount`.
  *   - The sale must be a `Swap` log of the pinned pool, after that withdrawal and before claims opened, that pays the Safe, takes in
@@ -25,6 +25,7 @@
  * VITE_USDC_MIGRATED, or to the plain "Migrated".
  */
 import { decodeEventLog, getAddress, parseAbi, toEventSelector, type Address, type Hex, type PublicClient } from "viem";
+import { ARC_OWNER_SAFE } from "@tools/migration-checks.js";
 import { checkSale, V3_SWAP_TOPIC, type LaunchLog } from "@tools/own-launch.js";
 import { PHASE } from "./abi";
 import { snapshotTime, type MigrationState } from "./reads";
@@ -64,8 +65,14 @@ export interface SaleFacts {
   head: { number: bigint; time: bigint };
 }
 
-/** The facts of a migration whose pool has migrated and whose claims have opened (Claiming or Burned); null in every other phase. */
+/**
+ * The facts of a migration whose pool has migrated and whose claims have opened (Claiming or Burned); null in every other phase.
+ * Null too unless the owner read is the pinned Argus Safe itself. The page also reads a migration whose verdict is owner-only (the
+ * contract is the pinned one, its owner is not, or not only, the Safe), and there `owner()` is whoever holds it now: a sale that
+ * address paid for is not the Safe's, so no chain figure is looked for and the fallback applies.
+ */
 export function saleFactsOf(migration: Address, m: MigrationState): SaleFacts | null {
+  if (!same(m.owner, ARC_OWNER_SAFE)) return null;
   if (m.phase !== PHASE.Claiming && m.phase !== PHASE.Burned) return null;
   if (m.claimStart === 0n || m.withdrawnAmount === 0n || m.snapshotBlock === 0n || m.now < m.claimStart) return null;
   return { migration, owner: m.owner, sourcePool: m.sourcePool, oldToken: m.oldToken, quoteToken: m.quoteToken, withdrawnAmount: m.withdrawnAmount, totalDeposited: m.totalDeposited, claimStart: m.claimStart, snapshotBlock: m.snapshotBlock, head: { number: m.block, time: m.now } };
