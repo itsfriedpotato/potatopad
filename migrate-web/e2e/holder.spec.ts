@@ -180,6 +180,10 @@ test("Open: a tampered proofs.json is refused: the Stop card, the Can't verify b
   await useTestWallet(page, { account: who });
   await serveSnapshot(page, JSON.stringify(o));
   await openMigration(page, "open");
+  // Said before anyone connects: no invitation to deposit, no Connect button on the card, the badge already red.
+  await cardIn(page, "STOP");
+  await expect(page.getByTestId("stage-badge")).toHaveText("Can't verify");
+  await expect(page.getByTestId("action")).toHaveCount(0);
   await connect(page);
   // The contract itself verified, so this is the Stop card inside the page (B13's words); a wrong contract is the test below.
   await cardIn(page, "STOP");
@@ -685,6 +689,8 @@ test("HH5: before any balance check nothing is offered, and a balance-check file
   await expect(page2.getByTestId("headline")).toHaveText("Preparing your claim");
   await expect(page2.getByTestId("figure")).toHaveCount(0);
   await expect(page2.getByTestId("action")).toHaveCount(0);
+  // A file that can't be fetched at all is said, so nobody waits without knowing why.
+  await expect(page2.getByTestId("red-line")).toHaveText("The balance check couldn't be loaded. The page tries again by itself.");
   await page2.close();
 });
 
