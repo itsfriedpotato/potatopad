@@ -5,7 +5,8 @@
  * network use is reads through the configured RPC.
  */
 import { useEffect, useMemo, useState } from "react";
-import { getAddress, isAddress, type Address, type Hex, type PublicClient } from "viem";
+import { type Address, type Hex, type PublicClient } from "viem";
+import { parseHolderAddress } from "../lib/address";
 import type { PageConfig } from "../config";
 import { ERC20_ABI, MIGRATION_ABI, PHASE } from "../lib/abi";
 import { contractHolderWarning, contractHolderCalls, holderKind, type ContractHolderCalls, type HolderKind } from "../lib/contract-holder";
@@ -61,16 +62,8 @@ export function contractHolderOffer(o: { depositOpen: boolean; ownerProblem: str
   }
 }
 
-/**
- * R10-25: the typed address, or why it isn't one. viem's getAddress doesn't check a mixed-case checksum, so the "wrong checksum" sentence
- * was unreachable; the strict check makes it reachable. All lower case (no checksum to get wrong) is accepted.
- */
-export function parseHolderAddress(raw: string): { ok: true; holder: Address } | { ok: false; problem: string } {
-  const t = raw.trim();
-  if (!isAddress(t, { strict: false })) return { ok: false, problem: "That isn't an address." };
-  if (!isAddress(t, { strict: true })) return { ok: false, problem: "That address has a wrong checksum: copy it again, or type it all in lower case." };
-  return { ok: true, holder: getAddress(t) };
-}
+/** R10-25: the strict-checksum parse now lives in lib/address.ts, shared with the address check field. Re-exported for callers and tests. */
+export { parseHolderAddress };
 
 export function ContractHolder({ m, config, read, snapshotText, snapshotError, connected, ownerProblem = null }: Props) {
   const [text, setText] = useState(connected ?? "");

@@ -32,3 +32,99 @@ export function parseAmount(text: string, decimals: number): bigint | null {
 }
 
 export const bps = (n: bigint | number) => `${(Number(n) / 100).toFixed(2)}%`;
+
+/*
+ * The holder app's display formats (design section "Formats"). Display only: every send uses the raw bigint, never a formatted value.
+ * All of them are integer math on the raw amount and round DOWN, so the page never shows more than the chain will move.
+ */
+const group = (digits: string) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+const pow10 = (n: number) => 10n ** BigInt(n);
+
+/** "421,112.09": thousands separators and two decimals, rounded down. */
+export function figure(raw: bigint, decimals: number): string {
+  const cents = decimals >= 2 ? raw / pow10(decimals - 2) : raw * pow10(2 - decimals);
+  return `${group((cents / 100n).toString())}.${(cents % 100n).toString().padStart(2, "0")}`;
+}
+
+const COMPACT_UNITS: ReadonlyArray<readonly [bigint, string]> = [[10n ** 12n, "T"], [10n ** 9n, "B"], [10n ** 6n, "M"], [10n ** 3n, "K"]];
+
+/** "181.3M", "785.0M", "23.0K": always one decimal, rounded down. Under a thousand: "999.9". */
+export function compact1(raw: bigint, decimals: number): string {
+  const whole = raw / pow10(decimals);
+  for (const [size, suffix] of COMPACT_UNITS) {
+    if (whole >= size) {
+      const tenths = (raw * 10n) / (pow10(decimals) * size);
+      return `${group((tenths / 10n).toString())}.${tenths % 10n}${suffix}`;
+    }
+  }
+  const tenths = (raw * 10n) / pow10(decimals);
+  return `${tenths / 10n}.${tenths % 10n}`;
+}
+
+/**
+ * The Argus site's token card number format (its formatDisplayAmount, ported): 1,341 shows as "1.34K", 999 as "999", 12,400 as "12K".
+ * Used for the holder count only. The site prints a long dash for a value that isn't a number; here that case prints "0".
+ */
+export function displayCount(value: number, decimals = 2): string {
+  if (!Number.isFinite(value) || value === 0) return "0";
+  const fmt = (max: number) => new Intl.NumberFormat("en-US", { minimumFractionDigits: 0, maximumFractionDigits: max });
+  const magnitude = Math.abs(value);
+  const sign = value < 0 ? "-" : "";
+  if (magnitude >= 999.5e12) return `${sign}>999T`;
+  for (const [size, suffix] of [[1e12, "T"], [1e9, "B"], [1e6, "M"], [1e3, "K"]] as const) {
+    // Whole mantissas round 999.5K up to 1M, rather than displaying 1,000K.
+    if (magnitude >= size || magnitude >= size - size / 2_000) {
+      const scaled = magnitude / size;
+      return `${sign}${fmt(scaled >= 10 ? 0 : decimals).format(scaled)}${suffix}`;
+    }
+  }
+  const floor = 10 ** -decimals;
+  if (magnitude < floor) return `${value < 0 ? ">-" : "<"}${fmt(decimals).format(floor)}`;
+  return `${sign}${fmt(magnitude >= 10 ? 0 : decimals).format(magnitude)}`;
+}
+
+/** "1,341": a whole count in full. */
+export const fullCount = (n: number) => group(Math.trunc(n).toString());
+
+/** "23.1": part over total as a percentage with one decimal, rounded down. No "%" sign, so callers place it. A zero total is "0.0". */
+export function shareOf(part: bigint, total: bigint): string {
+  if (total <= 0n) return "0.0";
+  const tenths = (part * 1_000n) / total;
+  return `${tenths / 10n}.${tenths % 10n}`;
+}
+
+/** The bar's fill, 0 to 1. */
+export function shareFraction(part: bigint, total: bigint): number {
+  if (total <= 0n) return 0;
+  const f = Number((part * 10_000n) / total) / 10_000;
+  return f > 1 ? 1 : f;
+}
+
+/**
+ * "1.1463": new whole tokens per old whole token, four decimals, rounded down. rateWad is new base units per old base unit times 1e18
+ * (ArgusMigration.rateWad), so per whole token it is rateWad * 10^oldDecimals / 10^newDecimals / 1e18. Neither token is assumed to have 18.
+ */
+export function rate4(rateWad: bigint, oldDecimals: number, newDecimals: number): string {
+  const scaled = (rateWad * pow10(oldDecimals) * 10_000n) / (pow10(newDecimals) * 10n ** 18n);
+  return `${group((scaled / 10_000n).toString())}.${(scaled % 10_000n).toString().padStart(4, "0")}`;
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
+
+/** "Dec 15": month and day in UTC, no year. */
+export function dateShort(seconds: bigint): string {
+  const d = new Date(Number(seconds) * 1000);
+  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
+}
+
+/** "Mar 17, 15:00 UTC". */
+export function dateTime(seconds: bigint): string {
+  const d = new Date(Number(seconds) * 1000);
+  return `${dateShort(seconds)}, ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")} UTC`;
+}
+
+/** "0xDcAD...56F5": six characters, three dots, four characters. */
+export const shortAddress = (address: string) => `${address.slice(0, 6)}...${address.slice(-4)}`;
+
+/** A length in whole days: 7,776,000 seconds is "90". */
+export const wholeDays = (seconds: bigint) => (seconds / 86_400n).toString();
