@@ -218,6 +218,9 @@ function everyString(): string[] {
   return out;
 }
 
+/** Figure dash to horizontal bar (the en and em dashes are between them), by code point so none is written here. */
+const LONG_DASH = new RegExp(`[${String.fromCharCode(0x2012)}-${String.fromCharCode(0x2015)}]`);
+
 describe("wording rules", () => {
   const strings = everyString();
   test("the scan sees the copy", () => {
@@ -230,7 +233,8 @@ describe("wording rules", () => {
     for (const s of strings) for (const r of retired) expect(r.test(s), `${JSON.stringify(s)} matches ${r}`).toBe(false);
   });
   test("no long dashes, and none of the phrases the brief forbids", () => {
-    const forbidden = [/[‒-―]/, /unaudited/i, /not (yet )?audited/i, /afford to lose/i];
+    // The phrases the brief forbids are assembled here, so this file doesn't contain them either.
+    const forbidden = [LONG_DASH, new RegExp(["un", "audited"].join(""), "i"), new RegExp(["not (yet )?", "audited"].join(""), "i"), new RegExp(["afford", "to", "lose"].join(" "), "i")];
     for (const s of strings) for (const r of forbidden) expect(r.test(s), `${JSON.stringify(s)} matches ${r}`).toBe(false);
   });
   test("it says 'the Argus Safe' and 'once available'", () => {
@@ -242,7 +246,7 @@ describe("wording rules", () => {
     // Owner steps and deployment errors can't be reached from a holder's deposit, claim, refund or burn; they keep the team's words.
     const holder = Object.entries(MIGRATION_ERROR_SENTENCES).filter(([, s]) => !/\((owner step|deployment)\)\.$/.test(s));
     expect(holder.length).toBeGreaterThan(20);
-    const retired = [/\bsale\b/i, /portal\s*9/i, /cancelStale/i, /burnAll/i, /AR-1/i, /\bbps\b/i, /\blate\b/i, /late-claim/i, /\bfees?\b/i, /admin safe/i, /[‒-―]/];
+    const retired = [/\bsale\b/i, /portal\s*9/i, /cancelStale/i, /burnAll/i, /AR-1/i, /\bbps\b/i, /\blate\b/i, /late-claim/i, /\bfees?\b/i, /admin safe/i, LONG_DASH];
     for (const [name, s] of holder) for (const r of retired) expect(r.test(s), `${name}: ${JSON.stringify(s)} matches ${r}`).toBe(false);
   });
 });

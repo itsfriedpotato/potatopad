@@ -48,17 +48,21 @@ export function figure(raw: bigint, decimals: number): string {
 
 const COMPACT_UNITS: ReadonlyArray<readonly [bigint, string]> = [[10n ** 12n, "T"], [10n ** 9n, "B"], [10n ** 6n, "M"], [10n ** 3n, "K"]];
 
-/** "181.3M", "785.0M", "23.0K": always one decimal, rounded down. Under a thousand: "999.9". */
+const roundDiv = (a: bigint, b: bigint) => (a + b / 2n) / b;
+
+/**
+ * "181.3M", "785.0M", "23.0K": a total in compact form, always one decimal, rounded to the nearest (the design prints 22,976.28 as
+ * 23.0K). Under a thousand: "999.9". For totals only: a wallet's own amount is always `figure`, which rounds down.
+ */
 export function compact1(raw: bigint, decimals: number): string {
-  const whole = raw / pow10(decimals);
-  for (const [size, suffix] of COMPACT_UNITS) {
-    if (whole >= size) {
-      const tenths = (raw * 10n) / (pow10(decimals) * size);
-      return `${group((tenths / 10n).toString())}.${tenths % 10n}${suffix}`;
-    }
+  // From the smallest unit up: the first one that reads below 1000.0 after rounding, so 999,960 is 1.0M rather than 1000.0K.
+  const units: ReadonlyArray<readonly [bigint, string]> = [[1n, ""], ...[...COMPACT_UNITS].reverse()];
+  for (let i = 0; i < units.length; i++) {
+    const [size, suffix] = units[i];
+    const tenths = roundDiv(raw * 10n, pow10(decimals) * size);
+    if (tenths < 10_000n || i === units.length - 1) return `${group((tenths / 10n).toString())}.${tenths % 10n}${suffix}`;
   }
-  const tenths = (raw * 10n) / pow10(decimals);
-  return `${tenths / 10n}.${tenths % 10n}`;
+  return "0.0";
 }
 
 /**
@@ -86,10 +90,14 @@ export function displayCount(value: number, decimals = 2): string {
 /** "1,341": a whole count in full. */
 export const fullCount = (n: number) => group(Math.trunc(n).toString());
 
-/** "23.1": part over total as a percentage with one decimal, rounded down. No "%" sign, so callers place it. A zero total is "0.0". */
+/**
+ * "23.1": part over total as a percentage with one decimal, rounded to the nearest (the design prints 181.3M of 785.0M as 23.1%), but
+ * never "100.0" before the whole total is in. No "%" sign, so callers place it. A zero total is "0.0".
+ */
 export function shareOf(part: bigint, total: bigint): string {
   if (total <= 0n) return "0.0";
-  const tenths = (part * 1_000n) / total;
+  let tenths = roundDiv(part * 1_000n, total);
+  if (tenths >= 1_000n && part < total) tenths = 999n;
   return `${tenths / 10n}.${tenths % 10n}`;
 }
 
