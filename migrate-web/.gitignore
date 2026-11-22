@@ -6,3 +6,4 @@ test-results/
 playwright-report/
 e2e/.state/
 demo/.state/
+dist-preview/

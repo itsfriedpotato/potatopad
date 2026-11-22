@@ -7,6 +7,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:preview": "vite build --mode preview",
+    "serve:preview": "node preview/server.mjs dist-preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "e2e": "playwright test",

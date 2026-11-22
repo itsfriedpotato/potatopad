@@ -111,6 +111,19 @@ Every send is simulated first against the configured RPC (`src/lib/send.ts`), so
 
 `vite.config.ts` `demoGuard` fails any build that loads a module from `src/demo/`, `demo/` or `e2e/` (M1.10, R9-27), compared by real path and always lower-cased, on every file system (R9-31: a case-insensitive Linux mount would otherwise let `src/Demo/` through), any build whose output contains the demo marker (`src/demo/marker.ts`), and any `--mode demo` build. `src/demo.prod.test.ts` runs a real production build and checks it holds no demo code, then proves each refusal. (M1.10: 12 tests, none skipped on any platform; the case test serves the miscased path itself where the file system doesn't.) The production entry, `src/main.tsx`, never imports `src/demo/`. The demo wallet also refuses an RPC that isn't a loopback address answered by anvil.
 
+## The sample-data preview
+
+`npm run build:preview` (`vite build --mode preview`) writes `dist-preview/`: the state gallery as a site of its own, for showing every screen of the design before any migration exists. It is not the page and not a build of it. `/` lists every state under the design's sections (Start screen, Deposits open, Migrating, Claims open, Cancelled, Ended, Phone, and the states the design does not draw), `/gallery/<id>` is one state as the full page, `/phone/<id>` is the same state in a 390 px frame, and Previous, Next and the arrow keys walk all of them. Every page carries the strip "Preview: sample data. Nothing here is live." and a robots noindex tag.
+
+What keeps it harmless:
+- Its entry is `src/demo/preview/main.tsx`: the gallery under the strip. Not the App, not the engine, no wallet connector, no demo wallet. Buttons draw and do nothing.
+- No `VITE_*` value is compiled in (the preview build reads a prefix nothing sets), so no endpoint or setting can leak into it.
+- `demoGuard` lets a preview build hold only `src/demo/gallery/`, `src/demo/preview/` and the marker, still refuses the demo wallet, the banner, `demo/` and `e2e/`, and fails a preview build whose output lacks the marker. Every other build refuses all of `src/demo/` as before, and `--mode demo` is still never built.
+- `preview/server.mjs` (`npm run serve:preview`) serves the folder with `index.html` for every client route on `PORT`. It sends `X-Robots-Tag: noindex` and a policy that forbids the page any request (`connect-src 'none'`), and refuses a folder that is not the preview build.
+- `Dockerfile.preview` builds and serves it. The context is the repo root (the page imports the tools' modules): `docker build -f migrate-web/Dockerfile.preview .`. It takes no build argument, no variable but `PORT`, and no secret.
+
+`src/preview.build.test.ts` builds it and proves the above, and that the production build holds none of it. `src/demo/preview/routes.test.ts` holds the index to the gallery: every state once.
+
 ## Errors
 
 Every revert the holder's calls can meet is decoded to a sentence (`src/lib/errors.ts`). Sources: all 51 custom errors in ArgusMigration's build ABI (a unit test fails if one lacks a sentence or a sentence is stale); Portal 9 at `da459cd1`, the code a late claim's buy runs through (`src/interfaces/IArgusV6TaxHook.sol`, `src/libraries/ArgusV6SwapCases.sol`, `ArgusV6SwapHandshake.sol`, `ArgusV6FeeMath.sol`, `src/ArgusV6Token.sol`); the Uniswap v4-core PoolManager errors a swap can raise, at the commit Portal 9 pins (`59d3ecf5`), with `WrappedError` unwrapped (round 8 T16: Arc USDC's `Error("Blocked address")` arrives inside it, `0x90bfb865`); OpenZeppelin v5's ERC-20 errors; and the string reverts of Uniswap V3 and Arc USDC. The hand-off pack's own error list is outside git, so this list is built from those sources; check it against the pack when porting.
@@ -150,6 +163,8 @@ src/hooks/            the tick, the per-migration engine (v1's reads and checks)
 src/views/            Start.tsx and Holder.tsx (containers), StartView, MigrationPage, WalletCard, Sections (props only)
 src/theme/            the theme module (theme.css: colours, font, spacing), the bundled Inter font and Argus mark, SOURCE.md
 src/demo/             demo only, never in a production build: the demo wallet, the DEMO banner, the demo entry, the state gallery
+src/demo/preview/     the sample-data preview's entry, strip and index (npm run build:preview only)
+preview/server.mjs    the preview's static server; Dockerfile.preview builds and serves it
 demo/                 npm run demo: the demo's scenarios and launcher; shoot-gallery.ts: the gallery's pictures
 src/config.ts         build-time config, validated
 src/lib/arc.ts        chain 5042, the read client (CCIP-read off)

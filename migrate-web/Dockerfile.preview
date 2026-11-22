@@ -1,0 +1,26 @@
+# The sample-data preview of Argus Migrate: the state gallery, built with `vite build --mode preview` and served as static files.
+# NOT the production page. It reads no chain, holds no setting and no secret, and needs no build argument or variable but PORT.
+#
+# The build context is the folder that holds migrate-web/ (the repo root), because the page imports the tools' own modules:
+#   docker build -f migrate-web/Dockerfile.preview -t argus-migrate-preview .
+#   docker run --rm -e PORT=8080 -p 8080:8080 argus-migrate-preview
+# It needs migrate-web/, tools/migrate-checks/src/ and contracts-migrate/out/ArgusMigration.sol/ArgusMigration.json (forge build).
+
+FROM node:24-slim AS build
+WORKDIR /w/migrate-web
+COPY migrate-web/package.json migrate-web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY migrate-web/ ./
+COPY tools/migrate-checks/src/ /w/tools/migrate-checks/src/
+COPY contracts-migrate/out/ArgusMigration.sol/ArgusMigration.json /w/contracts-migrate/out/ArgusMigration.sol/ArgusMigration.json
+# No VITE_* value reaches a preview build (vite.config.ts, previewEntry), and none is passed here.
+RUN npx vite build --mode preview
+
+FROM node:24-slim
+WORKDIR /srv
+ENV NODE_ENV=production
+COPY --from=build /w/migrate-web/dist-preview ./dist-preview
+COPY --from=build /w/migrate-web/preview/server.mjs ./server.mjs
+USER node
+EXPOSE 8080
+CMD ["node", "server.mjs", "dist-preview"]
