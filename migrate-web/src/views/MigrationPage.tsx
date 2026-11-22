@@ -1,8 +1,9 @@
 /**
  * One migration's page, props only: one centred column in the design's order. Back link, the old token's title with the phase badge and
  * the countdown (under the title on a phone), the three steps, the wallet card, the deposit progress card, Details, the closed sections
- * (Burn what's left and the two kept from v1), then Questions. A page that can't be verified is given no steps, progress, details or
- * questions at all, so it draws none: nothing read from the contract is shown.
+ * (Burn what's left, and cancelling a migration that never migrated), then Questions, and last the one section the design does not
+ * draw (v1's panel for smart-account holders). A page that can't be verified is given no steps, progress, details or questions at
+ * all, so it draws none: nothing read from the contract is shown.
  */
 import type { MouseEvent, ReactNode } from "react";
 import { BACK, type BadgeDot, type DetailsData, type Question, type Step } from "../lib/copy";
@@ -28,8 +29,10 @@ export interface MigrationPageProps {
   /** undefined: no progress card in this stage. null: its skeleton. */
   progress?: Progress | null;
   details: { data: DetailsData; addressHref: (address: string) => string | null; initialOpen?: boolean } | null;
-  /** Burn what's left, and the sections kept from v1, already rendered by the container. */
+  /** Burn what's left, and the section that cancels a migration that never migrated, already rendered by the container. */
   sections?: ReactNode;
+  /** What the design does not draw, kept from v1, after everything it does: the closed section for smart-account holders. */
+  after?: ReactNode;
   questions: readonly Question[];
   openQuestion?: number | null;
 }
@@ -57,6 +60,7 @@ export function MigrationPage(p: MigrationPageProps) {
       {p.details && <Details details={p.details.data} addressHref={p.details.addressHref} initialOpen={p.details.initialOpen} />}
       {p.sections}
       <Questions questions={p.questions} initialOpen={p.openQuestion} />
+      {p.after}
     </main>
   );
 }

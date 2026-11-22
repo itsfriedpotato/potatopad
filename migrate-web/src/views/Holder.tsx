@@ -221,6 +221,13 @@ export function Holder({ config, read, chain, entry }: Props) {
           <>
             {burn && <BurnContainer key={`b-${address ?? "none"}`} view={burn} m={m} ctx={ctx} onConnect={wallet.connect} txHref={links.txHref(session.burnTx)} onSent={onSent} />}
             {canCancel && ctx && <CancelContainer key={`c-${address}`} ctx={ctx} onDone={refresh} />}
+          </>
+        )
+      }
+      after={
+        m &&
+        !hard && (
+          <>
             {m.phase !== PHASE.Created && (
               <Fold title={CONTRACT_HOLDER.title} testid="contract-holder-section" key={`h-${connectedContract ?? "none"}`} initialOpen={connectedContract !== null}>
                 <div className="v1 flat">
