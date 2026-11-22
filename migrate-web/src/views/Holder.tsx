@@ -1,48 +1,162 @@
-import { useEffect, useMemo, useState } from "react";
-import type { Address, Chain, PublicClient } from "viem";
-import { useAccount, useConnect, useDisconnect, useWalletClient } from "wagmi";
-import { latePayout, lateShare, payoutProblem } from "../lib/late";
-import { KEEP_KAIRO_WARNING, KEEP_LP_WARNING, lateLimit, limitSentence, NO_CHECKPOINT_YET, type LateLimit } from "../lib/eligibility";
-import { LP_CREDIT_WARNING, lateRateSentence, sharedRateWarning, feeWarning, usdcFlowWarning, deadlineDay, withdrawDeadlineText, withdrawDeadlineWarning } from "../lib/wording";
-import { newSymbolCheck, newTokenLabel, revealSymbol } from "../lib/token-label";
-import { contractHolderWarning, isContractHolder } from "../lib/contract-holder";
-import { ContractHolder } from "./ContractHolder";
-import type { PageConfig } from "../config";
-import { PHASE, PHASES } from "../lib/abi";
-import { amount as fmt, bps, countdown, parseAmount, utc } from "../lib/format";
-import { chainProblem, type Eligibility } from "../lib/safety";
-import type { MigrationState, WalletState } from "../lib/reads";
-import { holderPanel } from "./panel";
-import { burnAllEarlySentence, burnAllGate } from "../lib/gating";
-import { explainError } from "../lib/errors";
-import { BURN_WARNING_SECONDS } from "../lib/stage";
-import { useTicker } from "../hooks/useTicker";
-import { useMigration } from "../hooks/useMigration";
+/**
+ * One migration's page: the container. It owns no rule of its own. The engine (hooks/useMigration.ts) is v1's contract check, reads and
+ * file checks; the resolver (lib/view.ts) says what this wallet sees; every send is one of v1's handlers in hooks/useActions.ts, with the
+ * amount the resolver fixed. This file wires them to the props-only screens and keeps what a session knows: the address typed into the
+ * check field, and the hashes of the transactions this page sent (for "View transaction").
+ */
+import { useCallback, useEffect, useMemo, useState, type MouseEvent } from "react";
+import { zeroAddress, type Address, type Chain, type Hex, type PublicClient } from "viem";
+import { buildEnv, type PageConfig } from "../config";
 import { runBurn, runDeposit, runLateClaim, runSimple, useSend, type SendContext } from "../hooks/useActions";
+import { useMigration, useMigrationExtras, type Engine, type Extras } from "../hooks/useMigration";
+import { useTicker } from "../hooks/useTicker";
+import { useWallet, type WalletApi } from "../hooks/useWallet";
+import { PHASE } from "../lib/abi";
+import { parseHolderAddress } from "../lib/address";
+import { ARC_CHAIN_ID } from "../lib/arc";
+import { CANT_VERIFY_BADGE, CONTRACT_HOLDER, newTokenFlagged, showsProgress, STEP_LINE } from "../lib/copy";
+import { isContractHolder } from "../lib/contract-holder";
+import { figure, shortAddress } from "../lib/format";
+import { proofFreeAction } from "../lib/gating";
+import { verdictKind } from "../lib/late-state";
+import { imageGateway, logoFor } from "../lib/logo";
+import type { MigrationEntry } from "../lib/migrations";
+import { pageData, type PageData } from "../lib/page-data";
+import type { MigrationState } from "../lib/reads";
+import { migrationPath, navigate, START_PATH } from "../lib/route";
+import { chainProblem } from "../lib/safety";
+import { BURN_WARNING_SECONDS } from "../lib/stage";
+import { newSymbolCheck, newTokenLabel, revealSymbol } from "../lib/token-label";
+import { burnView, cantVerify, isFresh, resolveWalletView, type SendAction, type Session, type Subject, type ViewInput, type WalletView } from "../lib/view";
+import { Fold, type CountdownProps } from "../ui/parts";
+import { addressUrl, argusSiteUrl, explorerUrl, tradeUrl, txUrl } from "../ui/site";
+import { ContractHolder } from "./ContractHolder";
+import { MigrationPage } from "./MigrationPage";
+import { BurnSection, CancelSection } from "./Sections";
+import { WalletCard, type CardToken, type NewContract, type WalletCardProps } from "./WalletCard";
 
-/** The day-90 warning starts this long before the burn. Now defined in lib/stage.ts; re-exported for callers of this module. */
+/** The day-90 warning starts this long before the burn. Defined in lib/stage.ts; re-exported for callers of this module. */
 export { BURN_WARNING_SECONDS };
 
 interface Props {
   config: PageConfig;
   read: PublicClient;
   chain: Chain;
+  entry: MigrationEntry;
 }
 
-export function Holder({ config, read, chain }: Props) {
-  const { address, chainId: walletChainId, isConnected } = useAccount();
-  const { connectors, connect, error: connectError } = useConnect();
-  // A wallet on a chain this page doesn't configure can fail to connect at all. Its chain is asked of the wallet only to say so.
-  const [refusedWalletChain, setRefusedWalletChain] = useState<number | null>(null);
-  const { disconnect } = useDisconnect();
-  const { data: wallet } = useWalletClient();
-  // The tick, the contract check, the reads and the snapshot and checkpoint files live in hooks/useTicker.ts and hooks/useMigration.ts,
-  // moved there as they were. This view is migration 1 with the connected wallet as its subject.
-  const entry = useMemo(() => ({ address: config.migration, deployTx: config.deployTx, snapshotUrl: config.snapshotUrl, usdcMigrated: null }), [config.migration, config.deployTx, config.snapshotUrl]);
+/** R9-14: the new token's name in a refusal: the symbol (invisible characters shown, never stripped), its full address, any flag. */
+export function freshLabel(m: MigrationState): string {
+  if (!m.fresh) return "new token";
+  const raw = m.fresh.rawSymbol ?? m.fresh.symbol;
+  return newTokenLabel(raw, m.newToken, newSymbolCheck(raw, m.old.rawSymbol ?? m.old.symbol));
+}
+
+/** The links this build was configured with. Read once: they are build-time values. */
+export function useLinks() {
+  return useMemo(() => {
+    const env = buildEnv();
+    const explorer = explorerUrl(env);
+    return { site: argusSiteUrl(env), explorer, gateway: imageGateway(env), addressHref: (a: string) => addressUrl(explorer, a), txHref: (h: Hex | null | undefined) => (h ? txUrl(explorer, h) : null) };
+  }, []);
+}
+
+/** The old token's logo and ticker, and the new token's own: each looked up by that token's own address and its own logo(). */
+export function tokensOf(m: MigrationState, extras: Extras, links: ReturnType<typeof useLinks>): { old: CardToken; fresh: NewContract | null } {
+  const old: CardToken = { symbol: m.old.symbol, logo: logoFor(m.oldToken, { symbol: m.old.symbol, onChain: extras.oldLogo, gateway: links.gateway }) };
+  if (!m.fresh) return { old, fresh: null };
+  const raw = m.fresh.rawSymbol ?? m.fresh.symbol;
+  const check = newSymbolCheck(raw, m.old.rawSymbol ?? m.old.symbol);
+  const fresh: NewContract = {
+    symbol: m.fresh.symbol,
+    logo: logoFor(m.newToken, { symbol: m.fresh.symbol, onChain: extras.newLogo, gateway: links.gateway }),
+    address: m.newToken,
+    explorerHref: links.addressHref(m.newToken),
+    flagged: check.flags.length > 0 ? newTokenFlagged(check.reasons.join("; "), revealSymbol(raw), m.newToken) : null,
+  };
+  return { old, fresh };
+}
+
+/**
+ * What the resolver is given, from the engine and the wallet. One rule is added on top of v1's, and it only refuses more: an RPC that
+ * does not answer as Arc is treated as a contract that can't be verified (v1 said "nothing is offered" there).
+ */
+export function viewInputOf(engine: Engine, wallet: WalletApi, checked: Address | null, session: Session): { input: ViewInput; wrongChain: boolean } {
+  const m = engine.m;
+  const wrongChain = m ? chainProblem(wallet.isConnected ? wallet.walletChainId : (wallet.refusedChain ?? undefined), m.chainId) !== null : false;
+  const rpcNotArc = m !== null && m.chainId !== ARC_CHAIN_ID;
+  const subject: Subject = wallet.address
+    ? { kind: "connected", address: wallet.address }
+    : // A wallet that could not connect because it is on another chain is still told so, as in v1.
+      wrongChain
+      ? { kind: "connected", address: zeroAddress }
+      : checked
+        ? { kind: "checked", address: checked }
+        : { kind: "none" };
+  const input: ViewInput = {
+    verdict: rpcNotArc ? "hard" : verdictKind(engine.verdict),
+    m,
+    subject,
+    wrongNetwork: wrongChain,
+    w: engine.w,
+    snapshot: engine.snapshot,
+    eligibility: engine.eligibility,
+    late: engine.late,
+    fresh: m ? isFresh(m) : false,
+    session,
+  };
+  return { input, wrongChain };
+}
+
+export function countdownOf(pd: PageData, engine: Engine, m: MigrationState, onZero: () => void): CountdownProps | null {
+  if (!pd.countdown || !engine.anchor) return null;
+  return { anchor: engine.anchor, target: pd.countdown.target, label: pd.countdown.label, redFrom: pd.stage === "claims" ? m.burnAt - BURN_WARNING_SECONDS : null, onZero };
+}
+
+export function Holder({ config, read, chain, entry }: Props) {
+  const wallet = useWallet();
+  const { address } = wallet;
+  const links = useLinks();
   const ticker = useTicker(read);
   const { refresh, mcProblem } = ticker;
-  const engine = useMigration({ read, entry, subject: address ?? null, ticker });
-  const { verdict, m, w, loadError, snapshotText, snapshotError, eligibility, checkpointError } = engine;
+
+  // The address typed into "Or check any address": page state, kept only while no wallet is connected. Reads only.
+  const [checked, setChecked] = useState<Address | null>(null);
+  const [checkText, setCheckText] = useState("");
+  const [checkError, setCheckError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!address) return;
+    setChecked(null);
+    setCheckText("");
+    setCheckError(null);
+  }, [address]);
+  const onCheck = useCallback((text: string) => {
+    setCheckText(text);
+    const parsed = parseHolderAddress(text);
+    if (!parsed.ok) {
+      setChecked(null);
+      setCheckError(parsed.problem);
+      return;
+    }
+    setCheckError(null);
+    setCheckText(parsed.holder);
+    setChecked(parsed.holder);
+  }, []);
+
+  const engine = useMigration({ read, entry, subject: address ?? checked, ticker });
+  const { m } = engine;
+  const extras = useMigrationExtras(read, entry, m);
+
+  // The hashes this page sent, per account: nothing one account did is shown to another.
+  const [sent, setSent] = useState<{ account: Address; session: Session } | null>(null);
+  const session: Session = address && sent?.account === address ? sent.session : {};
+  const onSent = useCallback(
+    (account: Address, key: keyof Session, hash: Hex) => {
+      setSent((prev) => ({ account, session: { ...(prev?.account === account ? prev.session : {}), [key]: hash } }));
+      refresh();
+    },
+    [refresh],
+  );
 
   // R9-16: is the connected wallet itself a contract (a Safe or a smart account, not an EIP-7702 delegated EOA)?
   const [connectedContract, setConnectedContract] = useState<Address | null>(null);
@@ -56,501 +170,163 @@ export function Holder({ config, read, chain }: Props) {
     };
   }, [read, address]);
 
-  const wrongChain = m ? chainProblem(isConnected ? walletChainId : (refusedWalletChain ?? undefined), m.chainId) : null;
+  const [switchError, setSwitchError] = useState<string | null>(null);
+  useEffect(() => setSwitchError(null), [address, wallet.walletChainId]);
+
+  const { input } = viewInputOf(engine, wallet, checked, session);
+  const view = resolveWalletView(input);
+  const hard = view.id === "B13";
+  const pd = m && !hard ? pageData({ m, migration: entry.address, file: engine.file, snapshotAt: extras.snapshotAt, cancelledAt: extras.cancelledAt, usdcMigrated: entry.usdcMigrated }) : null;
+  const tokens = m && !hard ? tokensOf(m, extras, links) : null;
+  // "Can't verify": the contract is refused, or the snapshot file is and this wallet's card is the Stop card. A wallet that still has
+  // a claim or a refund, or whose answer is the chain's alone, keeps the stage's own badge.
+  const badge = hard || (view.id === "STOP" && cantVerify(input)) ? CANT_VERIFY_BADGE : (pd?.badge ?? null);
+
+  const back = { href: START_PATH, onClick: (e: MouseEvent<HTMLAnchorElement>) => plainClick(e, START_PATH) };
+  const ownerProblem = engine.verdict && !engine.verdict.ok ? engine.verdict.reason : null;
+  const ctx: SendContext | null = address ? { read, chain, wallet: wallet.wallet, account: address, migration: entry.address, deployTx: entry.deployTx } : null;
+
+  const card: WalletCardProps = {
+    view,
+    old: tokens?.old ?? null,
+    fresh: tokens?.fresh ?? null,
+    tradeHref: m && tokens?.fresh ? tradeUrl(links.site, m.newToken) : null,
+    txHref: links.txHref(view.show.txLink),
+    problem: mcProblem ?? (m ? null : engine.loadError),
+    error: view.button?.kind === "switch" ? switchError : view.button?.kind === "connect" ? wallet.connectError : null,
+    onAction: view.button?.kind === "switch" ? () => void wallet.switchToArc().then(setSwitchError) : view.button?.kind === "connect" ? wallet.connect : undefined,
+    check: { value: checkText, error: checkError, onCheck },
+  };
+
+  const burn = m && !hard ? burnView(m, session) : null;
+  const canCancel = m && !hard && proofFreeAction(m, engine.w) === "cancelStale";
+  const panelConfig = useMemo(() => ({ ...config, migration: entry.address, deployTx: entry.deployTx, snapshotUrl: entry.snapshotUrl }), [config, entry]);
 
   return (
-    <main>
-      <header className="bar">
-        <h1>Argus Migrate</h1>
-        <nav>
-          <a href="/">Holder</a> · <a href="/team">Team (read-only)</a>
-        </nav>
-        <div className="wallet">
-          {isConnected && address ? (
-            <>
-              <span data-testid="wallet-address" className="mono">{address}</span>
-              <button onClick={() => disconnect()}>Disconnect</button>
-            </>
-          ) : (
-            connectors.slice(0, 1).map((c) => (
-              <button
-                key={c.uid}
-                data-testid="connect"
-                onClick={() =>
-                  connect(
-                    { connector: c },
-                    {
-                      onError: async () => {
-                        try {
-                          const provider = (await c.getProvider()) as { request: (a: { method: string }) => Promise<string> };
-                          setRefusedWalletChain(Number.parseInt(await provider.request({ method: "eth_chainId" }), 16));
-                        } catch {
-                          setRefusedWalletChain(null);
-                        }
-                      },
-                      onSuccess: () => setRefusedWalletChain(null),
-                    },
-                  )
-                }
-              >
-                Connect wallet
-              </button>
-            ))
-          )}
-        </div>
-      </header>
-
-      {mcProblem && (
-        <section className="refused" data-testid="multicall-refused">
-          <h2>This page can't read this chain</h2>
-          <p>{mcProblem}</p>
-        </section>
-      )}
-      {verdict === null && !mcProblem && <p>Checking the migration contract…</p>}
-      {verdict && !verdict.ok && verdict.ownerOnly && (
-        <section className="refused" data-testid="owner-warning">
-          <h2>Warning: this migration's ownership is moving away from the pinned Safe</h2>
-          <p>{verdict.reason}</p>
-          <p>The contract is still the audited ArgusMigration. Deposits and late claims are not offered. You can still claim, take a refund, cancel a stale migration, or burn what's left after the claim window: none of those gives the owner anything.</p>
-        </section>
-      )}
-      {verdict && !verdict.ok && !verdict.ownerOnly && (
-        <section className="refused" data-testid="migration-refused">
-          <h2>This page refuses this migration</h2>
-          <p>{verdict.reason}</p>
-          <p>Nothing is offered. The address this page was built with isn't the audited ArgusMigration on Arc's pinned Portal 9 line and owner Safe.</p>
-        </section>
-      )}
-      {loadError && <p className="refused">{loadError}</p>}
-
-      {(verdict?.ok || (verdict && !verdict.ok && verdict.ownerOnly)) && m && (
-        <>
-          <Status m={m} config={config} />
-          {wrongChain ? (
-            <section className="refused" data-testid="wrong-chain">
-              <h2>Wrong network</h2>
-              <p>{wrongChain}</p>
-            </section>
-          ) : !isConnected || !address ? (
-            <section>
-              {connectError && <p className="refused" data-testid="connect-error">{explainError(connectError)}</p>}
-              <p>Connect a wallet to see your snapshot balance and what you can do.</p>
-            </section>
-          ) : (
-            <>
-              {connectedContract === address && (
-                <p className="warn" data-testid="connected-is-contract">
-                  This wallet ({address}) is a contract, such as a Safe or a smart account. The buttons below send through your wallet's provider, which may not work for a contract; the read-only panel below shows the exact calls to submit through the contract's own wallet instead.
-                </p>
-              )}
-              {/* R9-18: keyed by account, so nothing one account was told (an approval that "still stands") survives a wallet switch. */}
-              <WalletPanel key={`w-${address}`} m={m} w={w && w.address === address ? w : null} eligibility={eligibility} snapshotError={snapshotError} checkpoints={engine.checkpoints} checkpointError={checkpointError} ownerProblem={verdict && !verdict.ok ? verdict.reason : null} config={config} read={read} chain={chain} wallet={wallet ?? null} account={address} onDone={refresh} />
-              {/* M1.9: burnAll() needs no snapshot entry, so any connected wallet sees it, whatever the snapshot file says. */}
-              <BurnAll key={`b-${address}`} m={m} w={w && w.address === address ? w : null} eligibility={eligibility} snapshotError={snapshotError} ownerProblem={verdict && !verdict.ok ? verdict.reason : null} config={config} read={read} chain={chain} wallet={wallet ?? null} account={address} onDone={refresh} />
-            </>
-          )}
-          {m.phase !== PHASE.Created && <ContractHolder m={m} config={config} read={read} snapshotText={snapshotText} snapshotError={snapshotError} connected={connectedContract} ownerProblem={verdict && !verdict.ok ? verdict.reason : null} />}
-          <Warnings m={m} config={config} />
-        </>
-      )}
-    </main>
-  );
-}
-
-/** R9-14: the new token's name wherever it appears: the symbol (invisible characters shown, never stripped), its full address, any flag. */
-export function freshLabel(m: MigrationState): string {
-  if (!m.fresh) return "new token";
-  const raw = m.fresh.rawSymbol ?? m.fresh.symbol;
-  return newTokenLabel(raw, m.newToken, newSymbolCheck(raw, m.old.rawSymbol ?? m.old.symbol));
-}
-
-function Status({ m, config }: { m: MigrationState; config: PageConfig }) {
-  const staleOpens = m.depositEnd === 0n ? 0n : m.depositEnd + m.cancelGrace;
-  const day = deadlineDay(m.depositDuration, m.cancelGrace);
-  const freshRaw = m.fresh ? (m.fresh.rawSymbol ?? m.fresh.symbol) : null;
-  const flags = freshRaw === null ? null : newSymbolCheck(freshRaw, m.old.rawSymbol ?? m.old.symbol);
-  const burnSoon = m.phase === PHASE.Claiming && m.burnAt > m.now && m.burnAt - m.now <= BURN_WARNING_SECONDS;
-  const burnPassed = m.phase === PHASE.Claiming && m.burnAt <= m.now;
-  return (
-    <section>
-      <h2>
-        Phase: <span data-testid="phase">{PHASES[m.phase] ?? `unknown (${m.phase})`}</span>
-      </h2>
-      <p className="muted">
-        Migration <span className="mono">{config.migration}</span> · read at block {m.block.toString()} · chain time {utc(m.now)}
-      </p>
-      <dl className="grid">
-        <dt>Deposit window ends</dt>
-        <dd data-testid="deposit-end">{countdown(m.depositEnd, m.now)}</dd>
-        <dt>Deadline for the Safe to withdraw (day {day})</dt>
-        <dd data-testid="withdraw-deadline">{staleOpens === 0n ? `not set: day ${day} after deposits open` : withdrawDeadlineText(day, countdown(staleOpens, m.now))}</dd>
-        <dt>Claim window / burn</dt>
-        <dd data-testid="burn-at">{m.burnAt === 0n ? `${(Number(m.claimDuration) / 86_400).toFixed(0)} days from when the new token is deposited` : countdown(m.burnAt, m.now)}</dd>
-        {m.fresh && (
+    <MigrationPage
+      back={back}
+      title={m && tokens ? { ticker: m.old.symbol, logo: tokens.old.logo } : null}
+      titleFallback={shortAddress(entry.address)}
+      badge={badge}
+      countdown={pd && m ? countdownOf(pd, engine, m, refresh) : null}
+      steps={pd?.steps ?? null}
+      card={card}
+      cardSlot={ctx && m && view.button?.kind === "send" ? <SendingCard key={address} card={card} view={view} m={m} engine={engine} ctx={ctx} onSent={onSent} /> : undefined}
+      progress={pd && showsProgress(pd.stage) ? pd.progress : undefined}
+      details={pd ? { data: pd.details, addressHref: links.addressHref } : null}
+      questions={pd?.questions ?? []}
+      sections={
+        m &&
+        !hard && (
           <>
-            <dt>New token</dt>
-            <dd className="mono" data-testid="new-token">{freshLabel(m)}</dd>
+            {burn && <BurnContainer key={`b-${address ?? "none"}`} view={burn} m={m} ctx={ctx} onConnect={wallet.connect} txHref={links.txHref(session.burnTx)} onSent={onSent} />}
+            {canCancel && ctx && <CancelContainer key={`c-${address}`} ctx={ctx} onDone={refresh} />}
+            {m.phase !== PHASE.Created && (
+              <Fold title={CONTRACT_HOLDER.title} testid="contract-holder-section" key={`h-${connectedContract ?? "none"}`} initialOpen={connectedContract !== null}>
+                <div className="v1 flat">
+                  {connectedContract && connectedContract === address && (
+                    <p className="warn" data-testid="connected-is-contract">
+                      This wallet ({address}) is a contract, such as a Safe or a smart account. The buttons on this page send through your wallet's provider, which may not work for a contract; the read-only panel below shows the exact calls to submit through the contract's own wallet instead.
+                    </p>
+                  )}
+                  <ContractHolder m={m} config={panelConfig} read={read} snapshotText={engine.snapshotText} snapshotError={engine.snapshotError} connected={connectedContract} ownerProblem={ownerProblem} />
+                </div>
+              </Fold>
+            )}
           </>
-        )}
-      </dl>
-      {flags && freshRaw !== null && flags.flags.length > 0 && (
-        <p className="refused" data-testid="new-token-flagged">
-          Warning: the new token's symbol is flagged: {flags.reasons.join("; ")}. As the token returns it, with invisible characters shown, it reads {revealSymbol(freshRaw)}. Check the new token's address, {m.newToken}, against the one the team published before you claim, trade or approve anything.
-        </p>
-      )}
-      {burnSoon && (
-        <p className="warn" data-testid="burn-warning">
-          The claim window closes {countdown(m.burnAt, m.now)}. After that, anyone can call burnAll() and every unclaimed new token, and every old token still in the contract, goes to the burn address. Claim before then.
-        </p>
-      )}
-      {burnPassed && (
-        <p className="warn" data-testid="burn-passed">
-          The claim window has closed. Nothing can be claimed; anyone can now burn what is left.
-        </p>
-      )}
-    </section>
+        )
+      }
+    />
   );
 }
 
-function Warnings({ m, config }: { m: MigrationState; config: PageConfig }) {
-  const staleOpens = m.depositEnd === 0n ? null : m.depositEnd + m.cancelGrace;
-  const penalty = bps(m.latePenaltyBps);
-  const day = deadlineDay(m.depositDuration, m.cancelGrace);
-  return (
-    <section data-testid="warnings">
-      <h2>What to know</h2>
-      <ul>
-        <li>Deposits are final. The Portal 9 admin Safe can cancel and refund everyone, but only before it withdraws the deposits.</li>
-        <li>There is no minimum deposit.</li>
-        <li>{config.carryOverText}.</li>
-        <li data-testid="w9">You can deposit up to your snapshot balance.</li>
-        <li data-testid="keep-kairo-warning">{KEEP_KAIRO_WARNING}</li>
-        <li data-testid="keep-lp-warning">{KEEP_LP_WARNING}</li>
-        <li data-testid="shared-rate">{sharedRateWarning(lateShare(m.latePenaltyBps), Number(m.claimDuration / 86_400n))}</li>
-        <li>If you don't deposit, you get less: a late claim pays {lateShare(m.latePenaltyBps)} of the on-time rate, and only until the claim window closes.</li>
-        <li data-testid="fee">{feeWarning(config.feeBps)}</li>
-        <li data-testid="usdc-flow">{usdcFlowWarning(config.feeBps)}</li>
-        <li data-testid="lp-credit">{LP_CREDIT_WARNING}</li>
-        <li data-testid="contract-holders">{contractHolderWarning(m.snapshotBlock, m.old.symbol)}</li>
-        <li>Unclaimed new tokens burn {(Number(m.claimDuration) / 86_400).toString()} days after claims open ({m.burnAt === 0n ? "the date is set when the new token is deposited" : utc(m.burnAt)}).</li>
-        <li>From the Safe's withdrawal until it deposits the new token, the Portal 9 admin Safe holds the depositors' value. Nothing on chain forces that deposit (AR-1).</li>
-        <li data-testid="withdraw-deadline-warning">{withdrawDeadlineWarning(day, staleOpens === null ? null : utc(staleOpens))}</li>
-        <li data-testid="aa4">
-          {/* Tools audit round 1, L-4: once the rate is fixed on chain, the sentence is the chain's, not the build-time estimate. */}
-          {m.rateWad > 0n && m.fresh
-            ? `Late claims pay ${lateShare(m.latePenaltyBps)} of the on-time rate: ${fmt((m.rateWad * BigInt(10_000 - m.latePenaltyBps)) / 10_000n, m.fresh.decimals, freshLabel(m))} per whole ${m.old.symbol} (on time: ${fmt(m.rateWad, m.fresh.decimals, freshLabel(m))}), fixed when claims opened.`
-            : `Late claims pay ${config.lateRateText}.`}{" "}
-          The {penalty} penalty stays in the contract and burns with everything else; nobody can withdraw it.
-        </li>
-      </ul>
-    </section>
-  );
+/** A plain left click goes to a path of this page without a reload; anything else (a new tab, a modified click) is the browser's. */
+export function plainClick(e: MouseEvent<HTMLAnchorElement>, path: string): void {
+  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  navigate(path);
 }
 
-interface WalletProps {
-  m: MigrationState;
-  w: WalletState | null;
-  eligibility: Eligibility | null;
-  snapshotError: string | null;
-  config: PageConfig;
-  read: PublicClient;
-  chain: Chain;
-  wallet: import("viem").WalletClient | null;
-  account: Address;
-  onDone: () => void;
-  /** Page audit round 3, M-1: the owner check failed (and only it). Only claim, refund and cancelStale are offered. */
-  ownerProblem?: string | null;
-  /** HH3: the loaded checkpoint files, one per on-chain root in index order; null until loaded. */
-  checkpoints?: string[] | null;
-  checkpointError?: string | null;
-}
+export const pathOf = migrationPath;
 
-function WalletPanel(p: WalletProps) {
-  const { m, w, eligibility, snapshotError } = p;
-  if (m.phase === PHASE.Created) return <section><p>Deposits haven't opened yet.</p></section>;
-  // Page audit round 2, M-1: claim, refund and cancelStale need no proof, so the snapshot's state never hides them.
-  const plan = holderPanel({ m, w, eligibility, snapshotError, ownerProblem: p.ownerProblem ?? null });
-  if (!plan.full || !eligibility || eligibility.kind !== "eligible") {
-    const note = plan.snapshotNote;
-    return (
-      <>
-        {note?.kind === "error" && <section className="refused" data-testid="snapshot-error"><p>{note.text}</p><p>Deposits and late claims need the snapshot file. Claims, refunds and cancelling a stale migration don't.</p></section>}
-        {note?.kind === "refused" && (
-          <section className="refused" data-testid="snapshot-refused">
-            <h2>Snapshot refused</h2>
-            <p>{note.text}</p>
-            <p>Deposits and late claims need the published snapshot. Claims, refunds and cancelling a stale migration don't.</p>
-          </section>
-        )}
-        {note?.kind === "not-in-snapshot" && (
-          <section data-testid="not-eligible">
-            <h2>Not eligible</h2>
-            <p>This wallet isn't in the snapshot taken at block {m.snapshotBlock.toString()}, so it can't deposit or late-claim.</p>
-          </section>
-        )}
-        {note?.kind === "loading" && !w && <section><p>Reading your position…</p></section>}
-        {w && plan.proofFree === "claim" && <Simple {...p} label="Claim my new tokens" fn="claim" testid="claim" note={`You deposited on time. You can claim ${m.fresh ? fmt(w.entitlement, m.fresh.decimals, freshLabel(m)) : w.entitlement.toString()}.`} />}
-        {w && plan.proofFree === "refund" && <Simple {...p} label="Refund my deposit" fn="refund" testid="refund" note={`The migration was cancelled. Your ${fmt(w.deposited, m.old.decimals, m.old.symbol)} comes back to this wallet.`} />}
-        {plan.proofFree === "cancelStale" && <CancelStale {...p} />}
-      </>
-    );
-  }
-  if (!w) return <section><p>Reading your position…</p></section>;
-  const snap = eligibility.snapshotBalance;
-  return (
-    <section>
-      <h2>Your position</h2>
-      <dl className="grid">
-        <dt>Snapshot balance</dt>
-        <dd data-testid="snapshot-balance">{fmt(snap, m.old.decimals, m.old.symbol)}</dd>
-        <dt>Deposited</dt>
-        <dd data-testid="deposited">{fmt(w.deposited, m.old.decimals, m.old.symbol)}</dd>
-        {w.lateDeposited > 0n && (
-          <>
-            <dt>Late-deposited</dt>
-            <dd>{fmt(w.lateDeposited, m.old.decimals, m.old.symbol)}</dd>
-          </>
-        )}
-        <dt>In your wallet</dt>
-        <dd>{fmt(w.oldBalance, m.old.decimals, m.old.symbol)}</dd>
-        {m.fresh && (
-          <>
-            <dt>New token in your wallet</dt>
-            <dd data-testid="new-balance">{fmt(w.newBalance, m.fresh.decimals, freshLabel(m))}</dd>
-          </>
-        )}
-      </dl>
-      <Action {...p} snapshotBalance={snap} proof={eligibility.proof} />
-    </section>
-  );
-}
+/** How long a sent action's button keeps waiting for the read that shows its result, at most. */
+const SETTLE_MS = 30_000;
 
-function Action(p: WalletProps & { snapshotBalance: bigint; proof: `0x${string}`[] }) {
-  const { m, w } = p;
-  if (!w) return null;
-  if (m.phase === PHASE.Open) {
-    if (m.now >= m.depositEnd + m.cancelGrace) return <CancelStale {...p} />;
-    if (m.now >= m.depositEnd) return <p data-testid="waiting">The deposit window has closed. The Safe now sells the deposits and launches the new token. Its deadline to withdraw the deposits is {utc(m.depositEnd + m.cancelGrace)} (day {deadlineDay(m.depositDuration, m.cancelGrace)}).</p>;
-    return <Deposit {...p} />;
-  }
-  if (m.phase === PHASE.Cancelled) {
-    if (w.deposited === 0n) return <p data-testid="nothing-to-refund">The migration was cancelled. This wallet deposited nothing, so there is nothing to refund.</p>;
-    if (w.refunded) return <p data-testid="refunded">The migration was cancelled and your deposit has been refunded.</p>;
-    return <Simple {...p} label="Refund my deposit" fn="refund" testid="refund" note={`The migration was cancelled. Your ${fmt(w.deposited, m.old.decimals, m.old.symbol)} comes back to this wallet.`} />;
-  }
-  if (m.phase === PHASE.Claiming) {
-    if (m.now >= m.burnAt) return null;
-    return (
-      <>
-        {w.deposited > 0n && !w.claimed && (
-          <Simple {...p} label="Claim my new tokens" fn="claim" testid="claim" note={`You deposited on time. You can claim ${m.fresh ? fmt(w.entitlement, m.fresh.decimals, freshLabel(m)) : w.entitlement.toString()}.`} />
-        )}
-        {w.claimed && <p data-testid="claimed">You have claimed.</p>}
-        <LateClaim {...p} />
-      </>
-    );
-  }
-  if (m.phase === PHASE.Withdrawn) return <p data-testid="waiting">The Safe has withdrawn the deposits and is selling them and launching the new token. Claims open when it deposits the new token.</p>;
-  if (m.phase === PHASE.Burned) return <p>The migration is over: what was left has been burned.</p>;
-  return null;
-}
-
-/** The send context for hooks/useActions.ts, where useSend, the exact approval and every send handler now live, moved as they were. */
-const ctxOf = (p: WalletProps): SendContext => ({ read: p.read, chain: p.chain, wallet: p.wallet, account: p.account, migration: p.config.migration, deployTx: p.config.deployTx });
-
-function Simple(p: WalletProps & { label: string; fn: string; testid: string; note: string }) {
-  const s = useSend(ctxOf(p));
-  return (
-    <div className="action">
-      <p>{p.note}</p>
-      <button
-        data-testid={p.testid}
-        disabled={s.busy}
-        onClick={s.guarded(async () => {
-          await runSimple(s, ctxOf(p), p.fn, p.onDone);
-        })}
-      >
-        {s.busy ? "Waiting for your wallet…" : p.label}
-      </button>
-      {s.message && <p data-testid={`${p.testid}-message`} className="note">{s.message}</p>}
-    </div>
-  );
-}
-
-function CancelStale(p: WalletProps) {
-  return <Simple {...p} label="Cancel the migration (anyone can, now)" fn="cancelStale" testid="cancel-stale" note={`The Safe's deadline to withdraw the deposits (day ${deadlineDay(p.m.depositDuration, p.m.cancelGrace)}) has passed and it hasn't withdrawn. Anyone can now cancel the migration; then every depositor can take a refund. Until someone does, the Safe can still withdraw.`} />;
-}
+const SESSION_KEY: Record<SendAction, keyof Session> = { deposit: "depositTx", claim: "claimTx", lateClaim: "lateTx", refund: "refundTx" };
 
 /**
- * M1.9: "Burn what's left". burnAll() is permissionless after burnAt (PRD §1 step 8, R-8): any connected wallet may send it, and it pays
- * nobody. Before burnAt it is refused with a sentence, not offered. Like every send, it is re-checked and simulated first (useSend).
+ * The card while this account can send. Keyed by account (R9-18), so nothing one account was told, such as an approval that "still
+ * stands", survives a wallet switch. The handlers are v1's (hooks/useActions.ts): this only picks one by the view's action and passes
+ * the view's fixed amount.
  */
-function BurnAll(p: WalletProps) {
-  const gate = burnAllGate(p.m);
-  const s = useSend(ctxOf(p));
+function SendingCard({ card, view, m, engine, ctx, onSent }: { card: WalletCardProps; view: WalletView; m: MigrationState; engine: Engine; ctx: SendContext; onSent: (account: Address, key: keyof Session, hash: Hex) => void }) {
+  const s = useSend(ctx);
+  // A refusal that stopped a claim before anything was sent (v1's `problem`).
+  const [problem, setProblem] = useState<string | null>(null);
+  const b = view.button;
+  const noop = () => undefined;
+  const stateKey = `${view.id}:${view.figure?.raw ?? ""}`;
+  const [settling, setSettling] = useState<string | null>(null);
+  useEffect(() => {
+    if (settling === null) return;
+    const id = setTimeout(() => setSettling(null), SETTLE_MS);
+    return () => clearTimeout(id);
+  }, [settling]);
+  const onAction = s.guarded(async () => {
+    setProblem(null);
+    if (b?.kind !== "send") return;
+    let hash: Hex | false = false;
+    if (b.action === "claim" || b.action === "refund") hash = await runSimple(s, ctx, b.action, noop);
+    else {
+      const e = engine.eligibility;
+      if (e?.kind !== "eligible") return;
+      if (b.action === "deposit") hash = await runDeposit(s, ctx, m, { amount: b.amount, snapshotBalance: e.snapshotBalance, proof: e.proof }, noop);
+      else {
+        const late = engine.late;
+        if (late.kind !== "ok" || !view.figure) return;
+        // The payout on screen is the view's figure; v1 refuses to send unless the tools' quote at the head is exactly it.
+        hash = await runLateClaim(s, ctx, m, { amount: b.amount, snapshotBalance: e.snapshotBalance, proof: e.proof, eligibility: late.eligibility, shownPayout: view.figure.raw, fresh: { decimals: m.fresh?.decimals ?? 18, symbol: freshLabel(m) } }, setProblem, noop);
+      }
+    }
+    if (hash) {
+      // The card's next state says it went through; v1's "Deposited." line is not shown. Until the next read shows that state the
+      // button keeps waiting, so the same amount can't be asked for twice.
+      s.setMessage(null);
+      setSettling(stateKey);
+      onSent(ctx.account, SESSION_KEY[b.action], hash);
+    }
+  });
+  const stepLine = s.step ? (s.step.kind === "approve" ? STEP_LINE.approve(figure(s.step.amount, m.old.decimals), m.old.symbol) : s.step.kind === "deposit" ? STEP_LINE.deposit(figure(s.step.amount, m.old.decimals), m.old.symbol) : STEP_LINE.claim) : null;
+  const error = [problem, s.message].filter(Boolean).join(" ") || null;
+  return <WalletCard {...card} busy={s.busy || settling === stateKey} stepLine={stepLine} error={error} onAction={() => void onAction()} />;
+}
+
+/** "Burn what's left": v1's burn, its tick box (one wallet, one attempt) and its click-time check on a fresh head (runBurn). */
+function BurnContainer({ view, m, ctx, onConnect, txHref, onSent }: { view: NonNullable<ReturnType<typeof burnView>>; m: MigrationState; ctx: SendContext | null; onConnect: () => void; txHref: string | null; onSent: (account: Address, key: keyof Session, hash: Hex) => void }) {
+  if (!ctx) return <BurnSection view={view} confirmed={false} onConfirm={() => undefined} busy={false} error={null} onBurn={() => undefined} connected={false} onConnect={onConnect} txHref={txHref} />;
+  return <BurnWithWallet view={view} m={m} ctx={ctx} txHref={txHref} onSent={onSent} />;
+}
+
+function BurnWithWallet({ view, m, ctx, txHref, onSent }: { view: NonNullable<ReturnType<typeof burnView>>; m: MigrationState; ctx: SendContext; txHref: string | null; onSent: (account: Address, key: keyof Session, hash: Hex) => void }) {
+  const s = useSend(ctx);
   const [confirmed, setConfirmed] = useState(false);
   // Page audit M1.9 round 2, L-4: a tick is for one wallet and one attempt.
-  useEffect(() => setConfirmed(false), [p.account]);
-  if (!gate) return null;
-  if (gate.kind === "early") {
-    return (
-      <section data-testid="burn-all-early">
-        <h2>Burn what's left</h2>
-        <p>
-          {burnAllEarlySentence(utc(gate.burnAt))} That is {countdown(gate.burnAt, p.m.now)}.
-        </p>
-      </section>
-    );
-  }
-  return (
-    <section data-testid="burn-all">
-      <h2>Burn what's left</h2>
-      <p>
-        The claim window closed {utc(p.m.burnAt)}. Anyone can now call burnAll(): every new token and every old token still in the migration goes to the burn address. Nobody receives anything, it can't be undone, and you pay the gas.
-      </p>
-      {/* Page audit M1.9 round 1, L-3: an irreversible action that pays nobody is styled as one, and asks for a deliberate tick. */}
-      <label className="confirm">
-        <input type="checkbox" data-testid="burn-all-confirm" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
-        I understand: burning sends everything left to the burn address, nobody receives anything, and it can't be undone.
-      </label>
-      <button
-        className="danger"
-        data-testid="burn-all-send"
-        disabled={s.busy || !confirmed}
-        onClick={s.guarded(async () => {
-          // The click-time check on a fresh head, the untick and the send are in hooks/useActions.ts runBurn.
-          await runBurn(s, ctxOf(p), p.m, () => setConfirmed(false), p.onDone);
-        })}
-      >
-        {s.busy ? "Waiting for your wallet…" : "Burn what's left"}
-      </button>
-      {s.message && <p data-testid="burn-all-message" className="note">{s.message}</p>}
-    </section>
-  );
+  useEffect(() => setConfirmed(false), [ctx.account]);
+  const onBurn = s.guarded(async () => {
+    const hash = await runBurn(s, ctx, m, () => setConfirmed(false), () => undefined);
+    if (hash) {
+      s.setMessage(null);
+      onSent(ctx.account, "burnTx", hash);
+    }
+  });
+  return <BurnSection view={view} confirmed={confirmed} onConfirm={setConfirmed} busy={s.busy} error={s.message} onBurn={() => void onBurn()} connected onConnect={() => undefined} txHref={txHref} />;
 }
 
-function Deposit(p: WalletProps & { snapshotBalance: bigint; proof: `0x${string}`[] }) {
-  const { m, w } = p;
-  const room = w ? p.snapshotBalance - w.deposited : 0n;
-  const max = w ? (room < w.oldBalance ? room : w.oldBalance) : 0n;
-  const [text, setText] = useState("");
-  const s = useSend(ctxOf(p));
-  const parsed = parseAmount(text, m.old.decimals);
-  const tooMuch = parsed !== null && parsed > max;
-  if (room <= 0n) return <p data-testid="deposit-full">You have deposited your whole snapshot balance.</p>;
-  return (
-    <div className="action">
-      <h3>Deposit</h3>
-      <p>
-        You can deposit up to {fmt(room, m.old.decimals, m.old.symbol)} more. Your wallet will be asked twice: first to approve exactly this amount (never more), then to deposit it.
-      </p>
-      <p className="warn" data-testid="keep-kairo">{KEEP_KAIRO_WARNING}</p>
-      <p className="note" data-testid="deposit-shared-rate">{sharedRateWarning(lateShare(m.latePenaltyBps), Number(m.claimDuration / 86_400n))}</p>
-      <label>
-        Amount ({m.old.symbol})
-        <input data-testid="deposit-amount" value={text} onChange={(e) => setText(e.target.value)} placeholder={rawMax(max, m.old.decimals)} />
-      </label>
-      <button onClick={() => setText(rawMax(max, m.old.decimals))}>Max</button>
-      {tooMuch && <p className="warn">That's more than you can deposit ({fmt(max, m.old.decimals, m.old.symbol)}).</p>}
-      <button
-        data-testid="deposit"
-        disabled={s.busy || parsed === null || parsed === 0n || tooMuch}
-        onClick={s.guarded(async () => {
-          if (parsed === null) return;
-          // The exact approval, the deposit and the "approval still stands" sentence are in hooks/useActions.ts runDeposit.
-          const hash = await runDeposit(s, ctxOf(p), m, { amount: parsed, snapshotBalance: p.snapshotBalance, proof: p.proof }, p.onDone);
-          if (hash) setText("");
-        })}
-      >
-        {s.busy ? "Waiting for your wallet…" : "Approve exactly and deposit"}
-      </button>
-      {s.message && <p data-testid="deposit-message" className="note">{s.message}</p>}
-    </div>
-  );
+function CancelContainer({ ctx, onDone }: { ctx: SendContext; onDone: () => void }) {
+  const s = useSend(ctx);
+  const onCancel = s.guarded(async () => {
+    const hash = await runSimple(s, ctx, "cancelStale", onDone);
+    if (hash) s.setMessage(null);
+  });
+  return <CancelSection busy={s.busy} error={s.message} onCancel={() => void onCancel()} />;
 }
-
-const rawMax = (max: bigint, decimals: number) => {
-  const s = max.toString().padStart(decimals + 1, "0");
-  const whole = s.slice(0, s.length - decimals);
-  const frac = s.slice(s.length - decimals).replace(/0+$/, "");
-  return frac ? `${whole}.${frac}` : whole;
-};
-
-function LateClaim(p: WalletProps & { snapshotBalance: bigint; proof: `0x${string}`[] }) {
-  const { m, w } = p;
-  // HH3: the contract's limit, min(snapshot, every checkpoint), from the published files held to the on-chain roots.
-  const limit: LateLimit | null = !w ? null : m.eligibilityRoots.length === 0 ? { kind: "no-checkpoint" } : p.checkpoints ? lateLimit(p.checkpoints, { chainId: m.chainId, migration: p.config.migration, oldToken: m.oldToken, merkleRoot: m.merkleRoot, snapshotBlock: m.snapshotBlock, roots: m.eligibilityRoots }, p.account, p.snapshotBalance, w.deposited + w.lateDeposited) : null;
-  const room = limit?.kind === "ok" ? limit.available : 0n;
-  const max = w ? (room < w.oldBalance ? room : w.oldBalance) : 0n;
-  const [text, setText] = useState("");
-  const [problem, setProblem] = useState<string | null>(null);
-  const s = useSend(ctxOf(p));
-  const parsed = parseAmount(text, m.old.decimals);
-  if (!w) return null;
-  if (limit?.kind === "no-checkpoint") return <p className="note" data-testid="late-no-checkpoint">{NO_CHECKPOINT_YET}</p>;
-  if (p.checkpointError) return <p className="refused" data-testid="late-checkpoint-error">{p.checkpointError}. Late claims need it; claims don't.</p>;
-  if (limit === null) return <p data-testid="late-checkpoint-loading">Loading the pre-sale balance check…</p>;
-  if (limit.kind === "refused") return <p className="refused" data-testid="late-checkpoint-refused">The balance check was refused: {limit.reason}. Nothing is offered.</p>;
-  const okLimit = limit;
-  const limitLine = (
-    <p data-testid="late-limit" data-raw={limit.limit.toString()}>
-      You can late-claim up to {fmt(limit.limit, m.old.decimals, m.old.symbol)}. {limitSentence(limit.capped, m.old.symbol)}
-    </p>
-  );
-  if (room <= 0n || max === 0n)
-    return (
-      <div className="action" data-testid="late-claim-none">
-        {limitLine}
-        <p data-testid="late-none">{room <= 0n ? "Nothing is left for you to late-claim." : `This wallet holds no ${m.old.symbol} to late-claim.`}</p>
-      </div>
-    );
-
-  const fresh = { decimals: m.fresh?.decimals ?? 18, symbol: freshLabel(m) };
-  const share = lateShare(m.latePenaltyBps);
-  const valid = parsed !== null && parsed > 0n && parsed <= max;
-  const pay = valid ? latePayout(parsed!, m.rateWad, m.latePenaltyBps) : null;
-  // ZeroPayout and LateReserveExhausted, said before the wallet is asked. A reserve that is fully claimed reads here too.
-  const refusal = valid ? payoutProblem(parsed!, m.rateWad, m.latePenaltyBps, m.lateReserve) : null;
-
-  return (
-    <div className="action" data-testid="late-claim">
-      <h3>Late deposit and claim</h3>
-      {limitLine}
-      <p className="warn" data-testid="late-rate">
-        You missed the deposit window. {lateRateSentence(share, bps(m.latePenaltyBps))} <strong data-testid="late-penalty">The {bps(m.latePenaltyBps)} penalty</strong> is the only difference from depositors' rate.
-      </p>
-      <label>
-        Amount ({m.old.symbol})
-        <input data-testid="late-amount" value={text} onChange={(e) => { setText(e.target.value); setProblem(null); }} placeholder={rawMax(max, m.old.decimals)} />
-      </label>
-      <button onClick={() => { setText(rawMax(max, m.old.decimals)); setProblem(null); }}>Max</button>
-      {parsed !== null && parsed > max && <p className="warn" data-testid="late-too-much">That's more than you can late-claim ({fmt(max, m.old.decimals, m.old.symbol)}).</p>}
-      {pay && (
-        <p data-testid="late-payout" data-raw={pay.payout.toString()}>
-          You will receive {fmt(pay.payout, fresh.decimals, fresh.symbol)}, <span data-testid="late-vs-ontime">{share} of the on-time rate</span>. Your {fmt(parsed!, m.old.decimals, m.old.symbol)} goes to the burn address.
-        </p>
-      )}
-      {refusal && <p className="refused" data-testid="late-refusal">{refusal}</p>}
-      <p className="muted" data-testid="late-reserve" data-raw={m.lateReserve.toString()}>
-        Late-claim reserve left: {fmt(m.lateReserve, fresh.decimals, fresh.symbol)} of {fmt(m.lateReserveInitial, fresh.decimals, fresh.symbol)}, set aside when claims opened for every KAIRO held through the sale and not deposited.
-      </p>
-      {problem && <p className="refused" data-testid="late-problem">{problem}</p>}
-      <button
-        data-testid="late-send"
-        disabled={s.busy || !valid || refusal !== null}
-        onClick={s.guarded(async () => {
-          if (!valid || parsed === null) return;
-          // Both 60 second checks, the window check, the exact approval, the tools' quote at the head and the send are in
-          // hooks/useActions.ts runLateClaim, moved as they were.
-          const hash = await runLateClaim(s, ctxOf(p), m, { amount: parsed, snapshotBalance: p.snapshotBalance, proof: p.proof, eligibility: okLimit.eligibility, shownPayout: pay ? pay.payout : null, fresh }, setProblem, p.onDone);
-          if (hash) setText("");
-        })}
-      >
-        {s.busy ? "Waiting for your wallet…" : "Approve exactly and send"}
-      </button>
-      {s.message && <p data-testid="late-message" className="note">{s.message}</p>}
-    </div>
-  );
-}
-
-export const _testing = { rawMax };

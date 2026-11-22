@@ -7,6 +7,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "../App";
 import { Shell } from "../ui/Shell";
+import "../styles/app.css";
 import "../styles.css";
 import "./demo.css";
 import { DemoBanner } from "./DemoBanner";
@@ -32,6 +33,12 @@ if (env.VITE_ARC_RPC_URL) {
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <DemoBanner status={status} env={env} />
-    <Shell>{status.ok ? <App /> : <main />}</Shell>
+    {status.ok ? (
+      <App />
+    ) : (
+      <Shell>
+        <main />
+      </Shell>
+    )}
   </StrictMode>,
 );

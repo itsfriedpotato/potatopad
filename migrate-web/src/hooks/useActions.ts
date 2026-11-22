@@ -197,7 +197,7 @@ export async function runLateClaim(s: Sender, p: SendContext, m: Pick<MigrationS
   }
   // HH5: four arguments, no minimum and no deadline: the payout is fixed. The send simulates first (useSend).
   const hash = await s.send(p.migration, MIGRATION_ABI, "lateDepositAndClaim", [a.amount, a.snapshotBalance, a.proof, a.eligibility.map((e) => ({ amount: e.amount, proof: e.proof }))]);
-  if (!hash && !s.switched()) s.setMessage((prev) => `${prev ?? "The late claim didn't go through."} The exact approval of this amount from ${p.account} to the migration still stands; only this migration can use it, and only when that account sends.`);
+  if (!hash && !s.switched()) s.setMessage((prev) => `${prev ?? "The claim didn't go through."} The exact approval of this amount from ${p.account} to the migration still stands; only this migration can use it, and only when that account sends.`);
   if (hash) {
     s.setMessage("Late claim done.");
     onDone();
