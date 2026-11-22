@@ -23,3 +23,21 @@ The SVG was checked before copying: no `<script>`, no `href`, no event attribute
 ## Cross-check against `ark-web/`
 
 `ark-web/` is **not** what the live site runs today. Its theme (`ark-web/app/globals.css:118-202` light, `:259-411` dark; `ark-web/tailwind.config.ts`) uses a different token set (`--page-rgb`, `--gold-rgb` as the violet accent `138 36 178` in light, `206 132 235` in dark) and three faces (Geist, Inter and Geist Mono, `ark-web/app/layout.tsx:29-71`), with light as the bare `:root` (`ark-web/THEME-CONTRACT.md`). The live site uses Inter only and a violet primary of `#7933e0` light, `#8347e9` dark. Both agree on the violet accent, a light default and an 8 to 12 px card radius. Where they differ, this page follows the live site, as EE1 says.
+
+## The holder app (design U1 to U3)
+
+The approved design is dark only, so `theme.css` now holds only the site's `.dark` values; the light block and the system-setting switch are gone. Read again from the site's source (`src/styles/globals.css` at commit `4a61d1c1` of its `stage/release-next` branch, through git): the tokens added are `--popover`, `--accent`, `--trend` (the site's text-grade lilac, used for the script word, the active step and the progress fill), `--trade-sell` and its hover (the red Burn button), `--skeleton`, the button's hover and pressed inset lines, `--ease-signal`, the five avatar colours for the token monogram, and the radii `--radius-md` and `--radius-xl`. `--page-max` is the site's `max-w-7xl` (80rem). `--step-done`, `--card-glow` and the `--input-fill` pair are this page's own, derived from the design's mock.
+
+Icons in `src/ui/icons.tsx` are the site's set (lucide's shapes, drawn inline) and its two social marks (`public/icons/x-twitter.svg`, `public/icons/telegram.svg`).
+
+### The lockups
+
+| File | What | How |
+|---|---|---|
+| `brand/argus-lockup.svg` | the site's lockup (eyes and wordmark), for the footer | the geometry of the site's `src/components/common/argus-lockup-paths.ts` (same commit), wordmark filled `#f5f4f8` |
+| `brand/argus-migrate-lockup.svg` | "Argus Migrate" as one SVG, for the header | the same geometry plus the word "Migrate" outlined to one path, filled `#b68fff`; viewBox `0 0 5663 1188` |
+| `brand/SATISFY-LICENSE.txt` | Satisfy's licence, Apache 2.0 | the `LICENSE` file of `@fontsource/satisfy` 5.3.0 |
+
+Both are made by `scripts/make-lockup.mjs` (run by hand; opentype.js 1.3.4 and the font package were installed in a scratch folder, not in this package). The word is Satisfy latin 400 (`satisfy-latin-400-normal.woff`, sha256 `5d08f3999955e4cc4eb26cc27496751a9b15f9cd47d69332d2c7f8902ced3f49`), outlined, so no font is loaded for it. Numbers: the wordmark's capital is 509.60 units on the baseline y = 852.30 and ends at x = 3257.32; the word's ink starts one word space (198 units) later, at x = 3455.32, on the same baseline; its capital M, measured over its whole outline (932.3 of 1024 font units, the stroke under the baseline included), is 1.18 times the wordmark's capital, which gives a font size of 660.47 units. That is the size the approved mock draws (the word about 1.13 times as wide as the wordmark). Measured from the baseline up instead, the word would be a quarter larger than the mock.
+
+Both SVGs were checked: paths and one ellipse only, no text, font, link or script (`src/markup.test.ts`).
