@@ -16,8 +16,8 @@ import type { MigrationEntry } from "../lib/migrations";
 import { pageData } from "../lib/page-data";
 import { migrationPath } from "../lib/route";
 import type { Tab } from "../lib/stage";
-import { resolveWalletView, rowButton, rowLine } from "../lib/view";
-import { countdownOf, plainClick, tokensOf, useLinks, viewInputOf } from "./Holder";
+import { cantVerify, resolveWalletView, rowButton, rowLine } from "../lib/view";
+import { countdownOf, plainClick, tokensOf, useLinks, useStaleRedraw, viewInputOf } from "./Holder";
 import { Row, StartView, TABS } from "./StartView";
 
 interface Props {
@@ -53,6 +53,7 @@ function RowEngine({ read, entry, ticker, active, onPlace }: { read: PublicClien
   const engine = useMigration({ read, entry, subject: wallet.address, ticker });
   const { m } = engine;
   const extras = useMigrationExtras(read, entry, m);
+  useStaleRedraw(m?.now ?? null);
   const { input } = viewInputOf(engine, wallet, null, {});
   const view = resolveWalletView(input);
   const hard = view.id === "B13";
@@ -66,17 +67,20 @@ function RowEngine({ read, entry, ticker, active, onPlace }: { read: PublicClien
   if (hard || !pd || !m) return <Row link={null} token={null} fallback={shortAddress(entry.address)} badge={CANT_VERIFY_BADGE} line={null} share={null} countdown={null} closed={null} button={null} />;
   const tokens = tokensOf(m, extras, links);
   const path = migrationPath(entry);
+  // A snapshot file that fails its check: the row says "Can't verify" and invites nothing, as the migration's page does. A wallet
+  // with a claim or a refund, which need no file, keeps the stage's badge and its line.
+  const cant = view.id === "STOP" && cantVerify(input);
   return (
     <Row
       link={{ href: path, onClick: (e: MouseEvent<HTMLAnchorElement>) => plainClick(e, path) }}
       token={{ ticker: m.old.symbol, logo: tokens.old.logo }}
       fallback={shortAddress(entry.address)}
-      badge={pd.badge}
+      badge={cant ? CANT_VERIFY_BADGE : pd.badge}
       line={wallet.address ? rowLine(view, { old: m.old.symbol, fresh: m.fresh?.symbol ?? null }) : null}
       share={pd.share}
       countdown={countdownOf(pd, engine, m, ticker.refresh)}
       closed={pd.closed}
-      button={rowButton(pd.stage)}
+      button={rowButton(pd.stage, cant)}
     />
   );
 }

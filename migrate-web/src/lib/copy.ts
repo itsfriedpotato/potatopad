@@ -139,6 +139,10 @@ export const RED = {
   rejected: "You rejected the request in your wallet. Nothing was sent.",
   /** Not in the design: a wallet that doesn't know Arc (open question 10). */
   addArc: "Add Arc to your wallet, then try again.",
+  /** Not in the design: D15 when the balance-check files can't be fetched at all. The page keeps trying each tick. */
+  filesUnreachable: "The balance check couldn't be loaded. The page tries again by itself.",
+  /** Not in the design: a claim with proofs the tools refuse at the click (their own text names internals, so it is not printed). */
+  claimNotSent: "This claim can't be sent right now. Nothing was sent.",
 } as const;
 
 /** The line under a waiting button. Step 1 is the design's (B6); step 2's words are the plan's default (open question 11). */

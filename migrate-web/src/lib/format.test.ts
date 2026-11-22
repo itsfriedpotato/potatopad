@@ -59,7 +59,8 @@ test("share: one decimal, to the nearest, never 100.0 before everything is in, n
 
 test("rate: new whole tokens per old whole token, four decimals, without assuming 18 decimals", () => {
   expect(rate4(1_146_300_000_000_000_000n, 18, 18)).toBe("1.1463");
-  expect(rate4(1_146_399_999_999_999_999n, 18, 18)).toBe("1.1463");
+  expect(rate4(1_146_349_999_999_999_999n, 18, 18)).toBe("1.1463");
+  expect(rate4(1_146_399_999_999_999_999n, 18, 18)).toBe("1.1464");
   // An old token with 6 decimals and a new one with 18: one old base unit buys 1.5e12 new base units, 1.5 whole per whole.
   expect(rate4(15n * 10n ** 29n, 6, 18)).toBe("1.5000");
   expect(rate4(0n, 18, 18)).toBe("0.0000");

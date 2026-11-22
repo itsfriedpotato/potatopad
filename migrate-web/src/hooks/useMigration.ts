@@ -6,13 +6,13 @@
  * The subject is any address: the connected wallet, or an address typed into the check field. Reading a position needs no wallet
  * (readWallet takes any address), so a checked address goes through exactly the same reads and checks; nothing is asked of any wallet.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Address, PublicClient } from "viem";
 import { PHASE } from "../lib/abi";
 import { reanchor, type ClockAnchor } from "../lib/clock";
 import { checkpointUrl } from "../lib/eligibility";
 import { explainError } from "../lib/errors";
-import { eligibilityOf, isReadable, lateStateOf, snapshotFileOf, snapshotStateOf } from "../lib/late-state";
+import { eligibilityOf, isReadable, lateStateOf, nextVerdict, snapshotFileOf, snapshotStateOf } from "../lib/late-state";
 import type { MigrationEntry } from "../lib/migrations";
 import { isRateLimited, verifyRound } from "../lib/poll";
 import { cancelTime, readMigration, readWallet, snapshotTime, tokenLogo, type MigrationState, type WalletState } from "../lib/reads";
@@ -59,14 +59,20 @@ export function useMigration(o: { read: PublicClient; entry: MigrationEntry; sub
   const [anchor, setAnchor] = useState<ClockAnchor | null>(null);
 
   // R9-18: the full check once at load and then every VERIFY_EVERY_TICKS ticks; every send runs it again first (useSend).
-  const round = verifyRound(tick);
+  // A first check that failed only because the RPC could not be asked leaves no verdict (the card waits), and is asked again each tick.
+  const [firstFailed, setFirstFailed] = useState(false);
+  const round = verdict === null && firstFailed ? -1 - tick : verifyRound(tick);
   useEffect(() => {
     if (mcProblem !== null) return;
     let live = true;
     verifyMigration(read, entry.address, entry.deployTx).then((v) => {
       if (!live) return;
       // Page audit round 2, L-1: a transient read failure doesn't unmount the actions (and their in-flight lock); a real refusal does.
-      setVerdict((prev) => (prev?.ok && !v.ok && v.transient ? prev : v));
+      // It replaces no verdict at all: an RPC that could not be reached is not a contract that failed its check.
+      setVerdict((prev) => nextVerdict(prev, v));
+      const transient = !v.ok && v.transient === true;
+      if (transient) setLoadError(v.reason);
+      setFirstFailed(transient);
     });
     return () => {
       live = false;
@@ -114,12 +120,20 @@ export function useMigration(o: { read: PublicClient; entry: MigrationEntry; sub
   }, [m, entry.snapshotUrl, snapshotText]);
 
   // HH3: the checkpoint files, once claims are open and the Safe has uploaded at least one root. Checked, never trusted (lib/eligibility).
+  // The download is keyed by the roots, not by the tick: a set of files that takes longer than one tick to arrive is not thrown away
+  // and started again. A failed download is asked again on a later tick (`checkpointRetry`).
   const rootsKey = m ? m.eligibilityRoots.map((r) => `${r.root}:${r.checkpointBlock}`).join(",") : "";
+  const rootCount = m && m.phase === PHASE.Claiming ? m.eligibilityRoots.length : 0;
+  const [checkpointRetry, setCheckpointRetry] = useState(0);
   useEffect(() => {
-    if (!m || m.phase !== PHASE.Claiming || m.eligibilityRoots.length === 0 || checkpoints?.key === rootsKey) return;
+    if (checkpointError !== null) setCheckpointRetry((n) => n + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tick]);
+  useEffect(() => {
+    if (rootCount === 0 || checkpoints?.key === rootsKey) return;
     let live = true;
     Promise.all(
-      m.eligibilityRoots.map((_, i) =>
+      Array.from({ length: rootCount }, (_, i) =>
         fetch(checkpointUrl(entry.snapshotUrl, i), { cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer", redirect: "error" }).then(async (r) => {
           if (!r.ok) throw new Error(`checkpoint-${i}.json answered ${r.status}`);
           return r.text();
@@ -135,7 +149,7 @@ export function useMigration(o: { read: PublicClient; entry: MigrationEntry; sub
     return () => {
       live = false;
     };
-  }, [m, rootsKey, entry.snapshotUrl, checkpoints?.key, tick]);
+  }, [rootCount, rootsKey, entry.snapshotUrl, checkpoints?.key, checkpointRetry]);
 
   // The file is judged once per text and set of on-chain facts (lib/safety.ts memo), with or without a subject; then the subject's entry.
   const file = useMemo(() => snapshotFileOf(m, snapshotText), [m, snapshotText]);
@@ -151,12 +165,17 @@ export function useMigration(o: { read: PublicClient; entry: MigrationEntry; sub
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [snapshotRetry]);
 
+  // A refused file is fetched again each tick; while that fetch is in flight the refusal stands, so the Stop card doesn't blink away.
+  const lastRefused = useRef<SnapshotFile | null>(null);
+  if (file) lastRefused.current = file.kind === "refused" ? file : null;
+  const judged = file ?? lastRefused.current;
+
   // R9-18 (account keying): a position read for another address is never shown for this one.
   const mine = w && subject && w.address === subject ? w : null;
   const texts = checkpoints?.key === rootsKey ? checkpoints.texts : null;
   const late = useMemo(() => lateStateOf({ m, migration: entry.address, subject, w: mine, eligibility, checkpoints: texts, checkpointError }), [m, entry.address, subject, mine, eligibility, texts, checkpointError]);
 
-  return { verdict, readable, m: readable ? m : null, w: readable ? mine : null, loadError, snapshotText, snapshotError, file, snapshot: snapshotStateOf(file, snapshotError), eligibility, checkpoints: texts, checkpointError, late, anchor };
+  return { verdict, readable, m: readable ? m : null, w: readable ? mine : null, loadError, snapshotText, snapshotError, file, snapshot: snapshotStateOf(judged, snapshotError), eligibility, checkpoints: texts, checkpointError, late, anchor };
 }
 
 export interface Extras {

@@ -15,6 +15,15 @@ export function verdictKind(v: Verdict | null): ViewInput["verdict"] {
   return v.ownerOnly ? "ownerOnly" : "hard";
 }
 
+/**
+ * The verdict the page keeps after a check. A transient failure (the RPC could not be asked) replaces nothing: a good verdict, the
+ * owner-only one and a refusal each stand until a check that did answer, and before any answer the page is still "checking". Every
+ * send runs the check again and refuses on a transient failure, so nothing is sent on a kept verdict.
+ */
+export function nextVerdict(prev: Verdict | null, v: Verdict): Verdict | null {
+  return !v.ok && v.transient ? prev : v;
+}
+
 /** May the page read the migration's state at all? Only with a good verdict or the owner-only one (v1's `readable`). */
 export const isReadable = (v: Verdict | null) => !!v && (v.ok || !!v.ownerOnly);
 

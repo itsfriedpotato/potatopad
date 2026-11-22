@@ -74,8 +74,8 @@ test("the design's sample figures come out of the fixtures", () => {
   expect(open.progress).toMatchObject({ share: "23.1", amounts: "181.3M of 785.0M KAIRO", holders: "1.34K" });
   const claim = pageData({ m: FIXTURES.D1.input.m!, migration: MIGRATION, file: FILE, snapshotAt: SNAPSHOT_AT, cancelledAt: null, usdcMigrated: USDC_MIGRATED });
   expect(claim.steps?.map((s) => s.caption)).toEqual(["50.0% deposited", "23.0K USDC", "Until Mar 17"]);
-  // The mock prints the rate as 1.1463. Its own figures give 482,709.47 / 421,112.09 = 1.14627, and the page rounds a rate down (lib/format.ts).
-  expect(claim.details.rows.map((r) => r.value)).toEqual(["392.5M KAIRO", "785.0M KAIRO", "1,341", "Dec 1, 19:00 UTC", "22,976.28 USDC", "1.1462 new per old KAIRO"]);
+  // The mock prints the rate as 1.1463. Its own figures give 482,709.47 / 421,112.09 = 1.14627, and the page rounds a rate to the nearest too (lib/format.ts).
+  expect(claim.details.rows.map((r) => r.value)).toEqual(["392.5M KAIRO", "785.0M KAIRO", "1,341", "Dec 1, 19:00 UTC", "22,976.28 USDC", "1.1463 new per old KAIRO"]);
 });
 
 test("every gallery module carries the demo marker, so a chunk that holds one fails the build", () => {

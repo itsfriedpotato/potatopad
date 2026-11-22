@@ -18,6 +18,7 @@ import { BURN, BUTTON, HEADLINE, LABEL, NOTE, RED, SENTENCE, START } from "./cop
 import type { LateLimit } from "./eligibility";
 import { dateTime, figure as fmtFigure } from "./format";
 import { burnAllGate, proofFreeAction } from "./gating";
+import { MAX_HEAD_AGE_SECONDS } from "@tools/late-quote-lib.js";
 import { latePayout, staleDataSentence } from "./late";
 import type { MigrationState, WalletState } from "./reads";
 import type { Eligibility } from "./safety";
@@ -127,6 +128,12 @@ export function claimedSum(w: Pick<WalletState, "deposited" | "lateDeposited" | 
 /** The freshness input, by v1's rule (the tools' 60 seconds, either direction). */
 export const isFresh = (m: Pick<MigrationState, "chainId" | "now">, nowMs: number = Date.now()) => staleDataSentence(m.chainId, m.now, nowMs) === null;
 
+/**
+ * How long from `nowMs` until a read taken at chain time `now` stops being fresh by that rule, in milliseconds (0 or less: it already
+ * has). The page sets one timer for this, so "Preparing your claim" (D15) replaces a figure at the 60 seconds, not at the next tick.
+ */
+export const staleAfterMs = (now: bigint, nowMs: number = Date.now()) => (Number(now) + Number(MAX_HEAD_AGE_SECONDS) + 1) * 1000 - nowMs;
+
 export function resolveWalletView(i: ViewInput): WalletView {
   // 1. The contract. A hard refusal shows nothing read from it; while it is being checked there is nothing to show.
   if (i.verdict === "hard") return stop(null);
@@ -156,6 +163,9 @@ function resolveConnected(i: ViewInput, m: MigrationState, stage: Stage): Wallet
   if (i.subject.kind === "none") {
     const connect: ViewButton = { kind: "connect", text: BUTTON.connect };
     const ask = { newContract: false, addressCheck: true, txLink: null };
+    // A snapshot file that fails its check (B13, "a tampered snapshot file") is said before anyone connects: while a deposit or a claim
+    // with proofs is what the page would invite, the invitation is replaced by the Stop card. Cancelled and ended need no file.
+    if (i.snapshot.kind === "refused" && (stage === "deposits" || stage === "migrating" || stage === "claims")) return stop(stage);
     if (stage === "deposits") return { ...base("B1"), label: plain(LABEL.depositsOpen), headline: HEADLINE.depositToGet(old), button: connect, show: ask };
     if (stage === "migrating") return { ...base("C0"), label: plain(LABEL.depositsClosed), headline: HEADLINE.claimOnceAvailable, button: connect, show: ask };
     if (stage === "claims") return { ...base("D10"), label: plain(LABEL.claimsOpen), headline: HEADLINE.claimYourNew(m.fresh?.symbol ?? old), button: connect, show: ask };
@@ -175,7 +185,8 @@ function resolveConnected(i: ViewInput, m: MigrationState, stage: Stage): Wallet
 
   // 2. Claim and Refund take no proof (v1, G9): decided before any snapshot, balance-check, owner-only or freshness state is looked at.
   const proofFree = proofFreeAction(m, w);
-  if (proofFree === "claim") {
+  // A deposit so small that it pays nothing (the contract reverts NothingToClaim on a zero amount) is not offered as a claim.
+  if (proofFree === "claim" && w.entitlement > 0n) {
     return withBurnLine({ ...base("D1"), label: plain(LABEL.canClaim), figure: newFig(w.entitlement), button: { kind: "send", action: "claim", amount: w.entitlement, text: BUTTON.claim }, signs: [{ call: "claim" }], show: { newContract: hasNew, addressCheck: false, txLink: null } });
   }
   if (proofFree === "refund") {
@@ -210,9 +221,10 @@ function resolveConnected(i: ViewInput, m: MigrationState, stage: Stage): Wallet
   const panel = holderPanel({ m, w, eligibility: i.eligibility, snapshotError: i.snapshot.kind === "error" ? i.snapshot.text : null, ownerProblem: ownerOnly ? "owner-only" : null });
   if (ownerOnly) return stop(stage);
   if (i.snapshot.kind === "refused" || i.eligibility?.kind === "refused") return stop(stage);
-  const preparing = (): WalletView => ({ ...base("D15"), label: plain(LABEL.almostReady), headline: HEADLINE.preparing });
+  // D15 says nothing while files load or data is old; only a file that could not be fetched adds a red line, so nobody waits unknowing.
+  const preparing = (redLine: string | null = null): WalletView => ({ ...base("D15"), label: plain(LABEL.almostReady), headline: HEADLINE.preparing, redLine });
   if (i.snapshot.kind !== "ok" || i.eligibility === null) {
-    if (stage === "claims") return preparing();
+    if (stage === "claims") return preparing(i.snapshot.kind === "error" ? i.snapshot.text : null);
     return { ...base("WAIT"), redLine: i.snapshot.kind === "error" ? i.snapshot.text : null };
   }
 
@@ -251,7 +263,7 @@ function resolveConnected(i: ViewInput, m: MigrationState, stage: Stage): Wallet
   // 4. Claims open, old tokens in the wallet, nothing to claim without a proof: the claim that needs the balance-check files.
   const late = i.late;
   if (late.kind === "refused") return stop(stage);
-  if (late.kind !== "ok") return preparing(); // no balance check on chain yet, files loading, or files unreachable
+  if (late.kind !== "ok") return preparing(late.kind === "error" ? RED.filesUnreachable : null); // no balance check on chain yet, files loading, or files unreachable
   const amount = min(W, late.available);
   if (amount <= 0n) return settled();
   if (!i.fresh) return preparing(); // before the reserve is judged, so nothing is said from old data
@@ -305,7 +317,8 @@ export function rowLine(v: WalletView, tickers: { old: string; fresh: string | n
 }
 
 /** The start screen row's button: navigation only, it never sends. */
-export function rowButton(stage: Stage): { text: string; primary: boolean } {
+export function rowButton(stage: Stage, cantVerify = false): { text: string; primary: boolean } {
+  if (cantVerify) return { text: START.rowButton.view, primary: false };
   if (stage === "deposits") return { text: START.rowButton.deposit, primary: true };
   if (stage === "claims") return { text: START.rowButton.claim, primary: true };
   return { text: START.rowButton.view, primary: false };

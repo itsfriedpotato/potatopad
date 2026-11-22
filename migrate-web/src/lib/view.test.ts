@@ -284,7 +284,7 @@ describe("D15: each cause on its own", () => {
   });
   test("the snapshot file is loading, or couldn't be loaded", () => {
     expect(view({ m, w, snapshot: { kind: "loading" }, eligibility: null, late: limit(S) }).id).toBe("D15");
-    expect(view({ m, w, snapshot: { kind: "error", text: "x" }, eligibility: null, late: limit(S) })).toMatchObject({ id: "D15", redLine: null });
+    expect(view({ m, w, snapshot: { kind: "error", text: "x" }, eligibility: null, late: limit(S) })).toMatchObject({ id: "D15", redLine: "x" });
   });
   test("chain data over 60 seconds old, in either direction, by v1's rule", () => {
     const at = Number(m.now) * 1000;
@@ -388,13 +388,15 @@ describe("invariants over an input grid", () => {
     }
   });
 
-  test("Claim or Refund is offered to a connected wallet exactly when v1's proofFreeAction says so", () => {
+  test("Claim or Refund is offered to a connected wallet exactly when v1's proofFreeAction says so (a claim that pays nothing is no claim)", () => {
     for (const i of grid) {
       if (i.subject.kind !== "connected" || i.wrongNetwork) continue;
       const v = resolveWalletView(i);
       const action = proofFreeAction(i.m!, i.w);
       const offered = v.button?.kind === "send" && (v.button.action === "claim" || v.button.action === "refund") ? v.button.action : null;
-      expect(offered).toBe(action === "claim" || action === "refund" ? action : null);
+      // The contract reverts a claim of zero (NothingToClaim), so the page offers one only for an amount above zero.
+      const pays = action === "claim" ? (i.w?.entitlement ?? 0n) > 0n : true;
+      expect(offered).toBe((action === "claim" || action === "refund") && pays ? action : null);
     }
   });
 

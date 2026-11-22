@@ -109,11 +109,14 @@ export function shareFraction(part: bigint, total: bigint): number {
 }
 
 /**
- * "1.1463": new whole tokens per old whole token, four decimals, rounded down. rateWad is new base units per old base unit times 1e18
- * (ArgusMigration.rateWad), so per whole token it is rateWad * 10^oldDecimals / 10^newDecimals / 1e18. Neither token is assumed to have 18.
+ * "1.1463": new whole tokens per old whole token, four decimals, rounded to the nearest as the design prints it (1.14627 is 1.1463).
+ * It is a description, never an amount: every figure a wallet is shown is still rounded down. rateWad is new base units per old base
+ * unit times 1e18 (ArgusMigration.rateWad), so per whole token it is rateWad * 10^oldDecimals / 10^newDecimals / 1e18. Neither token is
+ * assumed to have 18.
  */
 export function rate4(rateWad: bigint, oldDecimals: number, newDecimals: number): string {
-  const scaled = (rateWad * pow10(oldDecimals) * 10_000n) / (pow10(newDecimals) * 10n ** 18n);
+  const den = pow10(newDecimals) * 10n ** 18n;
+  const scaled = (rateWad * pow10(oldDecimals) * 10_000n + den / 2n) / den;
   return `${group((scaled / 10_000n).toString())}.${(scaled % 10_000n).toString().padStart(4, "0")}`;
 }
 

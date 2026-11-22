@@ -4,7 +4,7 @@
  * amount the resolver fixed. This file wires them to the props-only screens and keeps what a session knows: the address typed into the
  * check field, and the hashes of the transactions this page sent (for "View transaction").
  */
-import { useCallback, useEffect, useMemo, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { zeroAddress, type Address, type Chain, type Hex, type PublicClient } from "viem";
 import { buildEnv, type PageConfig } from "../config";
 import { runBurn, runDeposit, runLateClaim, runSimple, useSend, type SendContext } from "../hooks/useActions";
@@ -25,9 +25,10 @@ import { pageData, type PageData } from "../lib/page-data";
 import type { MigrationState } from "../lib/reads";
 import { migrationPath, navigate, START_PATH } from "../lib/route";
 import { chainProblem } from "../lib/safety";
+import { browserStore, loadSent, saveSent } from "../lib/sent";
 import { BURN_WARNING_SECONDS } from "../lib/stage";
 import { newSymbolCheck, newTokenLabel, revealSymbol } from "../lib/token-label";
-import { burnView, cantVerify, isFresh, resolveWalletView, type SendAction, type Session, type Subject, type ViewInput, type WalletView } from "../lib/view";
+import { burnView, cantVerify, isFresh, resolveWalletView, staleAfterMs, type SendAction, type Session, type Subject, type ViewInput, type WalletView } from "../lib/view";
 import { Fold, type CountdownProps } from "../ui/parts";
 import { addressUrl, argusSiteUrl, explorerUrl, tradeUrl, txUrl } from "../ui/site";
 import { ContractHolder } from "./ContractHolder";
@@ -108,6 +109,21 @@ export function viewInputOf(engine: Engine, wallet: WalletApi, checked: Address 
   return { input, wrongChain };
 }
 
+/**
+ * The 60 second rule on screen: one timer for the moment the last read stops being fresh, so the page draws again then (and the
+ * resolver answers D15) instead of at the next tick, which after a 429 can be two minutes away. It reads nothing and decides nothing.
+ */
+export function useStaleRedraw(now: bigint | null): void {
+  const [, redraw] = useState(0);
+  useEffect(() => {
+    if (now === null) return;
+    const ms = staleAfterMs(now);
+    if (ms <= 0) return;
+    const id = setTimeout(() => redraw((n) => n + 1), ms + 20);
+    return () => clearTimeout(id);
+  }, [now]);
+}
+
 export function countdownOf(pd: PageData, engine: Engine, m: MigrationState, onZero: () => void): CountdownProps | null {
   if (!pd.countdown || !engine.anchor) return null;
   return { anchor: engine.anchor, target: pd.countdown.target, label: pd.countdown.label, redFrom: pd.stage === "claims" ? m.burnAt - BURN_WARNING_SECONDS : null, onZero };
@@ -146,17 +162,30 @@ export function Holder({ config, read, chain, entry }: Props) {
   const engine = useMigration({ read, entry, subject: address ?? checked, ticker });
   const { m } = engine;
   const extras = useMigrationExtras(read, entry, m);
+  useStaleRedraw(m?.now ?? null);
 
-  // The hashes this page sent, per account: nothing one account did is shown to another.
+  // The hashes this page sent, per account: nothing one account did is shown to another. They are also kept in this browser
+  // (lib/sent.ts), so the link is still there after a reload; a kept hash is a link only, the finished state itself is the chain's.
   const [sent, setSent] = useState<{ account: Address; session: Session } | null>(null);
-  const session: Session = address && sent?.account === address ? sent.session : {};
+  const kept = useMemo(() => (address ? loadSent(browserStore(), entry.address, address) : {}), [address, entry.address]);
+  const session: Session = useMemo(() => (address ? { ...kept, ...(sent?.account === address ? sent.session : {}) } : {}), [address, kept, sent]);
   const onSent = useCallback(
     (account: Address, key: keyof Session, hash: Hex) => {
       setSent((prev) => ({ account, session: { ...(prev?.account === account ? prev.session : {}), [key]: hash } }));
+      saveSent(browserStore(), entry.address, account, { ...loadSent(browserStore(), entry.address, account), [key]: hash });
       refresh();
     },
-    [refresh],
+    [refresh, entry.address],
   );
+
+  // A claim stopped at the click by the 60 second rule: the read it was stopped on counts as old, so the card is D15 until a newer one.
+  const [staleRead, setStaleRead] = useState<bigint | null>(null);
+  const readNow = useRef<bigint | null>(null);
+  readNow.current = m?.now ?? null;
+  const onStale = useCallback(() => {
+    setStaleRead(readNow.current);
+    refresh();
+  }, [refresh]);
 
   // R9-16: is the connected wallet itself a contract (a Safe or a smart account, not an EIP-7702 delegated EOA)?
   const [connectedContract, setConnectedContract] = useState<Address | null>(null);
@@ -174,6 +203,7 @@ export function Holder({ config, read, chain, entry }: Props) {
   useEffect(() => setSwitchError(null), [address, wallet.walletChainId]);
 
   const { input } = viewInputOf(engine, wallet, checked, session);
+  if (m && staleRead === m.now) input.fresh = false;
   const view = resolveWalletView(input);
   const hard = view.id === "B13";
   const pd = m && !hard ? pageData({ m, migration: entry.address, file: engine.file, snapshotAt: extras.snapshotAt, cancelledAt: extras.cancelledAt, usdcMigrated: entry.usdcMigrated }) : null;
@@ -211,7 +241,7 @@ export function Holder({ config, read, chain, entry }: Props) {
       countdown={pd && m ? countdownOf(pd, engine, m, refresh) : null}
       steps={pd?.steps ?? null}
       card={card}
-      cardSlot={ctx && m && view.button?.kind === "send" ? <SendingCard key={address} card={card} view={view} m={m} engine={engine} ctx={ctx} onSent={onSent} /> : undefined}
+      cardSlot={ctx ? <SendingCard key={address} card={card} view={view} m={m} engine={engine} ctx={ctx} onSent={onSent} onStale={onStale} /> : undefined}
       progress={pd && showsProgress(pd.stage) ? pd.progress : undefined}
       details={pd ? { data: pd.details, addressHref: links.addressHref } : null}
       questions={pd?.questions ?? []}
@@ -262,14 +292,21 @@ const SETTLE_MS = 30_000;
 const SESSION_KEY: Record<SendAction, keyof Session> = { deposit: "depositTx", claim: "claimTx", lateClaim: "lateTx", refund: "refundTx" };
 
 /**
- * The card while this account can send. Keyed by account (R9-18), so nothing one account was told, such as an approval that "still
- * stands", survives a wallet switch. The handlers are v1's (hooks/useActions.ts): this only picks one by the view's action and passes
- * the view's fixed amount.
+ * The card for a connected account, whatever it shows. Keyed by account (R9-18), so nothing one account was told, such as an approval
+ * that "still stands", survives a wallet switch. The handlers are v1's (hooks/useActions.ts): this only picks one by the view's action
+ * and passes the view's fixed amount.
+ *
+ * It stays mounted when the view stops being one that sends, because a send can be in the wallet at that moment (the countdown reaches
+ * the end of deposits, or the data turns 60 seconds old). Until that send returns, the card it was started from stays up, waiting; the
+ * button can't come back live under it, and what the send says at its end (an approval that still stands) is not lost.
  */
-function SendingCard({ card, view, m, engine, ctx, onSent }: { card: WalletCardProps; view: WalletView; m: MigrationState; engine: Engine; ctx: SendContext; onSent: (account: Address, key: keyof Session, hash: Hex) => void }) {
+function SendingCard({ card, view, m, engine, ctx, onSent, onStale }: { card: WalletCardProps; view: WalletView; m: MigrationState | null; engine: Engine; ctx: SendContext; onSent: (account: Address, key: keyof Session, hash: Hex) => void; onStale: () => void }) {
   const s = useSend(ctx);
   // A refusal that stopped a claim before anything was sent (v1's `problem`).
   const [problem, setProblem] = useState<string | null>(null);
+  // The view and the read a send was started from, while it is in flight.
+  const [flight, setFlight] = useState<{ view: WalletView; m: MigrationState } | null>(null);
+  const inFlight = useRef(false);
   const b = view.button;
   const noop = () => undefined;
   const stateKey = `${view.id}:${view.figure?.raw ?? ""}`;
@@ -279,33 +316,53 @@ function SendingCard({ card, view, m, engine, ctx, onSent }: { card: WalletCardP
     const id = setTimeout(() => setSettling(null), SETTLE_MS);
     return () => clearTimeout(id);
   }, [settling]);
+  // What a send said is about the card it was sent from: it goes when the card becomes another one, unless that happened under a send.
+  const { setMessage } = s;
+  useEffect(() => {
+    if (inFlight.current) return;
+    setProblem(null);
+    setMessage(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view.id]);
   const onAction = s.guarded(async () => {
     setProblem(null);
-    if (b?.kind !== "send") return;
-    let hash: Hex | false = false;
-    if (b.action === "claim" || b.action === "refund") hash = await runSimple(s, ctx, b.action, noop);
-    else {
-      const e = engine.eligibility;
-      if (e?.kind !== "eligible") return;
-      if (b.action === "deposit") hash = await runDeposit(s, ctx, m, { amount: b.amount, snapshotBalance: e.snapshotBalance, proof: e.proof }, noop);
+    if (b?.kind !== "send" || !m) return;
+    inFlight.current = true;
+    setFlight({ view, m });
+    try {
+      let hash: Hex | false = false;
+      if (b.action === "claim" || b.action === "refund") hash = await runSimple(s, ctx, b.action, noop);
       else {
-        const late = engine.late;
-        if (late.kind !== "ok" || !view.figure) return;
-        // The payout on screen is the view's figure; v1 refuses to send unless the tools' quote at the head is exactly it.
-        hash = await runLateClaim(s, ctx, m, { amount: b.amount, snapshotBalance: e.snapshotBalance, proof: e.proof, eligibility: late.eligibility, shownPayout: view.figure.raw, fresh: { decimals: m.fresh?.decimals ?? 18, symbol: freshLabel(m) } }, setProblem, noop);
+        const e = engine.eligibility;
+        if (e?.kind !== "eligible") return;
+        if (b.action === "deposit") hash = await runDeposit(s, ctx, m, { amount: b.amount, snapshotBalance: e.snapshotBalance, proof: e.proof }, noop);
+        else {
+          const late = engine.late;
+          if (late.kind !== "ok" || !view.figure) return;
+          // The payout on screen is the view's figure; v1 refuses to send unless the tools' quote at the head is exactly it. A claim
+          // the 60 second rule stops shows D15 (onStale), not a sentence.
+          hash = await runLateClaim(s, ctx, m, { amount: b.amount, snapshotBalance: e.snapshotBalance, proof: e.proof, eligibility: late.eligibility, shownPayout: view.figure.raw, fresh: { decimals: m.fresh?.decimals ?? 18, symbol: freshLabel(m) } }, setProblem, noop, onStale);
+        }
       }
-    }
-    if (hash) {
-      // The card's next state says it went through; v1's "Deposited." line is not shown. Until the next read shows that state the
-      // button keeps waiting, so the same amount can't be asked for twice.
-      s.setMessage(null);
-      setSettling(stateKey);
-      onSent(ctx.account, SESSION_KEY[b.action], hash);
+      if (hash) {
+        // The card's next state says it went through; v1's "Deposited." line is not shown. Until the next read shows that state the
+        // button keeps waiting, so the same amount can't be asked for twice.
+        s.setMessage(null);
+        setSettling(stateKey);
+        onSent(ctx.account, SESSION_KEY[b.action], hash);
+      }
+    } finally {
+      inFlight.current = false;
+      setFlight(null);
     }
   });
-  const stepLine = s.step ? (s.step.kind === "approve" ? STEP_LINE.approve(figure(s.step.amount, m.old.decimals), m.old.symbol) : s.step.kind === "deposit" ? STEP_LINE.deposit(figure(s.step.amount, m.old.decimals), m.old.symbol) : STEP_LINE.claim) : null;
+  const shown = flight?.view ?? view;
   const error = [problem, s.message].filter(Boolean).join(" ") || null;
-  return <WalletCard {...card} busy={s.busy || settling === stateKey} stepLine={stepLine} error={error} onAction={() => void onAction()} />;
+  // Nothing to send and nothing in flight: the plain card, with what the last send said (if anything) until the card changes.
+  if (shown.button?.kind !== "send") return <WalletCard {...card} error={card.error ?? (shown.label?.tone === "done" ? null : error)} />;
+  const at = flight?.m ?? m;
+  const stepLine = s.step && at ? (s.step.kind === "approve" ? STEP_LINE.approve(figure(s.step.amount, at.old.decimals), at.old.symbol) : s.step.kind === "deposit" ? STEP_LINE.deposit(figure(s.step.amount, at.old.decimals), at.old.symbol) : STEP_LINE.claim) : null;
+  return <WalletCard {...card} view={shown} busy={s.busy || flight !== null || settling === stateKey} stepLine={stepLine} error={error} onAction={() => void onAction()} />;
 }
 
 /** "Burn what's left": v1's burn, its tick box (one wallet, one attempt) and its click-time check on a fresh head (runBurn). */

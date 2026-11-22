@@ -11,6 +11,7 @@ import { useRef, useState } from "react";
 import type { Abi, Address, Chain, Hex, PublicClient, WalletClient } from "viem";
 import { LateQuoteRefused, quoteLateClaim } from "@tools/late-quote-lib.js";
 import { ERC20_ABI, MIGRATION_ABI } from "../lib/abi";
+import { RED } from "../lib/copy";
 import { explainError } from "../lib/errors";
 import { amount as fmt, utc } from "../lib/format";
 import { burnAllEarlySentence, burnAllGate } from "../lib/gating";
@@ -42,6 +43,42 @@ const OWNER_ONLY_ALLOWED = new Set(["claim", "refund", "cancelStale", "burnAll"]
 /** Which wallet request of a two-request action is being asked for. One-request sends have no step. */
 export type Step = { index: 1 | 2; kind: "approve" | "deposit" | "claim"; amount: bigint } | null;
 
+/** What `checkedSend` reports back: one sentence, the pending lock, and whether the wallet was found on another account. */
+export interface SendReport {
+  setMessage: (text: string) => void;
+  setLocked: () => void;
+  setSwitched: (switched: boolean) => void;
+}
+
+/**
+ * One send, with its two gates, as v1's `send` had them: the contract is checked again first (and an owner-only verdict lets through
+ * only the fixed proof-free set), then lib/send.ts sendChecked (chain check, simulation, account re-read, then the wallet). A plain
+ * function, so both gates are unit-tested. Returns the mined transaction's hash, or false.
+ */
+export async function checkedSend(p: SendContext, report: SendReport, address: Address, abi: Abi, functionName: string, args: readonly unknown[], o: { proofFree?: boolean } = {}): Promise<Hex | false> {
+  if (!p.wallet) {
+    report.setMessage("Your wallet isn't ready. Reconnect it.");
+    return false;
+  }
+  // Re-check the contract before every send: the verdict on screen may be minutes old.
+  const v = await verifyMigration(p.read, p.migration, p.deployTx);
+  // Round 3, M-1: an owner-only refusal still allows claim, refund and cancelStale; never deposit or a late claim. Page audit M1.9
+  // round 1, L-2: the caller's flag alone isn't enough; the function must be one of the fixed set that gives the owner nothing.
+  if (!v.ok && !(v.ownerOnly && o.proofFree && OWNER_ONLY_ALLOWED.has(functionName))) {
+    report.setMessage(v.reason);
+    return false;
+  }
+  const r = await sendChecked({ read: p.read, wallet: p.wallet, chain: p.chain, account: p.account, address, abi, functionName, args });
+  report.setSwitched(!r.ok && r.switched === true);
+  if (!r.ok) {
+    report.setMessage(r.message);
+    // L-3: a transaction that may still land locks every action until the page is reloaded.
+    if (r.pending) report.setLocked();
+    return false;
+  }
+  return r.hash;
+}
+
 export function useSend(p: SendContext) {
   const [busyState, setBusyState] = useState(false);
   const [, setLockTick] = useState(0);
@@ -57,29 +94,8 @@ export function useSend(p: SendContext) {
   // R9-18: the last send found the wallet on another account. Nothing is then said about this account's approval.
   const switchedRef = useRef(false);
   /** Returns the mined transaction's hash, or false. */
-  const send = async (address: Address, abi: Abi, functionName: string, args: readonly unknown[], o: { proofFree?: boolean } = {}): Promise<Hex | false> => {
-    if (!p.wallet) {
-      setMessage("Your wallet isn't ready. Reconnect it.");
-      return false;
-    }
-    // Re-check the contract before every send: the verdict on screen may be minutes old.
-    const v = await verifyMigration(p.read, p.migration, p.deployTx);
-    // Round 3, M-1: an owner-only refusal still allows claim, refund and cancelStale; never deposit or a late claim. Page audit M1.9
-    // round 1, L-2: the caller's flag alone isn't enough; the function must be one of the fixed set that gives the owner nothing.
-    if (!v.ok && !(v.ownerOnly && o.proofFree && OWNER_ONLY_ALLOWED.has(functionName))) {
-      setMessage(v.reason);
-      return false;
-    }
-    const r = await sendChecked({ read: p.read, wallet: p.wallet, chain: p.chain, account: p.account, address, abi, functionName, args });
-    switchedRef.current = !r.ok && r.switched === true;
-    if (!r.ok) {
-      setMessage(r.message);
-      // L-3: a transaction that may still land locks every action until the page is reloaded.
-      if (r.pending) setLocked(true);
-      return false;
-    }
-    return r.hash;
-  };
+  const report: SendReport = { setMessage, setLocked: () => setLocked(true), setSwitched: (v) => (switchedRef.current = v) };
+  const send = (address: Address, abi: Abi, functionName: string, args: readonly unknown[], o: { proofFree?: boolean } = {}): Promise<Hex | false> => checkedSend(p, report, address, abi, functionName, args, o);
   /** Page audit round 2, L-5: any throw in a click handler becomes a sentence, and the button is released. */
   const guarded = (fn: () => Promise<void>) => async () => {
     setBusy(true);
@@ -152,14 +168,18 @@ export interface LateClaimArgs {
 /**
  * The claim that needs the balance-check proofs: an exact approval of `amount`, then lateDepositAndClaim(amount, S, proof, checks).
  * `setProblem` receives a refusal that stops before sending. Returns the claim's hash, or false.
+ *
+ * `onStale`, when given, is told that the 60 second rule stopped the claim, instead of v1's sentence going to `setProblem`: the page
+ * then shows "Preparing your claim" (D15) and reads again. The check, its two places and what it stops are the same either way.
  */
-export async function runLateClaim(s: Sender, p: SendContext, m: Pick<MigrationState, "chainId" | "burnAt" | "oldToken">, a: LateClaimArgs, setProblem: (text: string) => void, onDone: () => void): Promise<Hex | false> {
+export async function runLateClaim(s: Sender, p: SendContext, m: Pick<MigrationState, "chainId" | "burnAt" | "oldToken">, a: LateClaimArgs, setProblem: (text: string) => void, onDone: () => void, onStale?: () => void): Promise<Hex | false> {
+  const stopStale = (sentence: string) => (onStale ? onStale() : setProblem(sentence));
   // R10-05 kept: the head first, before anything is asked of the wallet. The payout itself doesn't move, but the phase, burnAt, the
   // limit and the reserve left on screen are only today's if the head is, so a stale endpoint stops here, with no approval sent.
   const first = await p.read.getBlock();
   const staleFirst = staleDataSentence(m.chainId, first.timestamp);
   if (staleFirst) {
-    setProblem(staleFirst);
+    stopStale(staleFirst);
     return false;
   }
   if (first.timestamp >= m.burnAt) {
@@ -176,7 +196,7 @@ export async function runLateClaim(s: Sender, p: SendContext, m: Pick<MigrationS
   const head = await p.read.getBlock();
   const stale = staleDataSentence(m.chainId, head.timestamp);
   if (stale) {
-    setProblem(stale);
+    stopStale(stale);
     if (stands) s.setMessage(stands);
     return false;
   }
@@ -186,7 +206,8 @@ export async function runLateClaim(s: Sender, p: SendContext, m: Pick<MigrationS
   try {
     q = await quoteLateClaim(p.read, { chainId: m.chainId, migration: p.migration, amount: a.amount, blockNumber: head.number });
   } catch (e) {
-    setProblem(e instanceof LateQuoteRefused ? `Not sent: ${e.message}` : explainError(e));
+    // The tools' refusal names internals (the reserve, error names); the holder is told only that nothing was sent.
+    setProblem(e instanceof LateQuoteRefused ? RED.claimNotSent : explainError(e));
     if (stands) s.setMessage(stands);
     return false;
   }
