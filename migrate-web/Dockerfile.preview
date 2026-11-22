@@ -22,5 +22,5 @@ ENV NODE_ENV=production
 COPY --from=build /w/migrate-web/dist-preview ./dist-preview
 COPY --from=build /w/migrate-web/preview/server.mjs ./server.mjs
 USER node
-EXPOSE 8080
+# The server listens on the PORT the host sets (8080 when none is set). No EXPOSE: the host routes to its own PORT.
 CMD ["node", "server.mjs", "dist-preview"]
