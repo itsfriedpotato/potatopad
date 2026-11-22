@@ -3,16 +3,20 @@ import { useMemo } from "react";
 import { createClient, http } from "viem";
 import { createConfig, WagmiProvider } from "wagmi";
 import { injected } from "wagmi/connectors";
-import { buildEnv, readConfig, type PageConfig } from "./config";
+import { buildEnv, readConfig, readMigrations, type PageConfig } from "./config";
+import type { MigrationEntry } from "./lib/migrations";
 import { arcChain, readClient } from "./lib/arc";
 import { Holder } from "./views/Holder";
 import { Team } from "./views/Team";
 
 const queryClient = new QueryClient();
 
-function load(): { config: PageConfig } | { error: string } {
+function load(): { config: PageConfig; migrations: MigrationEntry[] } | { error: string } {
   try {
-    return { config: readConfig(buildEnv()) };
+    const env = buildEnv();
+    const config = readConfig(env);
+    // The list of migrations is checked with the rest of the settings: a bad entry stops the page with a reason, like any bad setting.
+    return { config, migrations: readMigrations(env, config) };
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) };
   }
