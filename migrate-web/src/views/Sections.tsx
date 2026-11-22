@@ -131,7 +131,7 @@ export function BurnSection(p: BurnSectionProps) {
       {v.id === "F3" ? (
         <div className="burn-done" data-testid="burned">
           <p className="burn-done-line">
-            <CheckCircleIcon size={16} className="ok" />
+            <CheckCircleIcon size={20} className="ok" />
             {v.done}
           </p>
           {p.txHref && (

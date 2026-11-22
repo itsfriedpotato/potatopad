@@ -51,7 +51,7 @@ export function NewContractBox({ token }: { token: NewContract }) {
   return (
     <div className="new-contract" data-testid="new-contract">
       <div className="new-contract-head">
-        <TokenLogo logo={token.logo} size={20} />
+        <TokenLogo logo={token.logo} size={24} />
         <span className="new-contract-ticker">${token.symbol}</span>
         <span className="new-contract-label">{NEW_CONTRACT}</span>
       </div>
@@ -125,7 +125,7 @@ export function WalletCard(p: WalletCardProps) {
     <section className="card wallet-card" data-testid="card" data-state={view.id}>
       {view.label && (
         <p className="card-label" data-tone={view.label.tone} data-testid="card-label">
-          {view.label.tone === "done" && <CheckCircleIcon size={16} />}
+          {view.label.tone === "done" && <CheckCircleIcon size={20} />}
           {view.label.text}
         </p>
       )}
@@ -134,7 +134,7 @@ export function WalletCard(p: WalletCardProps) {
           <span className="figure-number">{view.figure.text}</span>
           {token && (
             <span className="figure-unit">
-              <TokenLogo logo={token.logo} size={26} />
+              <TokenLogo logo={token.logo} size={28} />
               <span className="figure-ticker">{token.symbol}</span>
             </span>
           )}
