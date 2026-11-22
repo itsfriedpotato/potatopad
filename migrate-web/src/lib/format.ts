@@ -1,4 +1,4 @@
-import { formatUnits, parseUnits } from "viem";
+import { formatUnits } from "viem";
 
 export const amount = (raw: bigint, decimals: number, symbol: string) => `${Number(formatUnits(raw, decimals)).toLocaleString("en-US", { maximumFractionDigits: 6 })} ${symbol}`;
 export const rawAmount = (raw: bigint, decimals: number) => formatUnits(raw, decimals);
@@ -17,19 +17,6 @@ export function countdown(target: bigint, now: bigint): string {
 }
 
 export const days = (seconds: bigint) => `${seconds} s (${Number(seconds) / 86_400} days)`;
-
-/** A typed amount in whole tokens, or null if it isn't one. */
-export function parseAmount(text: string, decimals: number): bigint | null {
-  const t = text.trim();
-  if (!/^\d+(\.\d+)?$/.test(t)) return null;
-  const frac = t.split(".")[1];
-  if (frac && frac.length > decimals) return null;
-  try {
-    return parseUnits(t, decimals);
-  } catch {
-    return null;
-  }
-}
 
 export const bps = (n: bigint | number) => `${(Number(n) / 100).toFixed(2)}%`;
 

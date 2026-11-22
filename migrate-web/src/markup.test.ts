@@ -65,15 +65,17 @@ test("the holder's screens have no amount field, and say nothing of a fee", () =
   for (const s of screens) {
     expect(s).not.toMatch(/parseAmount|deposit-amount|late-amount|type="number"/);
     expect(s).not.toMatch(/feeBps|feeWarning|usdcFlowWarning|\bfee\b/i);
+    // Owner ruling of 2026-11-22: the closed row for holders that are contracts is dropped, with its calls panel.
+    expect(s).not.toMatch(/smart account|calldata|getCode/i);
   }
   // The one text field is the address check, and the one tick box is the burn's.
   const inputs = screens.join("\n").match(/<input /g) ?? [];
   expect(inputs.length).toBe(2);
 });
 
-test("the holder app's styles never restyle a class the team view or the contract-holder panel uses", () => {
-  // Both keep v1's markup and v1's rules (src/styles.css, all under .v1). A same-named class in app.css would reach into them.
-  const v1 = [text(join(src, "views/Team.tsx")), text(join(src, "views/ContractHolder.tsx"))].join("\n");
+test("the holder app's styles never restyle a class the team view uses", () => {
+  // It keeps v1's markup and v1's rules (src/styles.css, all under .v1). A same-named class in app.css would reach into it.
+  const v1 = text(join(src, "views/Team.tsx"));
   const used = new Set([...v1.matchAll(/className=(?:"([^"]+)"|\{`([^`]+)`\})/g)].flatMap((m) => (m[1] ?? m[2]).split(/[\s${}]+/)).filter((c) => /^[a-z][a-z-]*$/.test(c)));
   for (const name of ["bar", "badge", "grid", "muted", "warn", "refused"]) expect(used, name).toContain(name);
   const app = text(join(src, "styles/app.css"));

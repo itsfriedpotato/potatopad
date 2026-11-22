@@ -311,44 +311,6 @@ test("Claiming: a pending owner set through the Safe keeps the depositor's claim
 });
 
 /**
- * R9-16: the read-only panel for a contract holder, now a closed section at the end of the page. The visitor types a snapshot holder's
- * address; the panel shows its leaf, proof and the exact approve and deposit calls; the test then submits exactly those two calls from
- * that address on the fork, and the migration credits it. The page itself sends nothing: no wallet is connected. Order matters: this runs
- * before H2 claims in the "claiming" migration below, because with no amount field that claim spends every old token H2 still holds.
- */
-test("Open: the contract-holder panel's approve and deposit calldata, submitted as shown, deposits (R9-16)", async ({ page }) => {
-  const sc = scenario("open");
-  const holder = state().holders.H2 as Address;
-  const client = fork();
-  const raw = (method: string, params: unknown[]) => client.request({ method: method as never, params: params as never }) as Promise<unknown>;
-  const before = await client.readContract({ address: sc.migration as Address, abi: M, functionName: "deposited", args: [holder] });
-  await serveSnapshot(page, sc.snapshot, sc.checkpoints);
-  await openMigration(page, "open");
-  await expect(page.getByTestId("stage-badge")).toHaveText("Deposits open");
-  await openSection(page, "contract-holder-section");
-  await expect(page.getByTestId("contract-holder-warning")).toContainText("Do not move");
-  await page.getByTestId("contract-holder-address").fill(holder.toLowerCase());
-  await page.getByTestId("contract-holder-show").click();
-  await expect(page.getByTestId("contract-holder-kind")).toContainText("key-held");
-  await expect(page.getByTestId("contract-holder-leaf")).toHaveText(/^0x[0-9a-f]{64}$/);
-  await page.getByTestId("contract-holder-amount").fill("1000");
-  const to1 = (await page.getByTestId("ch-approve-to").innerText()) as Address;
-  const data1 = (await page.getByTestId("ch-approve-data").innerText()) as Hex;
-  const to2 = (await page.getByTestId("ch-deposit-to").innerText()) as Address;
-  const data2 = (await page.getByTestId("ch-deposit-data").innerText()) as Hex;
-  expect(await page.getByTestId("ch-approve-value").innerText()).toBe("0");
-  expect(await page.getByTestId("ch-deposit-value").innerText()).toBe("0");
-  expect(to2).toBe(sc.migration);
-  await raw("anvil_setBalance", [holder, "0x56BC75E2D63100000"]);
-  for (const [to, data] of [[to1, data1], [to2, data2]] as const) {
-    const hash = (await raw("eth_sendTransaction", [{ from: holder, to, data, value: "0x0" }])) as Hex;
-    expect((await client.waitForTransactionReceipt({ hash })).status).toBe("success");
-  }
-  const after = await client.readContract({ address: sc.migration as Address, abi: M, functionName: "deposited", args: [holder] });
-  expect(after - before).toBe(1000n * 10n ** 18n);
-});
-
-/**
  * D1, then D13's red line (the fixture leaves 12 days), then the claim. A depositor that still holds old tokens is then shown the rest
  * it can claim with the same button (D8), and after that the total (D7): the sequence under the design's table.
  */

@@ -1,6 +1,6 @@
 /*
  * The holder app's screens (design U1): the Argus site's dark look in one centred column. Colours and fonts are tokens from
- * src/theme/theme.css; nothing here names a colour. The team view and the contract-holder panel keep v1's rules in src/styles.css.
+ * src/theme/theme.css; nothing here names a colour. The team view keeps v1's rules in src/styles.css.
  * One breakpoint, 640px: under it the countdown drops under the title, rows stack, and the footer stacks.
  */
 @import "../theme/theme.css";

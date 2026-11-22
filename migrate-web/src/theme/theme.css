@@ -1,6 +1,6 @@
 /*
  * The theme module: Argus's look, taken from the Argus site (design U1). Every colour, font and spacing value the page uses is a token
- * here; src/styles/app.css (the holder app) and src/styles.css (the team view and the contract-holder panel) only consume them.
+ * here; src/styles/app.css (the holder app) and src/styles.css (the team view) only consume them.
  * Sources and how they were read: src/theme/SOURCE.md.
  *
  * Dark only, as the approved design is: these are the site's `.dark` values. There is no light theme and no switch, so nothing is stored.

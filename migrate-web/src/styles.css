@@ -1,5 +1,5 @@
 /*
- * The team view (/team) and the contract-holder panel: v1's own layout, kept as it was, with v1's class names. Every rule sits under
+ * The team view (/team): v1's own layout, kept as it was, with v1's class names. Every rule sits under
  * .v1, so nothing here reaches the holder app's screens (src/styles/app.css). Every value is a token from src/theme/theme.css.
  */
 .v1 a { color: var(--trend); text-underline-offset: 2px; }
@@ -42,14 +42,3 @@
 .v1 .badge.next { background: var(--warning-bg); color: var(--warning); }
 .v1 .badge.skipped { background: var(--muted); color: var(--muted-foreground); }
 @media (max-width: 600px) { .v1 .grid { grid-template-columns: 1fr; } .v1 .wallet { margin-left: 0; } .v1 section { padding: var(--space-3) var(--space-4); } }
-
-/* M1.10, R9-16: the contract-holder panel's calls (read-only). */
-.v1 .contract-holder-result { border-top: 1px solid var(--border); margin-top: var(--space-4); padding-top: var(--space-3); }
-.v1 .calldata-box { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-3); margin: var(--space-3) 0; }
-.v1 .calldata-box h4 { margin: 0 0 var(--space-2); font-size: var(--text-small); }
-.v1 pre.calldata { margin: 0; word-break: break-all; }
-
-/* Inside one of the holder app's closed sections the panel is not a card of its own. */
-.v1.flat { font-size: var(--text-small); }
-.v1.flat section { background: none; border: 0; border-radius: 0; padding: 0; margin: 0; box-shadow: none; }
-.v1.flat h2 { font-size: var(--text-body); }

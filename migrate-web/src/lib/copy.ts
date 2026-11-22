@@ -392,17 +392,15 @@ export const NAMES = {
 } as const;
 
 /**
- * Not in the design (plan, open questions 2 and 3): two closed sections under Details that keep what v1 offered. Cancelling a migration
- * that was never migrated, with the approved question's own words, shown only once the contract allows it; and the read-only panel for a
- * holder that is a contract.
+ * Not in the design (plan, open question 2): one closed section under Details that keeps what v1 offered. Cancelling a migration that
+ * was never migrated, with the approved question's own words, shown only once the contract allows it. (The closed row for holders that
+ * are contracts was dropped by the owner's ruling of 2026-11-22.)
  */
 export const CANCEL = {
   title: "Cancel this migration",
   body: "The pool hasn't migrated. Anyone can cancel it and every depositor is refunded.",
   button: "Cancel migration",
 } as const;
-
-export const CONTRACT_HOLDER = { title: "Holding in a smart account?" } as const;
 
 /** R9-14, v1's sentence: a new token whose symbol is flagged says so in red inside the New contract box, with its full address. */
 export const newTokenFlagged = (reasons: string, shown: string, address: string) =>

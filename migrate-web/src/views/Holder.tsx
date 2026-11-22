@@ -6,16 +6,14 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { zeroAddress, type Address, type Chain, type Hex, type PublicClient } from "viem";
-import { buildEnv, type PageConfig } from "../config";
+import { buildEnv } from "../config";
 import { runBurn, runDeposit, runLateClaim, runSimple, useSend, type SendContext } from "../hooks/useActions";
 import { useMigration, useMigrationExtras, type Engine, type Extras } from "../hooks/useMigration";
 import { useTicker } from "../hooks/useTicker";
 import { useWallet, type WalletApi } from "../hooks/useWallet";
-import { PHASE } from "../lib/abi";
 import { parseHolderAddress } from "../lib/address";
 import { ARC_CHAIN_ID } from "../lib/arc";
-import { CANT_VERIFY_BADGE, CONTRACT_HOLDER, newTokenFlagged, showsProgress, STEP_LINE } from "../lib/copy";
-import { isContractHolder } from "../lib/contract-holder";
+import { CANT_VERIFY_BADGE, newTokenFlagged, showsProgress, STEP_LINE } from "../lib/copy";
 import { figure, shortAddress } from "../lib/format";
 import { proofFreeAction } from "../lib/gating";
 import { verdictKind } from "../lib/late-state";
@@ -29,9 +27,8 @@ import { browserStore, loadSent, saveSent } from "../lib/sent";
 import { BURN_WARNING_SECONDS } from "../lib/stage";
 import { newSymbolCheck, newTokenLabel, revealSymbol } from "../lib/token-label";
 import { burnView, cantVerify, isFresh, resolveWalletView, staleAfterMs, type SendAction, type Session, type Subject, type ViewInput, type WalletView } from "../lib/view";
-import { Fold, type CountdownProps } from "../ui/parts";
+import type { CountdownProps } from "../ui/parts";
 import { addressUrl, argusSiteUrl, explorerUrl, tradeUrl, txUrl } from "../ui/site";
-import { ContractHolder } from "./ContractHolder";
 import { MigrationPage } from "./MigrationPage";
 import { BurnSection, CancelSection } from "./Sections";
 import { WalletCard, type CardToken, type NewContract, type WalletCardProps } from "./WalletCard";
@@ -40,7 +37,6 @@ import { WalletCard, type CardToken, type NewContract, type WalletCardProps } fr
 export { BURN_WARNING_SECONDS };
 
 interface Props {
-  config: PageConfig;
   read: PublicClient;
   chain: Chain;
   entry: MigrationEntry;
@@ -129,7 +125,7 @@ export function countdownOf(pd: PageData, engine: Engine, m: MigrationState, onZ
   return { anchor: engine.anchor, target: pd.countdown.target, label: pd.countdown.label, redFrom: pd.stage === "claims" ? m.burnAt - BURN_WARNING_SECONDS : null, onZero };
 }
 
-export function Holder({ config, read, chain, entry }: Props) {
+export function Holder({ read, chain, entry }: Props) {
   const wallet = useWallet();
   const { address } = wallet;
   const links = useLinks();
@@ -187,18 +183,6 @@ export function Holder({ config, read, chain, entry }: Props) {
     refresh();
   }, [refresh]);
 
-  // R9-16: is the connected wallet itself a contract (a Safe or a smart account, not an EIP-7702 delegated EOA)?
-  const [connectedContract, setConnectedContract] = useState<Address | null>(null);
-  useEffect(() => {
-    setConnectedContract(null);
-    if (!address) return;
-    let live = true;
-    read.getCode({ address }).then((code) => live && setConnectedContract(isContractHolder(code) ? address : null), () => undefined);
-    return () => {
-      live = false;
-    };
-  }, [read, address]);
-
   const [switchError, setSwitchError] = useState<string | null>(null);
   useEffect(() => setSwitchError(null), [address, wallet.walletChainId]);
 
@@ -213,7 +197,6 @@ export function Holder({ config, read, chain, entry }: Props) {
   const badge = hard || (view.id === "STOP" && cantVerify(input)) ? CANT_VERIFY_BADGE : (pd?.badge ?? null);
 
   const back = { href: START_PATH, onClick: (e: MouseEvent<HTMLAnchorElement>) => plainClick(e, START_PATH) };
-  const ownerProblem = engine.verdict && !engine.verdict.ok ? engine.verdict.reason : null;
   const ctx: SendContext | null = address ? { read, chain, wallet: wallet.wallet, account: address, migration: entry.address, deployTx: entry.deployTx } : null;
 
   const card: WalletCardProps = {
@@ -230,7 +213,6 @@ export function Holder({ config, read, chain, entry }: Props) {
 
   const burn = m && !hard ? burnView(m, session) : null;
   const canCancel = m && !hard && proofFreeAction(m, engine.w) === "cancelStale";
-  const panelConfig = useMemo(() => ({ ...config, migration: entry.address, deployTx: entry.deployTx, snapshotUrl: entry.snapshotUrl }), [config, entry]);
 
   return (
     <MigrationPage
@@ -251,25 +233,6 @@ export function Holder({ config, read, chain, entry }: Props) {
           <>
             {burn && <BurnContainer key={`b-${address ?? "none"}`} view={burn} m={m} ctx={ctx} onConnect={wallet.connect} txHref={links.txHref(session.burnTx)} onSent={onSent} />}
             {canCancel && ctx && <CancelContainer key={`c-${address}`} ctx={ctx} onDone={refresh} />}
-          </>
-        )
-      }
-      after={
-        m &&
-        !hard && (
-          <>
-            {m.phase !== PHASE.Created && (
-              <Fold title={CONTRACT_HOLDER.title} testid="contract-holder-section" key={`h-${connectedContract ?? "none"}`} initialOpen={connectedContract !== null}>
-                <div className="v1 flat">
-                  {connectedContract && connectedContract === address && (
-                    <p className="warn" data-testid="connected-is-contract">
-                      This wallet ({address}) is a contract, such as a Safe or a smart account. The buttons on this page send through your wallet's provider, which may not work for a contract; the read-only panel below shows the exact calls to submit through the contract's own wallet instead.
-                    </p>
-                  )}
-                  <ContractHolder m={m} config={panelConfig} read={read} snapshotText={engine.snapshotText} snapshotError={engine.snapshotError} connected={connectedContract} ownerProblem={ownerProblem} />
-                </div>
-              </Fold>
-            )}
           </>
         )
       }

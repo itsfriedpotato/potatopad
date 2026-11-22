@@ -110,7 +110,7 @@ export const stateOf = async (page: Page) => (await page.getByTestId("card").get
 /** The figure's raw value, in the token's base units, exactly as the page would send or was paid. */
 export const figureRaw = async (page: Page) => BigInt((await page.getByTestId("figure").getAttribute("data-raw"))!);
 
-/** Opens a closed section (Details, Burn what's left, the smart-account panel) if it isn't open yet. */
+/** Opens a closed section (Details, Burn what's left) if it isn't open yet. */
 export async function openSection(page: Page, testid: string) {
   const section = page.getByTestId(testid);
   await expect(section).toBeVisible();

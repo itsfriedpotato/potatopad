@@ -74,8 +74,7 @@ async function e2eScenarios(k: Kit) {
       beforeSale: async () => void (await tx(H4.address, KAIRO, kairoTransfer(STRANGER, moved), "H4 moves KAIRO away before the sale")),
       afterSale: async () => void (await tx(STRANGER, KAIRO, kairoTransfer(H4.address, moved), "H4 gets it back after the sale")),
     });
-    // The Safe states L = 2,000 KAIRO; H2 claims exactly that, so the reserve is spent and H2 keeps the rest of its KAIRO (the Open
-    // scenario's contract-holder test deposits from H2 later on the same fork).
+    // The Safe states L = 2,000 KAIRO; H2 claims exactly that, so the reserve is spent and H2 keeps the rest of its KAIRO.
     const stated = 2_000n * 10n ** 18n;
     await toClaiming(r.migration, FEE_BPS, { snap, lateTotal: (entries) => {
       if (entries.find((e) => e.address === H2.address)!.amount < stated) throw new Error("H2's quota is below the stated lateTotal");

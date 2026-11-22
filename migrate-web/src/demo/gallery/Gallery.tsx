@@ -11,13 +11,13 @@
 import { createRoot } from "react-dom/client";
 import "../../styles/app.css";
 import "../../styles.css";
-import { CANT_VERIFY_BADGE, CONTRACT_HOLDER, showsProgress, STEP_LINE } from "../../lib/copy";
+import { CANT_VERIFY_BADGE, showsProgress, STEP_LINE } from "../../lib/copy";
 import { shortAddress } from "../../lib/format";
 import { logoFor } from "../../lib/logo";
 import { pageData } from "../../lib/page-data";
 import { BURN_WARNING_SECONDS } from "../../lib/stage";
 import { burnView, cantVerify, resolveWalletView, rowButton, rowLine, type ViewInput } from "../../lib/view";
-import { Fold, type CountdownProps } from "../../ui/parts";
+import type { CountdownProps } from "../../ui/parts";
 import { Shell } from "../../ui/Shell";
 import { addressUrl, DEFAULT_ARGUS_SITE, DEFAULT_EXPLORER, tradeUrl, txUrl } from "../../ui/site";
 import { WalletButton } from "../../ui/WalletButton";
@@ -95,15 +95,6 @@ function PageState({ f }: { f: PageFixture }) {
             <>
               {burn && <BurnSection view={burn} confirmed={false} onConfirm={noop} busy={false} error={null} onBurn={noop} connected={i.subject.kind === "connected"} onConnect={noop} txHref={burn.id === "F3" && burn.txLink ? txUrl(DEFAULT_EXPLORER, burn.txLink) : null} initialOpen={o.burn} />}
             </>
-          )
-        }
-        after={
-          // The section the page keeps from v1 for smart-account holders, where the page puts it. Closed here: its panel reads the chain.
-          pd &&
-          pd.stage !== "created" && (
-            <Fold title={CONTRACT_HOLDER.title} testid="contract-holder-section">
-              {null}
-            </Fold>
           )
         }
       />

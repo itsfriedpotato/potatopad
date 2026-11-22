@@ -50,7 +50,6 @@ test("the two sections kept from v1 use plain words, and the cancel one the appr
   expect(copy.CANCEL).toEqual({ title: "Cancel this migration", body: "The pool hasn't migrated. Anyone can cancel it and every depositor is refunded.", button: "Cancel migration" });
   const question = copy.questionsFor("migrating", { old: "KAIRO", share: "75%", cancelFrom: "Jan 14, 19:00 UTC", burnAt: "", rate: "", phaseOpen: true }).find((q) => q.q === "What if the pool never migrates?")!;
   expect(question.a).toContain("anyone can cancel it and every depositor is refunded.");
-  expect(copy.CONTRACT_HOLDER.title).toBe("Holding in a smart account?");
 });
 
 test("a flagged new symbol: v1's sentence, with the reasons, the symbol as returned and the full address", () => {

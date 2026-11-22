@@ -78,7 +78,7 @@ export function App() {
         ) : (
           <WalletProvider>
             <Shell wallet={<HeaderWallet />}>
-              {route.kind === "migration" ? <Holder key={route.entry.address} config={loaded.config} read={setup.read} chain={setup.chain} entry={route.entry} /> : <Start read={setup.read} migrations={loaded.migrations} />}
+              {route.kind === "migration" ? <Holder key={route.entry.address} read={setup.read} chain={setup.chain} entry={route.entry} /> : <Start read={setup.read} migrations={loaded.migrations} />}
             </Shell>
           </WalletProvider>
         )}
