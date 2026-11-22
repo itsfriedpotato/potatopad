@@ -163,7 +163,7 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 .tip { display: inline-flex; }
 .tip-button { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0; color: var(--muted-foreground); background: none; border: 0; border-radius: var(--radius-full); cursor: pointer; }
 .tip-button:hover, .tip-button:focus-visible { color: var(--foreground); }
-.tip-box { display: none; position: absolute; left: -14px; top: calc(100% + 2px); z-index: 20; width: 255px; padding: 10px 13px; font-size: var(--text-caption); line-height: 1.6; text-align: left; color: var(--foreground); background: var(--popover); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.tip-box { display: none; position: absolute; left: -14px; top: calc(100% + 2px); z-index: 20; width: 258px; padding: 10px 12px; font-size: var(--text-caption); line-height: 1.6; text-align: left; color: var(--foreground); background: var(--popover); border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .tip:hover .tip-box, .tip:focus-within .tip-box, .tip[data-open="true"] .tip-box { display: block; }
 
 .skeleton { border-radius: var(--radius-sm); background: var(--skeleton); animation: pulse 2s ease-in-out infinite; }
@@ -200,6 +200,7 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 .questions-title { padding-left: var(--space-1); font-size: var(--text-small); }
 .questions-list { margin-top: var(--space-3); overflow: hidden; }
 .question + .question { border-top: 1px solid var(--border); }
+.question-head[aria-expanded="true"] > .chevron { background: none; color: var(--muted-foreground); }
 .question-head { min-height: 53px; gap: var(--space-2); padding: 14px var(--space-4) 14px var(--space-5); font-size: var(--text-small); font-weight: 500; }
 .answer { box-sizing: content-box; margin: -2px 0 0; padding: 0 var(--space-5) 17px; max-width: 75%; font-size: var(--text-small); line-height: 1.55; color: var(--muted-foreground); }
 
@@ -254,7 +255,7 @@ a.row:hover { border-color: var(--input); }
   .figure { gap: 0 var(--space-4); }
   .figure-number { font-size: var(--text-figure-phone); }
   .wallet-card .headline { margin-top: 22px; font-size: 1.5rem; line-height: 27px; }
-  .tip-box { left: 50%; transform: translateX(-50%); width: min(255px, calc(100vw - 4 * var(--page-inline))); }
+  .tip-box { left: 50%; transform: translateX(-50%); width: min(258px, calc(100vw - 4 * var(--page-inline))); }
   .answer { max-width: none; }
   .chips { flex-direction: column; }
   .tab { flex: 1; }
