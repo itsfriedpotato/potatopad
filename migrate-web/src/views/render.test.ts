@@ -12,6 +12,7 @@ import { PHASE } from "../lib/abi";
 import { CANT_VERIFY_BADGE, STEP_LINE } from "../lib/copy";
 import { logoFor } from "../lib/logo";
 import { pageData } from "../lib/page-data";
+import { pinnedToken } from "../lib/pinned";
 import type { MigrationState, WalletState } from "../lib/reads";
 import type { Eligibility, SnapshotFile } from "../lib/safety";
 import { burnView, resolveWalletView, rowButton, rowLine, type LateState, type ViewInput } from "../lib/view";
@@ -222,6 +223,16 @@ describe("under the card", () => {
     expect(out).toContain('data-dot="red"');
     for (const id of ["steps", "progress", "details", "questions", "countdown"]) expect(out).not.toContain(`data-testid="${id}"`);
   });
+  test("can't verify, with the build's pinned ticker (owner ruling, 2026-11-22): the logo and $KAIRO in the title, and still nothing read from the contract", () => {
+    const c = card({ verdict: "hard" });
+    const out = html(h(MigrationPage, { back: { href: "/", onClick: () => undefined }, title: pinnedToken({ ticker: "KAIRO" }), titleFallback: "0xe704...5F1D", badge: CANT_VERIFY_BADGE, countdown: null, steps: null, card: { ...c, old: null }, details: null, questions: [] }));
+    expect(seen(out)).toBe("Migrations KA $KAIRO Can't verify Stop This page can't verify the migration contract Don't deposit or sign anything here.");
+    expect(out).not.toContain("0xe704...5F1D");
+    expect(out).toContain('data-dot="red"');
+    expect(out).toContain('data-tone="stop"');
+    expect(out).not.toContain("<button");
+    for (const id of ["steps", "progress", "details", "questions", "countdown", "figure", "new-contract", "action"]) expect(out).not.toContain(`data-testid="${id}"`);
+  });
   test("Details: closed until opened; then the rows and the contracts with copy and explorer buttons", () => {
     // The design's rate, 1.1463 new for each old, exactly.
     const d = facts(claims({ rateWad: 11_463n * 10n ** 14n })).details;
@@ -297,6 +308,11 @@ describe("start screen", () => {
     const out = html(h(Row, { link: null, token: null, fallback: "0xe704...5F1D", badge: CANT_VERIFY_BADGE, line: null, share: null, countdown: null, closed: null, button: null }));
     expect(seen(out)).toBe("0xe704...5F1D Can't verify");
     expect(out).not.toContain("<a ");
+    // With the build's pinned ticker the row names the token, and is still only that and the badge.
+    const named = html(h(Row, { link: null, token: pinnedToken({ ticker: "KAIRO" }), fallback: "0xe704...5F1D", badge: CANT_VERIFY_BADGE, line: null, share: null, countdown: null, closed: null, button: null }));
+    expect(seen(named)).toBe("KA $KAIRO Can't verify");
+    expect(named).not.toContain("<a ");
+    expect(named).toContain('data-unverified="true"');
   });
 });
 

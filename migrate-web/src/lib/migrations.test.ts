@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { buildEnv, PAGE_ENV_KEYS, readConfig, readMigrations } from "../config";
-import { extraMigrations, migrationEntry, usdcMigratedFrom } from "./migrations";
+import { extraMigrations, migrationEntry, tickerFrom, usdcMigratedFrom } from "./migrations";
 import { migrationPath, parseRoute } from "./route";
 
 const FIRST = "0x3EAd4E80e9e5bC0e01682D7Ee74C4881b040D3EA";
@@ -14,7 +14,7 @@ const FULL = {
 const list = (env: Record<string, string | undefined>) => readMigrations(env, readConfig(env));
 
 test("one migration from v1's three keys: a build configured as before lists exactly that migration", () => {
-  expect(list(FULL)).toEqual([{ address: FIRST, deployTx: HASH, snapshotUrl: "/p.json", usdcMigrated: null }]);
+  expect(list(FULL)).toEqual([{ address: FIRST, deployTx: HASH, snapshotUrl: "/p.json", usdcMigrated: null, ticker: null }]);
   expect(list({ ...FULL, VITE_MIGRATIONS_EXTRA: "  " })).toHaveLength(1);
 });
 
@@ -29,11 +29,27 @@ test("VITE_USDC_MIGRATED: a plain decimal amount for migration 1, or the page st
   expect(() => list({ ...FULL, VITE_USDC_MIGRATED: "lots" })).toThrow(/VITE_USDC_MIGRATED/);
 });
 
+test("VITE_OLD_TOKEN_TICKER: the old token's ticker as the build pins it, plain letters and digits, or the page stops", () => {
+  expect(list({ ...FULL, VITE_OLD_TOKEN_TICKER: " KAIRO " })[0].ticker).toBe("KAIRO");
+  expect(list({ ...FULL, VITE_OLD_TOKEN_TICKER: "" })[0].ticker).toBeNull();
+  expect(tickerFrom("X", undefined)).toBeNull();
+  expect(tickerFrom("X", "k2")).toBe("k2");
+  expect(tickerFrom("X", "A".repeat(16))).toBe("A".repeat(16));
+  // No "$" (the page adds it), no space, no markup, no control or look-alike character, nothing longer than 16.
+  for (const bad of ["$KAIRO", "KAI RO", "<b>K</b>", "KAIRO\u200b", "KAI\u202eRO", "\u041aAIRO", "KAIRO.", "K-1", "A".repeat(17)]) expect(() => tickerFrom("X", bad), bad).toThrow(/X must be a plain ticker like KAIRO/);
+  expect(() => tickerFrom("X", 5)).toThrow(/X must be a ticker written as a string/);
+  expect(() => list({ ...FULL, VITE_OLD_TOKEN_TICKER: "$KAIRO" })).toThrow(/VITE_OLD_TOKEN_TICKER must be a plain ticker/);
+  // An extra migration pins its own.
+  const all = list({ ...FULL, VITE_OLD_TOKEN_TICKER: "KAIRO", VITE_MIGRATIONS_EXTRA: JSON.stringify([{ address: SECOND, deployTx: HASH, snapshotUrl: "/s.json", ticker: "KAIRO" }, { address: THIRD, deployTx: HASH, snapshotUrl: "/t.json" }]) });
+  expect(all.map((e) => e.ticker)).toEqual(["KAIRO", "KAIRO", null]);
+  expect(() => list({ ...FULL, VITE_MIGRATIONS_EXTRA: JSON.stringify([{ address: SECOND, deployTx: HASH, snapshotUrl: "/s.json", ticker: "KAI RO" }]) })).toThrow(/VITE_MIGRATIONS_EXTRA\[0\]: ticker must be a plain ticker/);
+});
+
 test("VITE_MIGRATIONS_EXTRA: further migrations, each checked like the single keys", () => {
   const extra = JSON.stringify([{ address: SECOND, deployTx: HASH.toUpperCase().replace("0X", "0x"), snapshotUrl: " /second/proofs.json ", usdcMigrated: "23000" }, { address: THIRD, deployTx: HASH, snapshotUrl: "/third/proofs.json" }]);
   const all = list({ ...FULL, VITE_MIGRATIONS_EXTRA: extra });
   expect(all.map((e) => e.address)).toEqual([FIRST, SECOND, THIRD]);
-  expect(all[1]).toEqual({ address: SECOND, deployTx: HASH, snapshotUrl: "/second/proofs.json", usdcMigrated: 23_000_000_000n });
+  expect(all[1]).toEqual({ address: SECOND, deployTx: HASH, snapshotUrl: "/second/proofs.json", usdcMigrated: 23_000_000_000n, ticker: null });
   expect(all[2].usdcMigrated).toBeNull();
 });
 
@@ -63,7 +79,7 @@ test("a bad single key still stops the page before the list is read (v1's messag
 });
 
 test("R9-12: the new settings are named keys, so only they reach the build", () => {
-  for (const key of ["VITE_MIGRATIONS_EXTRA", "VITE_USDC_MIGRATED", "VITE_EXPLORER_URL", "VITE_IMAGE_GATEWAY_URL"]) expect(PAGE_ENV_KEYS).toContain(key);
+  for (const key of ["VITE_MIGRATIONS_EXTRA", "VITE_USDC_MIGRATED", "VITE_OLD_TOKEN_TICKER", "VITE_EXPLORER_URL", "VITE_IMAGE_GATEWAY_URL"]) expect(PAGE_ENV_KEYS).toContain(key);
   expect(Object.keys(buildEnv()).sort()).toEqual([...PAGE_ENV_KEYS].sort());
 });
 

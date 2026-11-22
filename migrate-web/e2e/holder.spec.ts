@@ -9,6 +9,7 @@ import { execThroughSafe } from "../../tools/migrate-checks/src/fork-sim.js";
 import { plainCall } from "../../tools/migrate-checks/src/safe-tx.js";
 import { quoteLateClaim } from "../../tools/migrate-checks/src/late-quote-lib.js";
 import { cardIn, connect, figureRaw, migrationUrl, openMigration, openSection, scenario, servers, serveSnapshot, shot, state, stateOf, useTestWallet, type ScenarioState } from "./helpers";
+import { E2E_PINNED_TICKER, KAIRO } from "./pins";
 
 const DEAD = "0x000000000000000000000000000000000000dEaD" as Address;
 const SAFE_ADDR = "0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB" as Address;
@@ -227,8 +228,13 @@ test("A migration that isn't owned by the pinned Safe is refused before anything
   await expect(page.getByTestId("card-label")).toHaveText("Stop");
   await expect(page.getByTestId("sentence")).toHaveText("Don't deposit or sign anything here.");
   await expect(page.getByTestId("stage-badge")).toHaveText("Can't verify");
-  // Nothing read from the contract: no ticker, countdown, steps, progress, Details, Questions or closed sections.
-  await expect(page.getByTestId("title")).not.toContainText("$");
+  // Nothing read from the contract: no countdown, steps, progress, Details, Questions or closed sections. The title is the ticker this
+  // build pins (owner ruling, 2026-11-22), with the pinned old token's logo. The fixture pins "KPIN" while the token on chain says
+  // "KAIRO", so a title read from the chain would fail here, and the chain's ticker is nowhere on the page.
+  await expect(page.getByTestId("title")).toHaveText(`$${E2E_PINNED_TICKER}`);
+  await expect(page.locator(".title .logo")).toHaveAttribute("data-token", KAIRO);
+  await expect(page.locator(".title .logo")).toHaveAttribute("data-source", "monogram");
+  await expect(page.getByTestId("migration-page")).not.toContainText("KAIRO");
   for (const id of ["countdown", "steps", "progress", "details", "questions", "burn-section", "contract-holder-section", "figure", "new-contract"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await expect(page.getByTestId("connect")).toBeVisible();
   await expect(page.getByTestId("action")).toHaveCount(0);
@@ -238,6 +244,8 @@ test("A migration that isn't owned by the pinned Safe is refused before anything
   const row = page.getByTestId("row");
   await expect(row).toHaveAttribute("data-unverified", "true");
   await expect(row.getByTestId("stage-badge")).toHaveText("Can't verify");
+  await expect(row.locator(".row-ticker")).toHaveText(`$${E2E_PINNED_TICKER}`);
+  await expect(row).not.toContainText("KAIRO");
   for (const id of ["row-share", "row-button", "row-line", "countdown"]) await expect(page.getByTestId(id)).toHaveCount(0);
 });
 

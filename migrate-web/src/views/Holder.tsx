@@ -20,6 +20,7 @@ import { verdictKind } from "../lib/late-state";
 import { imageGateway, logoFor } from "../lib/logo";
 import type { MigrationEntry } from "../lib/migrations";
 import { pageData, type PageData } from "../lib/page-data";
+import { pinnedToken } from "../lib/pinned";
 import type { MigrationState } from "../lib/reads";
 import { migrationPath, navigate, START_PATH } from "../lib/route";
 import { chainProblem } from "../lib/safety";
@@ -217,7 +218,7 @@ export function Holder({ read, chain, entry }: Props) {
   return (
     <MigrationPage
       back={back}
-      title={m && tokens ? { ticker: m.old.symbol, logo: tokens.old.logo } : null}
+      title={m && tokens ? { ticker: m.old.symbol, logo: tokens.old.logo } : pinnedToken(entry)}
       titleFallback={shortAddress(entry.address)}
       badge={badge}
       countdown={pd && m ? countdownOf(pd, engine, m, refresh) : null}

@@ -15,6 +15,7 @@ import { CANT_VERIFY_BADGE, showsProgress, STEP_LINE } from "../../lib/copy";
 import { shortAddress } from "../../lib/format";
 import { logoFor } from "../../lib/logo";
 import { pageData } from "../../lib/page-data";
+import { pinnedToken } from "../../lib/pinned";
 import { BURN_WARNING_SECONDS } from "../../lib/stage";
 import { burnView, cantVerify, resolveWalletView, rowButton, rowLine, type ViewInput } from "../../lib/view";
 import type { CountdownProps } from "../../ui/parts";
@@ -25,7 +26,7 @@ import { MigrationPage } from "../../views/MigrationPage";
 import { BurnSection } from "../../views/Sections";
 import { Row, StartView } from "../../views/StartView";
 import type { CardToken, NewContract } from "../../views/WalletCard";
-import { DESIGN_IDS, FILE, fixtureOf, FIXTURES, GALLERY_IDS, GALLERY_MARKER, MIGRATION, SNAPSHOT_AT, USDC_MIGRATED, type Fixture, type PageFixture, type StartFixture } from "./fixtures";
+import { DESIGN_IDS, FILE, fixtureOf, FIXTURES, GALLERY_IDS, GALLERY_MARKER, MIGRATION, PINNED_TICKER, SNAPSHOT_AT, USDC_MIGRATED, type Fixture, type PageFixture, type StartFixture } from "./fixtures";
 
 const noop = () => undefined;
 const stay = { href: "#", onClick: noop };
@@ -51,6 +52,9 @@ const countdown = (pd: ReturnType<typeof pageData>, i: ViewInput): CountdownProp
   return { anchor: { chainNow: m.now, at: 0 }, target: pd.countdown.target, label: pd.countdown.label, redFrom: pd.stage === "claims" ? m.burnAt - BURN_WARNING_SECONDS : null, frozen: m.now };
 };
 
+/** What views/Holder.tsx and views/Start.tsx name a migration they have not verified by: the build's pinned ticker, or nothing. */
+const pinned = (f: Fixture) => pinnedToken({ ticker: f.ticker === undefined ? PINNED_TICKER : f.ticker });
+
 /** One migration page, composed as views/Holder.tsx composes it, from the fixture instead of the engine. */
 function PageState({ f }: { f: PageFixture }) {
   const i = f.input;
@@ -68,7 +72,7 @@ function PageState({ f }: { f: PageFixture }) {
     <Shell wallet={header(i, o.menu)} year={YEAR}>
       <MigrationPage
         back={stay}
-        title={m && t ? { ticker: m.old.symbol, logo: t.old.logo } : null}
+        title={m && t ? { ticker: m.old.symbol, logo: t.old.logo } : pinned(f)}
         titleFallback={shortAddress(MIGRATION)}
         badge={badge}
         countdown={pd ? countdown(pd, i) : null}
@@ -109,10 +113,12 @@ function StartState({ f }: { f: StartFixture }) {
   const pd = m ? pageData({ m, migration: MIGRATION, file: FILE, snapshotAt: SNAPSHOT_AT, cancelledAt: null, usdcMigrated: m.fresh ? USDC_MIGRATED : null }) : null;
   const t = i ? tokens(i) : null;
   const view = i ? resolveWalletView(i) : null;
+  const hard = view?.id === "B13";
   return (
     <Shell wallet={header(i ?? FIXTURES.A1.row)} year={YEAR}>
       <StartView active={f.tab} counts={f.counts} onTab={noop} empty={i === null}>
-        {i && m && pd && t && view && (
+        {hard && <Row link={null} token={pinned(f)} fallback={shortAddress(MIGRATION)} badge={CANT_VERIFY_BADGE} line={null} share={null} countdown={null} closed={null} button={null} />}
+        {!hard && i && m && pd && t && view && (
           <Row
             link={stay}
             token={{ ticker: m.old.symbol, logo: t.old.logo }}

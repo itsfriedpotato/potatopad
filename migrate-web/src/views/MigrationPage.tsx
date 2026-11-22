@@ -15,9 +15,12 @@ import { WalletCard, type WalletCardProps } from "./WalletCard";
 
 export interface MigrationPageProps {
   back: { href: string; onClick: (e: MouseEvent<HTMLAnchorElement>) => void };
-  /** The old token's ticker and logo in every phase. null before the contract has been read (or when it can't be verified). */
+  /**
+   * The old token's ticker and logo in every phase. Before the contract has been read, and when it can't be verified, they are the
+   * build's own pinned ticker (lib/pinned.ts), never anything the contract returned; null when the build pins none.
+   */
   title: { ticker: string; logo: Logo } | null;
-  /** Shown in the title's place when there is no ticker to show: the migration's own address, shortened. */
+  /** Shown in the title's place when there is no ticker to show (none pinned): the migration's own address, shortened. */
   titleFallback: string;
   badge: { text: string; dot: BadgeDot } | null;
   countdown: CountdownProps | null;

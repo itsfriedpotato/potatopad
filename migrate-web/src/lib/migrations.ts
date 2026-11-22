@@ -1,7 +1,7 @@
 /**
  * The migrations this build lists. Migration 1 is v1's three keys (VITE_MIGRATION_ADDRESS, VITE_MIGRATION_DEPLOY_TX, VITE_SNAPSHOT_URL),
  * so a build with one migration is configured exactly as before. VITE_MIGRATIONS_EXTRA optionally adds more, as a JSON list of
- * { "address", "deployTx", "snapshotUrl", "usdcMigrated"? }. Every entry gets the same validation, and a bad one stops the page.
+ * { "address", "deployTx", "snapshotUrl", "usdcMigrated"?, "ticker"? }. Every entry gets the same validation, and a bad one stops the page.
  *
  * Listing a migration proves nothing about it: each one is verified on its own (hooks/useMigration.ts, verifyMigration) before anything
  * of it is read or shown. The tools' pins currently accept only KAIRO migrations; this list does not assume one token.
@@ -18,6 +18,11 @@ export interface MigrationEntry {
    * migrated; unset, the page says "Migrated" in the step and leaves the Details row out.
    */
   usdcMigrated: bigint | null;
+  /**
+   * The old token's ticker as the build pins it (VITE_OLD_TOKEN_TICKER, or "ticker" in the extra list), or null. It is the only name
+   * a page that can't verify its migration may show (lib/pinned.ts): it comes from the build, never from the contract.
+   */
+  ticker: string | null;
 }
 
 export const USDC_DECIMALS = 6;
@@ -32,15 +37,28 @@ export function usdcMigratedFrom(name: string, v: unknown): bigint | null {
   return parseUnits(t, USDC_DECIMALS);
 }
 
+/** Letters and digits only, 1 to 16: nothing that could be markup, a space, a "$" of its own or a look-alike control character. */
+const TICKER = /^[A-Za-z0-9]{1,16}$/;
+
+/** The pinned ticker, such as "KAIRO" (no "$": the page adds it). Absent or empty is null. Anything else stops the page. */
+export function tickerFrom(name: string, v: unknown): string | null {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== "string") throw new Error(`${name} must be a ticker written as a string, like "KAIRO"`);
+  const t = v.trim();
+  if (t === "") return null;
+  if (!TICKER.test(t)) throw new Error(`${name} must be a plain ticker like KAIRO (letters and digits only, at most 16, no $)`);
+  return t;
+}
+
 /** One entry's values, checked as v1 checks the single keys: strict checksum, a 32-byte hash, a snapshot location. */
-export function migrationEntry(name: string, o: { address: unknown; deployTx: unknown; snapshotUrl: unknown; usdcMigrated?: unknown }): MigrationEntry {
+export function migrationEntry(name: string, o: { address: unknown; deployTx: unknown; snapshotUrl: unknown; usdcMigrated?: unknown; ticker?: unknown }): MigrationEntry {
   if (typeof o.address !== "string" || !isAddress(o.address.trim(), { strict: true })) throw new Error(`${name}: address isn't an address with a valid checksum`);
   if (typeof o.deployTx !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(o.deployTx.trim())) throw new Error(`${name}: deployTx isn't a transaction hash`);
   if (typeof o.snapshotUrl !== "string" || o.snapshotUrl.trim() === "") throw new Error(`${name}: snapshotUrl is not set`);
-  return { address: getAddress(o.address.trim()), deployTx: o.deployTx.trim().toLowerCase() as Hex, snapshotUrl: o.snapshotUrl.trim(), usdcMigrated: usdcMigratedFrom(`${name}: usdcMigrated`, o.usdcMigrated) };
+  return { address: getAddress(o.address.trim()), deployTx: o.deployTx.trim().toLowerCase() as Hex, snapshotUrl: o.snapshotUrl.trim(), usdcMigrated: usdcMigratedFrom(`${name}: usdcMigrated`, o.usdcMigrated), ticker: tickerFrom(`${name}: ticker`, o.ticker) };
 }
 
-const ENTRY_KEYS = ["address", "deployTx", "snapshotUrl", "usdcMigrated"];
+const ENTRY_KEYS = ["address", "deployTx", "snapshotUrl", "usdcMigrated", "ticker"];
 
 /** VITE_MIGRATIONS_EXTRA: absent or empty is no further migration; otherwise a JSON list, each entry checked. */
 export function extraMigrations(text: string | undefined): MigrationEntry[] {
@@ -58,7 +76,7 @@ export function extraMigrations(text: string | undefined): MigrationEntry[] {
     if (typeof item !== "object" || item === null || Array.isArray(item)) throw new Error(`${name} isn't an object`);
     const stray = Object.keys(item).filter((k) => !ENTRY_KEYS.includes(k));
     if (stray.length > 0) throw new Error(`${name} has a setting this page doesn't know: ${stray[0].slice(0, 32)}`);
-    return migrationEntry(name, item as { address: unknown; deployTx: unknown; snapshotUrl: unknown; usdcMigrated?: unknown });
+    return migrationEntry(name, item as { address: unknown; deployTx: unknown; snapshotUrl: unknown; usdcMigrated?: unknown; ticker?: unknown });
   });
 }
 

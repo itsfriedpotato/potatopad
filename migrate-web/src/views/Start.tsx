@@ -14,6 +14,7 @@ import { CANT_VERIFY_BADGE } from "../lib/copy";
 import { shortAddress } from "../lib/format";
 import type { MigrationEntry } from "../lib/migrations";
 import { pageData } from "../lib/page-data";
+import { pinnedToken } from "../lib/pinned";
 import { migrationPath } from "../lib/route";
 import type { Tab } from "../lib/stage";
 import { cantVerify, resolveWalletView, rowButton, rowLine } from "../lib/view";
@@ -64,7 +65,7 @@ function RowEngine({ read, entry, ticker, active, onPlace }: { read: PublicClien
     if (place !== null) onPlace(entry.address, place);
   }, [place, entry.address, onPlace]);
   if (place !== active) return null;
-  if (hard || !pd || !m) return <Row link={null} token={null} fallback={shortAddress(entry.address)} badge={CANT_VERIFY_BADGE} line={null} share={null} countdown={null} closed={null} button={null} />;
+  if (hard || !pd || !m) return <Row link={null} token={pinnedToken(entry)} fallback={shortAddress(entry.address)} badge={CANT_VERIFY_BADGE} line={null} share={null} countdown={null} closed={null} button={null} />;
   const tokens = tokensOf(m, extras, links);
   const path = migrationPath(entry);
   // A snapshot file that fails its check: the row says "Can't verify" and invites nothing, as the migration's page does. A wallet

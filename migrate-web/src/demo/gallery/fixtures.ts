@@ -27,6 +27,9 @@ export const MIGRATION = "0xe7043B8095D51285734643E7a7811aDE60eF5F1D" as Address
 const ZERO = "0x0000000000000000000000000000000000000000" as Address;
 export const TX = `0x${"ab".repeat(32)}` as Hex;
 
+/** The ticker a gallery build pins unless a fixture says otherwise: the design's. */
+export const PINNED_TICKER = "KAIRO";
+
 /** The holder's snapshot balance: 421,112.09 KAIRO. */
 export const S = k(421_112n, 9n);
 /** A rate that pays the design's 482,709.47 for 421,112.09 (the mock prints it as 1.1463; 0.8597 with proofs). */
@@ -107,6 +110,8 @@ interface Base {
   page: number | null;
   /** Its picture on the design's phone pages (44, 45), if it has one. */
   phonePage?: number;
+  /** The ticker the build pins for the old token (VITE_OLD_TOKEN_TICKER). Left out: the design's, KAIRO. null: the build pins none. */
+  ticker?: string | null;
 }
 export interface PageFixture extends Base {
   kind: "page";
@@ -192,6 +197,8 @@ export const FIXTURES = {
   C3: page("Migrating, wallet not in the snapshot (not drawn)", null, "C3", { m: migrating(), eligibility: notInSnapshot }),
   E0: page("Cancelled, not connected (not drawn)", null, "E0", { m: cancelled(), subject: nobody, w: null, eligibility: null }, { cancelledAt: CANCELLED_AT }),
   STOP: page("Owner check failed: nothing that needs a proof is offered (not drawn)", null, "STOP", { verdict: "ownerOnly", ...canDeposit }),
+  B13A: page("The page can't verify the migration, and the build pins no ticker (not drawn)", null, "B13", { verdict: "hard" }, { ticker: null }),
+  A6: { kind: "start", title: "Start, a migration the page can't verify (not drawn)", page: null, tab: "live", counts: { live: 1, claim: 0, ended: 0 }, row: input({ verdict: "hard", subject: nobody, w: null, eligibility: null }), line: null },
   WAIT: page("Reading the chain (not drawn)", null, "WAIT", { verdict: "checking", m: null, w: null, eligibility: null, snapshot: { kind: "loading" } }, { file: null }),
   NEW: page("Before deposits open (not drawn)", null, "NEW", { m: deposits({ phase: PHASE.Created, depositEnd: 0n, totalDeposited: 0n }) }),
 } as const satisfies Record<string, Fixture>;
