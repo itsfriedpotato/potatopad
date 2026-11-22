@@ -4,8 +4,9 @@
 # Why a copy: node_modules installed on Windows do not run in Linux, and the repo on /mnt/c is slow. The copy holds migrate-web,
 # contracts-migrate and the three tools folders the suite imports. Git stays in the Windows work tree: this script only reads it.
 #
-# From Git Bash on Windows, in the repo root (the folder that holds migrate-web):
-#   MSYS_NO_PATHCONV=1 wsl -d Ubuntu -u root -- bash -c "tr -d '\r' < '$(wsl -d Ubuntu wslpath -a .)/migrate-web/scripts/e2e-wsl.sh' | MIGRATE_SRC='$(wsl -d Ubuntu wslpath -a .)' bash -s --"
+# From Git Bash on Windows, with W set to the repo root as WSL sees it (the folder that holds migrate-web, under /mnt/c/...):
+#   MSYS_NO_PATHCONV=1 wsl -d Ubuntu -u root -- bash -c "tr -d '' < $W/migrate-web/scripts/e2e-wsl.sh | MIGRATE_SRC=$W bash -s --"
+# Inside WSL: bash migrate-web/scripts/e2e-wsl.sh
 # Arguments after `--` go to playwright, for example `e2e/team.spec.ts` or `-g "wrong chain"`.
 #
 # Settings (all optional):
