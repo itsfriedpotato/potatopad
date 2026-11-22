@@ -355,3 +355,51 @@ export const FOOTER = {
   links: ["Analytics", "Brandkit", "Docs", "For agents", "Terms", "Privacy"],
   rights: (year: number) => `© ${year} Argus. All rights reserved.`,
 } as const;
+
+/**
+ * The frame: the header's wallet button and its menu (the Argus site's own words for them), and the names of controls that are only an
+ * icon, for screen readers. None of these is in the design's copy table; none says more than the control does.
+ */
+export const WALLET = {
+  connect: "Connect wallet",
+  connecting: "Connecting…",
+  wrongNetwork: "Wrong network",
+  menu: "Connected wallet",
+  copyAddress: "Copy address",
+  addressCopied: "Address copied",
+  viewOnExplorer: "View on explorer",
+  disconnect: "Disconnect",
+} as const;
+
+export const NAMES = {
+  home: "Argus home",
+  footerLinks: "Footer links",
+  social: "Argus on social media",
+  x: "X",
+  telegram: "Telegram",
+  tabs: "Migrations",
+  moreInfo: "More info",
+  addressField: "Address to check",
+  steps: "Steps",
+  copyAddress: (what: string) => `Copy the ${what} address`,
+  copied: "Copied",
+  viewOnExplorer: (what: string) => `View the ${what} on the explorer`,
+  holders: (count: string) => `${count} holders`,
+} as const;
+
+/**
+ * Not in the design (plan, open questions 2 and 3): two closed sections under Details that keep what v1 offered. Cancelling a migration
+ * that was never migrated, with the approved question's own words, shown only once the contract allows it; and the read-only panel for a
+ * holder that is a contract.
+ */
+export const CANCEL = {
+  title: "Cancel this migration",
+  body: "The pool hasn't migrated. Anyone can cancel it and every depositor is refunded.",
+  button: "Cancel migration",
+} as const;
+
+export const CONTRACT_HOLDER = { title: "Holding in a smart account?" } as const;
+
+/** R9-14, v1's sentence: a new token whose symbol is flagged says so in red inside the New contract box, with its full address. */
+export const newTokenFlagged = (reasons: string, shown: string, address: string) =>
+  `Warning: the new token's symbol is flagged: ${reasons}. As the token returns it, with invisible characters shown, it reads ${shown}. Check the new token's address, ${address}, against the one the team published before you claim, trade or approve anything.`;

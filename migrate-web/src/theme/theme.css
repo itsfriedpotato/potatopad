@@ -1,12 +1,12 @@
 /*
- * The theme module (M1.9, EE1): Argus's look, copied from the live Argus site for now (M approved, 2026-11-17). Every colour, font and
- * spacing value the page uses is a token here; src/styles.css only consumes them. Sources and how they were read: src/theme/SOURCE.md.
+ * The theme module: Argus's look, taken from the Argus site (design U1). Every colour, font and spacing value the page uses is a token
+ * here; src/styles/app.css (the holder app) and src/styles.css (the team view and the contract-holder panel) only consume them.
+ * Sources and how they were read: src/theme/SOURCE.md.
  *
- * Light is the default, as on the live site (its :root block). Dark follows the reader's system setting with the live site's `.dark`
- * values; there is no theme switch, so nothing is stored.
+ * Dark only, as the approved design is: these are the site's `.dark` values. There is no light theme and no switch, so nothing is stored.
  */
 
-/* Inter, the live site's one face (heading, body and mono all resolve to it there). Bundled: no font is fetched from a CDN. */
+/* Inter, the site's one face (heading, body and mono all resolve to it there). Bundled: no font is fetched from a CDN. */
 @font-face {
   font-family: "Inter";
   src: url("./fonts/inter-variable.woff2") format("woff2");
@@ -15,87 +15,91 @@
 }
 
 :root {
-  color-scheme: light;
-  /* colours: the live site's light :root */
-  --background: #f1f1f4;
-  --foreground: #1c1923;
-  --card: #f5f5f5;
-  --surface: #ffffff;
-  --surface-raised: #e8e8ed;
-  --primary: #7933e0;
+  color-scheme: dark;
+  /* colours: the site's .dark block */
+  --background: #08060c;
+  --foreground: #f5f4f8;
+  --card: #100e16;
+  --surface: #100e16;
+  --surface-raised: #211d29;
+  --popover: #211d29;
+  --accent: #271f35;
+  --primary: #8347e9;
   --primary-foreground: #fcfcfc;
-  --primary-hover: #8851eb;
-  --primary-edge: #6403c4;
-  --muted: #e8e8ed;
-  --muted-foreground: #5f5b68;
-  --destructive: #d60015;
-  --destructive-bg: #fdecee;
-  --danger-foreground: #ffffff;
-  --success: #007742;
-  --success-bg: #e3f3ea;
-  --warning: #995600;
-  --warning-bg: #fff4e0;
-  --border: #d4d4dc;
-  --input: #84818b;
-  --ring: #8c5ee8;
-  --code-bg: #1c1923;
+  --primary-hover: #9362f4;
+  --primary-edge: #6b23ca;
+  --trend: #b68fff;
+  --step-done: #4b3a86;
+  --muted: #211d29;
+  --muted-foreground: #a09ca9;
+  --destructive: #ff6367;
+  --destructive-bg: #2a0d10;
+  /* page audit M1.9 round 3, L-3: white on #ff6367 is about 2.9:1; near-black on it passes AA */
+  --danger-foreground: #1a0204;
+  --trade-sell: #be2d39;
+  --trade-sell-hover: #cc3c44;
+  --trade-foreground: #ffffff;
+  --success: #00d379;
+  --success-bg: #0b2418;
+  --warning: #fcbb00;
+  --warning-bg: #2a2006;
+  --border: #ffffff17;
+  --input: #ffffff21;
+  --input-fill: #ffffff0a;
+  --input-fill-hover: #ffffff11;
+  --skeleton: #ffffff17;
+  --ring: #ab80ff;
+  --code-bg: #211d29;
   --code-fg: #f5f4f8;
-  --panel-shadow: 0 1px 2px #14141f05, 0 5px 14px #14141f05;
-  --button-shadow: inset 0 1px 0 0 #ffffff38;
+  --panel-shadow: none;
+  --button-shadow: inset 0 1px 0 0 #ffffff42;
+  --button-shadow-hover: inset 0 1px 0 0 #ffffff4d;
+  --button-shadow-pressed: inset 0 1px 0 0 #00000033;
+  --menu-shadow: 0 20px 25px -5px #08060c99, 0 8px 10px -6px #08060c99;
+  --card-glow: #8347e938;
+  --ease-signal: cubic-bezier(0.21, 0.47, 0.32, 0.98);
+  /* the site's five avatar colours, for the token monogram (lib/logo.ts picks one by the token's address) */
+  --avatar-1: #773cd6;
+  --avatar-2: #975800;
+  --avatar-3: #ad248c;
+  --avatar-4: #007e78;
+  --avatar-5: #ad4400;
 
-  /* type: Inter everywhere, as on the live site; numbers and addresses get tabular figures and a slashed zero */
+  /* type: Inter everywhere, as on the site; numbers and addresses get tabular figures */
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "Inter", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --text-micro: 0.6875rem;
   --text-caption: 0.75rem;
+  --text-note: 0.8125rem;
   --text-small: 0.875rem;
+  --text-sentence: 0.9375rem;
   --text-body: 1rem;
+  --text-ticker: 1.125rem;
   --text-title: 1.25rem;
   --text-head: 1.625rem;
+  --text-headline: 1.75rem;
+  --text-page-title: 1.875rem;
+  --text-figure: 4rem;
+  --text-figure-phone: 2.25rem;
   --leading-body: 1.6;
 
-  /* spacing and shape: the live site's radius (.75rem) and page gutter (clamp(1rem, 4vw, 2.5rem)) */
+  /* spacing and shape: the site's radius (.75rem) and page gutter (clamp(1rem, 4vw, 2.5rem)) */
   --radius: 0.75rem;
   --radius-sm: 0.5rem;
+  --radius-md: 0.6rem;
+  --radius-xl: 1.05rem;
+  --radius-full: 999px;
   --page-inline: clamp(1rem, 4vw, 2.5rem);
-  --page-max: 72rem;
+  --page-max: 80rem;
   --content-max: 60rem;
+  --column-max: 46rem;
+  --control-main: 52px;
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;
   --space-4: 1rem;
+  --space-5: 1.25rem;
   --space-6: 1.5rem;
   --space-8: 2rem;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    /* the live site's .dark block */
-    --background: #08060c;
-    --foreground: #f5f4f8;
-    --card: #100e16;
-    --surface: #100e16;
-    --surface-raised: #211d29;
-    --primary: #8347e9;
-    --primary-foreground: #fcfcfc;
-    --primary-hover: #9362f4;
-    --primary-edge: #6b23ca;
-    --muted: #211d29;
-    --muted-foreground: #a09ca9;
-    --destructive: #ff6367;
-    --destructive-bg: #2a0d10;
-    /* page audit M1.9 round 3, L-3: white on #ff6367 is about 2.9:1; near-black on it passes AA */
-    --danger-foreground: #1a0204;
-    --success: #00d379;
-    --success-bg: #0b2418;
-    --warning: #fcbb00;
-    --warning-bg: #2a2006;
-    --border: #ffffff17;
-    --input: #ffffff21;
-    --ring: #ab80ff;
-    --code-bg: #211d29;
-    --code-fg: #f5f4f8;
-    --panel-shadow: none;
-    --button-shadow: inset 0 1px 0 0 #ffffff42;
-  }
+  --space-10: 2.5rem;
 }

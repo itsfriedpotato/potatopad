@@ -45,3 +45,6 @@ export const tradeUrl = (site: string, token: string) => (isAddressText(token) ?
 /** The footer's links, in the site's order, as absolute links (this page is on a subdomain). Paths are the site's own routes. */
 export const FOOTER_PATHS = { Analytics: "/stats", Brandkit: "/brandkit.zip", Docs: "/docs", "For agents": "/apps/mcp", Terms: "/terms", Privacy: "/privacy" } as const;
 export const footerLinks = (site: string) => Object.entries(FOOTER_PATHS).map(([label, path]) => ({ label, href: join(site, path) }));
+
+/** The Argus site's two social links (its FOOTER_LINKS), opened in a new tab from the footer. */
+export const SOCIAL = { x: "https://x.com/arguspad", telegram: "https://t.me/argus_arc" } as const;
