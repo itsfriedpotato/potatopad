@@ -3,6 +3,8 @@
  * No browser: the props-only views are rendered with react-dom/server. What a click does is the containers' business and v1's handlers'
  * (hooks/useActions.test.ts); this pins what each screen says and that it offers nothing else.
  */
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { createElement as h, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Address, Hex } from "viem";
@@ -10,12 +12,13 @@ import { describe, expect, test } from "vitest";
 import { buildEnv } from "../config";
 import { PHASE } from "../lib/abi";
 import { CANT_VERIFY_BADGE, STEP_LINE } from "../lib/copy";
+import { signedFigure } from "../lib/format";
 import { logoFor } from "../lib/logo";
 import { pageData } from "../lib/page-data";
 import { pinnedToken } from "../lib/pinned";
 import type { MigrationState, WalletState } from "../lib/reads";
 import type { Eligibility, SnapshotFile } from "../lib/safety";
-import { burnView, resolveWalletView, rowButton, rowLine, type LateState, type ViewInput } from "../lib/view";
+import { burnView, neverSendZero, resolveWalletView, rowButton, rowLine, type LateState, type ViewInput } from "../lib/view";
 import { Shell } from "../ui/Shell";
 import { argusSiteUrl, footerLinks, tradeUrl, txUrl } from "../ui/site";
 import { WalletButton } from "../ui/WalletButton";
@@ -69,6 +72,8 @@ const html = (el: ReactElement) => renderToStaticMarkup(el);
 const seen = (markup: string) => markup.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const cardHtml = (over: Partial<ViewInput>, extra: Partial<WalletCardProps> = {}) => html(h(WalletCard, card(over, extra)));
 const count = (markup: string, re: RegExp) => (markup.match(re) ?? []).length;
+/** "<0.01" as a reader sees it (the markup carries it escaped). */
+const lt = (text: string) => text.replace(/&lt;/g, "<");
 
 describe("the wallet card says the design's words, state by state", () => {
   test("B1: connect, and the address check", () => {
@@ -135,7 +140,57 @@ describe("the wallet card says the design's words, state by state", () => {
   test("C1 and C2", () => {
     const m = migration({ phase: PHASE.Withdrawn, now: DEPOSIT_END + DAY });
     expect(seen(cardHtml({ m, w: wallet({ deposited: S }) }))).toBe("Deposited 421,112.09 KA KAIRO Claim opens here once available.");
-    expect(seen(cardHtml({ m }))).toBe("Deposits are closed You can claim here once available Keep your KAIRO in this wallet until then.");
+    expect(seen(cardHtml({ m, w: wallet({ oldBalance: S }) }))).toBe("Deposits are closed You can claim here once available Keep your KAIRO in this wallet until then.");
+  });
+  test("C4: a wallet that did not deposit and holds no KAIRO is not told it can claim", () => {
+    const m = migration({ phase: PHASE.Withdrawn, now: DEPOSIT_END + DAY });
+    const out = cardHtml({ m });
+    expect(out).toContain('data-state="C4"');
+    expect(seen(out)).toBe("Deposits are closed This wallet has nothing to claim");
+    expect(out).not.toContain("<button");
+    // One base unit is enough to be C2 again.
+    expect(cardHtml({ m, w: wallet({ oldBalance: 1n }) })).toContain('data-state="C2"');
+  });
+  test("before deposits open: the headline has no full stop, like every other headline", () => {
+    const out = cardHtml({ m: migration({ phase: PHASE.Created, depositEnd: 0n }) });
+    expect(out).toContain('data-state="NEW"');
+    expect(seen(out)).toBe("Deposits haven't opened yet");
+  });
+  test("under 0.01: the figure is <0.01, never 0.00, the button is live, and the step line names the whole amount", () => {
+    const dust = 4_200_000_000_000_001n;
+    const b5 = cardHtml({ w: wallet({ oldBalance: dust }) });
+    expect(lt(seen(b5))).toBe("You can deposit <0.01 KA KAIRO Of 421,112.09 in your snapshot. Deposit all Deposits are final. The Argus Safe can cancel before the pool migrates. Every depositor then gets a full refund.");
+    expect(b5).toContain(`data-raw="${dust}"`);
+    expect(b5).toMatch(/<button[^>]*data-testid="action"[^>]*data-action="deposit"/);
+    expect(b5).not.toMatch(/<button[^>]*data-testid="action"[^>]* disabled/);
+    const b9 = cardHtml({ w: wallet({ deposited: S - 7n, oldBalance: k(1n) }) });
+    expect(lt(seen(b9))).toContain("You can deposit <0.01 KA KAIRO You've deposited 421,112.08 KAIRO so far. Deposit all");
+    const sending = cardHtml({ w: wallet({ oldBalance: dust }) }, { busy: true, stepLine: STEP_LINE.approve(signedFigure(dust, 18), "KAIRO") });
+    expect(lt(seen(sending))).toBe("You can deposit <0.01 KA KAIRO Of 421,112.09 in your snapshot. Confirm in wallet… Step 1 of 2: approve 0.004200000000000001 KAIRO.");
+    const c = claims();
+    const d1 = cardHtml({ m: c, w: wallet({ deposited: 3n, entitlement: 3n }) });
+    expect(lt(seen(d1))).toContain("You can claim <0.01 KA KAIRO");
+    expect(d1).toMatch(/<button[^>]*data-testid="action"[^>]*data-action="claim"/);
+    const late = { kind: "ok", limit: S, available: S, capped: false, eligibility: [] } as LateState;
+    const d4 = cardHtml({ m: c, w: wallet({ oldBalance: 9n }), late });
+    expect(d4).toContain('data-state="D4"');
+    expect(lt(seen(d4))).toContain("You can claim <0.01 KA KAIRO");
+    expect(d4).toMatch(/<button[^>]*data-testid="action"[^>]*data-action="lateClaim"/);
+    for (const screen of [b5, b9, sending, d1, d4]) expect(seen(screen)).not.toMatch(/(^| )0\.00( |$)/);
+  });
+  test("a send for a true zero is drawn but can't be pressed, and says why", () => {
+    const c = card({ w: wallet({ oldBalance: S }) });
+    const b = c.view.button!;
+    expect(b.kind).toBe("send");
+    const zero = neverSendZero({ ...c.view, figure: { raw: 0n, token: "old", text: "0.00" }, button: { kind: "send", action: "deposit", amount: 0n, text: "Deposit all" } });
+    expect(zero.button).toMatchObject({ kind: "send", amount: 0n, disabled: true });
+    expect(zero.signs).toEqual([]);
+    const out = html(h(WalletCard, { ...c, view: zero }));
+    expect(out).toMatch(/<button[^>]*data-testid="action"[^>]* disabled=""/);
+    expect(seen(out)).toBe("You can deposit 0.00 KA KAIRO You claim the new token once available. Deposit all Nothing to send from this wallet.");
+    // A live amount is left exactly as it was.
+    expect(neverSendZero(c.view)).toBe(c.view);
+    expect(html(h(WalletCard, c))).not.toMatch(/<button[^>]*data-testid="action"[^>]* disabled/);
   });
   test("D1: the new token's own contract box, and Claim", () => {
     const out = cardHtml({ m: claims(), w: wallet({ deposited: S, entitlement: k(482_709n, 47n) }) });
@@ -281,7 +336,7 @@ describe("start screen", () => {
   const pd = pageData({ m, migration: MIGRATION, file: FILE, snapshotAt: null, cancelledAt: null, usdcMigrated: null });
   const view = resolveWalletView(input({ m, w: wallet({ oldBalance: S }) }));
   const logo = logoFor(OLD, { symbol: "KAIRO", onChain: null, gateway: null });
-  const row = { link: { href: `/m/${MIGRATION}`, onClick: () => undefined }, token: { ticker: "KAIRO", logo }, fallback: "0xe704...5F1D", badge: pd.badge, line: rowLine(view, { old: "KAIRO", fresh: null }), share: pd.share, countdown: { anchor: { chainNow: m.now, at: 0 }, target: pd.countdown!.target, label: pd.countdown!.label, redFrom: null, frozen: m.now }, closed: pd.closed, button: rowButton(pd.stage) };
+  const row = { link: { href: `/m/${MIGRATION}`, onClick: () => undefined }, token: { ticker: "KAIRO", logo }, address: null, badge: pd.badge, line: rowLine(view, { old: "KAIRO", fresh: null }), share: pd.share, countdown: { anchor: { chainNow: m.now, at: 0 }, target: pd.countdown!.target, label: pd.countdown!.label, redFrom: null, frozen: m.now }, closed: pd.closed, button: rowButton(pd.stage) };
 
   test("A1: title, tabs with counts, one row that is one link", () => {
     const out = html(h(StartView, { active: "live", counts: { live: 1, claim: 0, ended: 0 }, onTab: () => undefined, empty: false, children: h(Row, row) }));
@@ -304,15 +359,51 @@ describe("start screen", () => {
     const out = html(h(StartView, { active: "claim", counts: { live: null, claim: null, ended: null }, onTab: () => undefined, empty: true, children: null }));
     expect(seen(out)).toBe("Migrate Move your tokens to a new launch on Argus. Live Claim Ended Nothing to claim right now.");
   });
-  test("a migration the page can't verify is a badge and nothing else: not a link, no share, no countdown, no button", () => {
-    const out = html(h(Row, { link: null, token: null, fallback: "0xe704...5F1D", badge: CANT_VERIFY_BADGE, line: null, share: null, countdown: null, closed: null, button: null }));
-    expect(seen(out)).toBe("0xe704...5F1D Can't verify");
+  test("a migration the page can't verify is a badge and its own address in full, nothing else: not a link, no share, no countdown, no button", () => {
+    const out = html(h(Row, { link: null, token: null, address: MIGRATION, badge: CANT_VERIFY_BADGE, line: null, share: null, countdown: null, closed: null, button: null }));
+    expect(seen(out)).toBe(`Can't verify ${MIGRATION}`);
     expect(out).not.toContain("<a ");
-    // With the build's pinned ticker the row names the token, and is still only that and the badge.
-    const named = html(h(Row, { link: null, token: pinnedToken({ ticker: "KAIRO" }), fallback: "0xe704...5F1D", badge: CANT_VERIFY_BADGE, line: null, share: null, countdown: null, closed: null, button: null }));
-    expect(seen(named)).toBe("KA $KAIRO Can't verify");
+    // With the build's pinned ticker the row names the token, and is still only that, the badge and the address.
+    const named = html(h(Row, { link: null, token: pinnedToken({ ticker: "KAIRO" }), address: MIGRATION, badge: CANT_VERIFY_BADGE, line: null, share: null, countdown: null, closed: null, button: null }));
+    expect(seen(named)).toBe(`KA $KAIRO Can't verify ${MIGRATION}`);
     expect(named).not.toContain("<a ");
     expect(named).toContain('data-unverified="true"');
+    // A6: the address is whole, all 42 characters in one element that may wrap, and never the 6 + 4 short form.
+    for (const row of [out, named]) {
+      expect(row).toContain(`<p class="row-address mono" data-testid="row-address">${MIGRATION}</p>`);
+      expect(row).not.toContain("...");
+      expect(row).not.toContain("\u2026");
+    }
+  });
+  test("a verified row prints no address", () => {
+    expect(html(h(Row, row))).not.toContain("row-address");
+  });
+  test("the row's layout rules: the countdown and the button get a line of their own until three columns have room for them", () => {
+    const css = readFileSync(fileURLToPath(new URL("../styles/app.css", import.meta.url)), "utf8");
+    const block = (query: string) => {
+      const at = css.indexOf(`@media (${query}) {`);
+      expect(at, query).toBeGreaterThan(-1);
+      return css.slice(at, css.indexOf("\n}\n", at));
+    };
+    // Three columns by default, with the countdown and button in the third.
+    expect(css).toContain(".row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.1fr);");
+    expect(css).toMatch(/\.row-end \{ grid-column: 3; [^}]*min-width: 0; \}/);
+    // At 1023px and under they span the whole row under the token and the bar, and may wrap rather than run over anything.
+    const mid = block("max-width: 1023px");
+    expect(mid).toMatch(/\.row-end \{ grid-column: 1 \/ -1; [^}]*flex-wrap: wrap;/);
+    expect(mid).toContain(".row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);");
+    // A phone: one column. The narrowest: the button takes its own full line.
+    const phone = block("max-width: 640px");
+    expect(phone).toContain(".row { grid-template-columns: minmax(0, 1fr);");
+    expect(phone).toMatch(/\.row-end \{ grid-column: 1; /);
+    expect(block("max-width: 359px")).toContain(".row-end .btn-row { flex: 1 1 100%; }");
+    // There too a step's caption may wrap instead of running into the next step's.
+    expect(block("max-width: 359px")).toContain(".step-caption { white-space: normal; }");
+    // The media blocks come widest first, so the narrower one wins.
+    expect(css.indexOf("@media (max-width: 1023px)")).toBeLessThan(css.indexOf("@media (max-width: 640px)"));
+    expect(css.indexOf("@media (max-width: 640px)")).toBeLessThan(css.indexOf("@media (max-width: 359px)"));
+    // The full address wraps anywhere instead of pushing the card wider.
+    expect(css).toMatch(/\.row-address \{[^}]*overflow-wrap: anywhere;/);
   });
 });
 

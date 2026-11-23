@@ -72,7 +72,7 @@ export const LABEL = {
   ended: "Ended",
 } as const;
 
-/** Wallet card: headlines (states without a figure). */
+/** Wallet card: headlines (states without a figure). A headline never ends with a full stop (copy.test.ts holds every one to that). */
 export const HEADLINE = {
   depositToGet: (old: string) => `Deposit your ${old} to get the new token`,
   heldNone: (old: string) => `This wallet held no ${old} at the snapshot`,
@@ -87,7 +87,7 @@ export const HEADLINE = {
   cancelled: "This migration was cancelled",
   ended: "This migration has ended",
   /** Not in the design: before deposits open (v1's sentence, open question 1). */
-  notOpenYet: "Deposits haven't opened yet.",
+  notOpenYet: "Deposits haven't opened yet",
 } as const;
 
 /** Wallet card: sentences. Amounts arrive already formatted (lib/format.ts `figure`). */
@@ -127,6 +127,8 @@ export const BUTTON = {
 export const NOTE = {
   depositsFinal: "Deposits are final.",
   depositsFinalTip: "The Argus Safe can cancel before the pool migrates. Every depositor then gets a full refund.",
+  /** Not in the design: under a send button that is drawn but can't be pressed because its amount is zero (lib/view.ts neverSendZero). */
+  nothingToSend: "Nothing to send from this wallet.",
 } as const;
 
 export const FIELD = { placeholder: "Or check any address: 0x…" } as const;

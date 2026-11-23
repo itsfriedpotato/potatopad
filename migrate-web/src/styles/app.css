@@ -1,7 +1,9 @@
 /*
  * The holder app's screens (design U1): the Argus site's dark look in one centred column. Colours and fonts are tokens from
  * src/theme/theme.css; nothing here names a colour. The team view keeps v1's rules in src/styles.css.
- * One breakpoint, 640px: under it the countdown drops under the title, rows stack, and the footer stacks.
+ * Two breakpoints. 640px: under it the countdown drops under the title, rows stack, and the footer stacks. 1023px: at or under it a
+ * start row keeps its countdown and button on a line of their own, because the three-column row only has room for them from 1024px up
+ * (between 641px and about 950px they used to be drawn over the "Deposited" bar).
  */
 @import "../theme/theme.css";
 
@@ -232,10 +234,20 @@ a.row:hover { border-color: var(--input); }
 .row-share-head { display: flex; justify-content: space-between; font-size: var(--text-caption); color: var(--muted-foreground); }
 .row-share-value { color: var(--foreground); font-variant-numeric: tabular-nums; }
 .row-share .meter { margin-top: var(--space-2); }
-.row-end { grid-column: 3; display: flex; align-items: center; justify-content: flex-end; gap: var(--space-5); }
+.row-address { margin: var(--space-1) 0 0; font-size: var(--text-caption); line-height: 1.5; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.row[data-unverified="true"] .row-token { grid-column: 1 / -1; }
+.row-end { grid-column: 3; display: flex; align-items: center; justify-content: flex-end; gap: var(--space-5); min-width: 0; }
 .row-closed { font-size: var(--text-note); color: var(--muted-foreground); }
 .btn-row { height: 44px; min-width: 108px; padding: 0 var(--space-5); font-size: var(--text-body); font-weight: 500; }
 .row-empty { display: grid; place-items: center; min-height: 134px; padding: var(--space-5); font-size: var(--text-small); color: var(--muted-foreground); text-align: center; }
+
+@media (max-width: 1023px) {
+  .row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-4) var(--space-6); }
+  .row-end { grid-column: 1 / -1; justify-content: space-between; flex-wrap: wrap; gap: var(--space-3) var(--space-4); }
+  .row-end .countdown { text-align: left; }
+  .row-end .countdown-time { justify-content: flex-start; }
+  .row-end .btn-row { margin-left: auto; }
+}
 
 @media (max-width: 640px) {
   .lockup img { height: 32px; }
@@ -261,9 +273,16 @@ a.row:hover { border-color: var(--input); }
   .tab { flex: 1; }
   .row { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
   .row-line { margin-top: var(--space-2); }
-  .row-end { grid-column: 1; justify-content: space-between; margin-top: var(--space-1); }
-  .row-end .countdown { text-align: left; }
-  .row-end .countdown-time { justify-content: flex-start; }
+  .row-end { grid-column: 1; margin-top: var(--space-1); }
+}
+
+/*
+ * The narrowest phones: the countdown and the button no longer fit side by side, so the button takes a full line under it; and a step's
+ * caption may wrap ("After deposits close" is wider than a third of a 320px page and ran into the next step's caption).
+ */
+@media (max-width: 359px) {
+  .row-end .btn-row { flex: 1 1 100%; }
+  .step-caption { white-space: normal; }
 }
 
 @media (prefers-reduced-motion: reduce) {

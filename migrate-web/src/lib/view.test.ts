@@ -7,7 +7,7 @@ import { proofFreeAction } from "./gating";
 import { latePayout } from "./late";
 import type { MigrationState, WalletState } from "./reads";
 import type { Eligibility } from "./safety";
-import { burnView, cantVerify, claimedSum, isFresh, resolveWalletView, rowButton, rowLine, STATE_IDS, type LateState, type SnapshotState, type StateId, type ViewInput, type WalletView } from "./view";
+import { burnView, cantVerify, claimedSum, isFresh, neverSendZero, resolveWalletView, rowButton, rowLine, STATE_IDS, type LateState, type SnapshotState, type StateId, type ViewInput, type WalletView } from "./view";
 
 /*
  * The design's own figures (page 52, "Data in the mock"). One differs by a cent: the mock prints D8 as 61,135.41, which is 61,135.408 rounded
@@ -152,6 +152,7 @@ const CASES: Record<StateId, { in: Partial<ViewInput>; out: Partial<Record<keyof
   C0: { in: { m: migrating(), subject: { kind: "none" }, w: null }, out: { label: { text: "Deposits are closed", tone: "plain" }, headline: "You can claim here once available", sentence: null, button: { kind: "connect", text: "Connect wallet" }, show: { newContract: false, addressCheck: true, txLink: null } } },
   C1: { in: { m: migrating(), w: wallet({ deposited: S }) }, out: { label: { text: "Deposited", tone: "done" }, figure: { raw: S, token: "old", text: "421,112.09" }, sentence: "Claim opens here once available.", button: null, show: { newContract: false, addressCheck: false, txLink: null } } },
   C2: { in: { m: migrating(), w: wallet({ oldBalance: S }) }, out: { label: { text: "Deposits are closed", tone: "plain" }, headline: "You can claim here once available", sentence: "Keep your KAIRO in this wallet until then.", button: null } },
+  C4: { in: { m: migrating(), w: wallet() }, out: { label: { text: "Deposits are closed", tone: "plain" }, figure: null, headline: "This wallet has nothing to claim", sentence: null, button: null, note: null, signs: [] } },
   C3: { in: { m: migrating(), w: wallet({ oldBalance: 5n }), eligibility: { kind: "not-in-snapshot" } }, out: { label: { text: "Not in the snapshot", tone: "plain" }, headline: "This wallet held no KAIRO at the snapshot", sentence: null, button: null } },
   D1: { in: { m: claims(), w: wallet({ deposited: S, entitlement: (S * RATE) / E18 }) }, out: { label: { text: "You can claim", tone: "plain" }, figure: { raw: (S * RATE) / E18, token: "new", text: "482,709.47" }, sentence: null, button: { kind: "send", action: "claim", amount: (S * RATE) / E18, text: "Claim" }, note: null, redLine: null, show: { newContract: true, addressCheck: false, txLink: null } } },
   D3: { in: { m: claims(), w: wallet({ deposited: S, claimed: true }), session: { claimTx: TX } }, out: { label: { text: "Claimed", tone: "done" }, figure: { raw: (S * RATE) / E18, token: "new", text: "482,709.47" }, sentence: "The tokens are in your wallet.", button: { kind: "trade", text: "Trade on Argus" }, show: { newContract: true, addressCheck: false, txLink: TX } } },
@@ -171,7 +172,7 @@ const CASES: Record<StateId, { in: Partial<ViewInput>; out: Partial<Record<keyof
   F1: { in: { m: ended(), w: wallet({ oldBalance: S }) }, out: { label: { text: "Ended", tone: "plain" }, headline: "This migration has ended", sentence: "Claims closed on Mar 17, 15:00 UTC.", button: { kind: "trade", text: "Trade on Argus" }, show: { newContract: true, addressCheck: false, txLink: null } } },
   STOP: { in: { verdict: "ownerOnly", w: wallet({ oldBalance: S }) }, out: { stage: "deposits", label: { text: "Stop", tone: "stop" }, headline: "This page can't verify the migration contract", sentence: "Don't deposit or sign anything here.", figure: null, button: null, signs: [] } },
   WAIT: { in: { verdict: "checking" }, out: { stage: null, label: null, figure: null, headline: null, sentence: null, button: null, signs: [] } },
-  NEW: { in: { m: migration({ phase: PHASE.Created, depositEnd: 0n }), w: wallet({ oldBalance: S }) }, out: { stage: "created", headline: "Deposits haven't opened yet.", figure: null, button: null, signs: [] } },
+  NEW: { in: { m: migration({ phase: PHASE.Created, depositEnd: 0n }), w: wallet({ oldBalance: S }) }, out: { stage: "created", headline: "Deposits haven't opened yet", figure: null, button: null, signs: [] } },
 };
 
 describe("every state id", () => {
@@ -468,6 +469,116 @@ describe("invariants over an input grid", () => {
     for (const i of grid.filter((_, n) => n % 97 === 0)) {
       expect(resolveWalletView({ ...i, verdict: "hard" })).toEqual(resolveWalletView({ ...i, verdict: "hard", m: null, w: null }));
       expect(resolveWalletView({ ...i, verdict: "hard" })).toMatchObject({ id: "B13", stage: null, figure: null, button: null, signs: [] });
+    }
+  });
+});
+
+describe("review notes of 2026-11-23: amounts under a cent, and the wallet with nothing to claim", () => {
+  const CENT = 10n ** 16n;
+  /** Every send state the page has (B4, B5, B9, D1, D4, D5, D8, E1), each with an amount above zero and under 0.01. */
+  const DUST: Record<string, { in: Partial<ViewInput>; id: StateId; action: string; amount: bigint; raw: bigint }> = {
+    B4: { in: { w: wallet({ oldBalance: 5n }), eligibility: { kind: "eligible", snapshotBalance: 5n, proof: [] } }, id: "B4", action: "deposit", amount: 5n, raw: 5n },
+    B5: { in: { w: wallet({ oldBalance: CENT - 1n }) }, id: "B5", action: "deposit", amount: CENT - 1n, raw: CENT - 1n },
+    B9: { in: { w: wallet({ deposited: S - 7n, oldBalance: k(1n) }) }, id: "B9", action: "deposit", amount: 7n, raw: 7n },
+    D1: { in: { m: claims(), w: wallet({ deposited: 3n, entitlement: 3n }) }, id: "D1", action: "claim", amount: 3n, raw: 3n },
+    D4: { in: { m: claims(), w: wallet({ oldBalance: 9n }), late: limit(S) }, id: "D4", action: "lateClaim", amount: 9n, raw: latePayout(9n, RATE, 2_500).payout },
+    D5: { in: { m: claims(), w: wallet({ oldBalance: S }), late: limit(9n, 9n) }, id: "D5", action: "lateClaim", amount: 9n, raw: latePayout(9n, RATE, 2_500).payout },
+    D8: { in: { m: claims(), w: wallet({ deposited: k(350_000n), claimed: true, oldBalance: 9n }), late: limit(S - k(350_000n)) }, id: "D8", action: "lateClaim", amount: 9n, raw: latePayout(9n, RATE, 2_500).payout },
+    E1: { in: { m: cancelled(), w: wallet({ deposited: 4n }) }, id: "E1", action: "refund", amount: 4n, raw: 4n },
+  };
+
+  for (const [name, c] of Object.entries(DUST)) {
+    test(`${name}: under 0.01 the figure is "<0.01", never "0.00", and the button is live for the real amount`, () => {
+      const v = view(c.in);
+      expect(v.id).toBe(c.id);
+      expect(c.raw).toBeGreaterThan(0n);
+      expect(v.figure).toMatchObject({ raw: c.raw, text: "<0.01" });
+      expect(v.button).toEqual({ kind: "send", action: c.action, amount: c.amount, text: v.button?.text });
+      // What is signed is the real amount, never a rounded one.
+      if (c.action === "deposit" || c.action === "lateClaim") expect(v.signs[0]).toEqual({ call: "approve", amount: c.amount });
+      expect(v.note?.text ?? "").not.toBe("Nothing to send from this wallet.");
+    });
+  }
+
+  test("the sentences and the start row print the same: no amount above zero reads as zero", () => {
+    expect(view({ w: wallet({ deposited: 7n, oldBalance: S }) }).sentence).toBe("You've deposited <0.01 KAIRO so far.");
+    expect(view({ w: wallet({ oldBalance: S }), eligibility: { kind: "eligible", snapshotBalance: 9n, proof: [] } })).toMatchObject({ id: "B4", figure: { text: "<0.01" } });
+    expect(view({ w: wallet({ oldBalance: 3n }), eligibility: { kind: "eligible", snapshotBalance: 9n, proof: [] } }).sentence).toBe("Of <0.01 in your snapshot.");
+    expect(view({ w: wallet(), eligibility: { kind: "eligible", snapshotBalance: 9n, proof: [] } })).toMatchObject({ id: "B10", sentence: "Your snapshot allows up to <0.01 KAIRO." });
+    expect(rowLine(view(DUST.B5.in), { old: "KAIRO", fresh: null })).toEqual({ prefix: "You can deposit", amount: "<0.01", ticker: "KAIRO" });
+    expect(rowLine(view(DUST.D1.in), { old: "KAIRO", fresh: "KAIRO" })).toEqual({ prefix: "You can claim", amount: "<0.01", ticker: "KAIRO" });
+    // Done states too: what was deposited, claimed or refunded.
+    expect(view({ w: wallet({ deposited: 9n }), eligibility: { kind: "eligible", snapshotBalance: 9n, proof: [] } })).toMatchObject({ id: "B8", figure: { raw: 9n, text: "<0.01" } });
+    expect(view({ m: migrating(), w: wallet({ deposited: 9n }) })).toMatchObject({ id: "C1", figure: { text: "<0.01" } });
+    expect(view({ m: cancelled(), w: wallet({ deposited: 9n, refunded: true }) })).toMatchObject({ id: "E2", figure: { text: "<0.01" } });
+  });
+
+  test("a true zero has no live button: the page shows the state that says why, as the contract would refuse it", () => {
+    // deposit(0) reverts ZeroAmount: nothing in the wallet, or nothing left of the snapshot balance.
+    expect(view({ w: wallet() })).toMatchObject({ id: "B10", button: null, headline: "This wallet holds no KAIRO right now" });
+    expect(view({ w: wallet({ deposited: S, oldBalance: S }) })).toMatchObject({ id: "B8", button: null });
+    // claim() reverts NothingToClaim on an entitlement of zero: a deposit too small to pay one base unit is not offered as a claim.
+    const tiny = view({ m: claims({ rateWad: 1n }), w: wallet({ deposited: 3n, entitlement: 0n }) });
+    expect(tiny.button?.kind).not.toBe("send");
+    // lateDepositAndClaim reverts ZeroPayout: one base unit pays nothing at 75%.
+    expect(latePayout(1n, RATE, 2_500).payout).toBe(0n);
+    expect(view({ m: claims(), w: wallet({ oldBalance: 1n }), late: limit(S) })).toMatchObject({ id: "D9", button: { kind: "trade" }, headline: "This wallet has nothing to claim" });
+    // refund() reverts NothingToRefund.
+    expect(view({ m: cancelled(), w: wallet({ oldBalance: S }) })).toMatchObject({ id: "E3", button: null, sentence: "This wallet has nothing to take back." });
+  });
+
+  test("no state the resolver gives has a send for zero, or a figure above zero that reads as zero", () => {
+    const inputs: Partial<ViewInput>[] = [...Object.values(CASES).map((c) => c.in), ...Object.values(DUST).map((c) => c.in)];
+    for (const raw of [0n, 1n, 2n, 9n, 99n, CENT - 1n, CENT, S - 1n, S, S + 1n]) {
+      for (const m of [open(), migrating(), claims(), cancelled(), ended()]) {
+        inputs.push({ m, w: wallet({ oldBalance: raw }), late: limit(S) });
+        inputs.push({ m, w: wallet({ deposited: raw, entitlement: (raw * m.rateWad) / E18 }), late: limit(S) });
+        inputs.push({ m, w: wallet({ oldBalance: S, deposited: raw > S ? S : raw }), late: limit(raw) });
+      }
+    }
+    let sends = 0;
+    for (const i of inputs) {
+      for (const subject of [{ kind: "connected", address: HOLDER }, { kind: "checked", address: HOLDER }] as const) {
+        const v = view({ ...i, subject: i.subject ?? subject });
+        if (v.button?.kind === "send") {
+          sends++;
+          expect(v.button.amount, v.id).toBeGreaterThan(0n);
+          expect(v.button.disabled, v.id).toBeUndefined();
+          expect(v.figure?.raw ?? 0n, v.id).toBeGreaterThan(0n);
+        }
+        if (v.figure && v.figure.raw > 0n) expect(v.figure.text, v.id).not.toMatch(/^[0.,]+$/);
+        if (v.figure && v.figure.raw === 0n) expect(v.figure.text, v.id).toBe("0.00");
+      }
+    }
+    expect(sends).toBeGreaterThan(40);
+  });
+
+  test("neverSendZero: a send for zero is drawn disabled with its reason and nothing to sign; anything else is untouched", () => {
+    const live = view({ w: wallet({ oldBalance: S }) });
+    expect(neverSendZero(live)).toBe(live);
+    const zero = neverSendZero({ ...live, button: { kind: "send", action: "deposit", amount: 0n, text: "Deposit all" } });
+    expect(zero.button).toEqual({ kind: "send", action: "deposit", amount: 0n, text: "Deposit all", disabled: true });
+    expect(zero.note).toEqual({ text: "Nothing to send from this wallet." });
+    expect(zero.signs).toEqual([]);
+    // The start row prints no "You can deposit" for it.
+    expect(rowLine(zero, { old: "KAIRO", fresh: null })).toBeNull();
+    const connect = view({ subject: { kind: "none" }, w: null, eligibility: null });
+    expect(neverSendZero(connect)).toBe(connect);
+  });
+
+  test("C4: while the pool migrates, a wallet in the snapshot that did not deposit and holds no KAIRO is not told it can claim", () => {
+    for (const m of [migrating(), open({ now: DEPOSIT_END })]) {
+      const none = view({ m, w: wallet() });
+      expect(none).toMatchObject({ id: "C4", stage: "migrating", label: { text: "Deposits are closed", tone: "plain" }, headline: "This wallet has nothing to claim", sentence: null, figure: null, button: null, signs: [] });
+      expect(JSON.stringify(none)).not.toContain("once available");
+      expect(JSON.stringify(none)).not.toContain("Keep your");
+      // Anything above zero in the wallet is C2, with its own words.
+      expect(view({ m, w: wallet({ oldBalance: 1n }) })).toMatchObject({ id: "C2", headline: "You can claim here once available", sentence: "Keep your KAIRO in this wallet until then." });
+      // A depositor is C1 whatever it holds, and a wallet outside the snapshot is C3.
+      expect(view({ m, w: wallet({ deposited: 1n }) }).id).toBe("C1");
+      expect(view({ m, w: wallet(), eligibility: { kind: "not-in-snapshot" } }).id).toBe("C3");
+      // A checked address gets the same answer, with the address field and no button.
+      expect(view({ m, w: wallet(), subject: { kind: "checked", address: HOLDER } })).toMatchObject({ id: "C4", headline: "This wallet has nothing to claim", button: null, show: { addressCheck: true } });
     }
   });
 });

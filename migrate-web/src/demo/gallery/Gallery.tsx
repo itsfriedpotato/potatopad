@@ -12,7 +12,7 @@ import { createRoot } from "react-dom/client";
 import "../../styles/app.css";
 import "../../styles.css";
 import { CANT_VERIFY_BADGE, showsProgress, STEP_LINE } from "../../lib/copy";
-import { shortAddress } from "../../lib/format";
+import { shortAddress, signedFigure } from "../../lib/format";
 import { logoFor } from "../../lib/logo";
 import { pageData } from "../../lib/page-data";
 import { pinnedToken } from "../../lib/pinned";
@@ -67,7 +67,7 @@ function PageState({ f }: { f: PageFixture }) {
   const t = m && !hard ? tokens(i) : null;
   const badge = hard || (view.id === "STOP" && cantVerify(i)) ? CANT_VERIFY_BADGE : (pd?.badge ?? null);
   const burn = m && !hard ? burnView(m, i.session) : null;
-  const stepLine = o.step === "approve" && view.figure && m ? STEP_LINE.approve(view.figure.text, m.old.symbol) : null;
+  const stepLine = o.step === "approve" && view.figure && m ? STEP_LINE.approve(signedFigure(view.figure.raw, m.old.decimals), m.old.symbol) : null;
   return (
     <Shell wallet={header(i, o.menu)} year={YEAR}>
       <MigrationPage
@@ -117,12 +117,12 @@ function StartState({ f }: { f: StartFixture }) {
   return (
     <Shell wallet={header(i ?? FIXTURES.A1.row)} year={YEAR}>
       <StartView active={f.tab} counts={f.counts} onTab={noop} empty={i === null}>
-        {hard && <Row link={null} token={pinned(f)} fallback={shortAddress(MIGRATION)} badge={CANT_VERIFY_BADGE} line={null} share={null} countdown={null} closed={null} button={null} />}
+        {hard && <Row link={null} token={pinned(f)} address={MIGRATION} badge={CANT_VERIFY_BADGE} line={null} share={null} countdown={null} closed={null} button={null} />}
         {!hard && i && m && pd && t && view && (
           <Row
             link={stay}
             token={{ ticker: m.old.symbol, logo: t.old.logo }}
-            fallback={shortAddress(MIGRATION)}
+            address={null}
             badge={pd.badge}
             line={i.subject.kind === "connected" ? rowLine(view, { old: m.old.symbol, fresh: m.fresh?.symbol ?? null }) : null}
             share={pd.share}

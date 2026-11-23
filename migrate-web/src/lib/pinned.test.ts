@@ -41,5 +41,5 @@ test("the screens name an unverified migration only through this module", () => 
   expect(holder).toContain("title={m && tokens ? { ticker: m.old.symbol, logo: tokens.old.logo } : pinnedToken(entry)}");
   // `tokens` exists only for a migration that is read and not refused, so a refused one can't reach the first branch.
   expect(holder).toContain("const tokens = m && !hard ? tokensOf(m, extras, links) : null;");
-  expect(start).toContain("if (hard || !pd || !m) return <Row link={null} token={pinnedToken(entry)} fallback={shortAddress(entry.address)} badge={CANT_VERIFY_BADGE} line={null} share={null} countdown={null} closed={null} button={null} />;");
+  expect(start).toContain("if (hard || !pd || !m) return <Row link={null} token={pinnedToken(entry)} address={entry.address} badge={CANT_VERIFY_BADGE} line={null} share={null} countdown={null} closed={null} button={null} />;");
 });

@@ -69,6 +69,18 @@ test("the design's sample figures come out of the fixtures", () => {
   // The mock prints 61,135.41 (61,135.408 rounded up); the page rounds a wallet's figure down.
   expect(figure("D8")).toBe("61,135.40");
   expect(figure("E1")).toBe("421,112.09");
+  // Under a cent: "<0.01" beside a live button, never "0.00".
+  for (const id of ["B5A", "B6A", "B9A", "D1A", "D4A", "D8A"] as const) {
+    const v = resolveWalletView(FIXTURES[id].input);
+    expect(v.figure?.text, id).toBe("<0.01");
+    expect(v.figure!.raw, id).toBeGreaterThan(0n);
+    expect(v.button, id).toMatchObject({ kind: "send" });
+    expect((v.button as { amount: bigint }).amount, id).toBeGreaterThan(0n);
+  }
+  // The wallet that did not deposit and holds nothing is not told it can claim.
+  expect(resolveWalletView(FIXTURES.C4.input)).toMatchObject({ id: "C4", headline: "This wallet has nothing to claim", sentence: null, button: null });
+  expect(resolveWalletView(FIXTURES.C2.input)).toMatchObject({ id: "C2", headline: "You can claim here once available" });
+  expect(resolveWalletView(FIXTURES.NEW.input).headline).toBe("Deposits haven't opened yet");
 
   const open = pageData({ m: FIXTURES.B4.input.m!, migration: MIGRATION, file: FILE, snapshotAt: SNAPSHOT_AT, cancelledAt: null, usdcMigrated: null });
   expect(open.progress).toMatchObject({ share: "23.1", amounts: "181.3M of 785.0M KAIRO", holders: "1.34K" });

@@ -28,6 +28,8 @@ import { stageOf, urgent, type Stage } from "./stage";
  * The card's states. B1 to F1 are the design's ids. The rest have no drawing and reuse approved words only:
  *   C0, E0  no wallet connected while migrating or cancelled (C2's and E3's label and headline, a Connect button, the address field)
  *   C3      migrating, wallet not in the snapshot (B3's label and headline)
+ *   C4      migrating, in the snapshot, nothing deposited and no old tokens in the wallet (C2's label, D9's headline): it is not told
+ *           it can claim, because a claim with proofs is for old tokens the wallet still holds
  *   STOP    B13's card inside the normal page: the owner-only verdict or a refused file, for a wallet whose only possible action needs a proof
  *   WAIT    a skeleton: the contract is being checked, or the position or the snapshot is still loading
  *   NEW     before deposits open
@@ -36,13 +38,13 @@ import { stageOf, urgent, type Stage } from "./stage";
  */
 export type StateId =
   | "B1" | "B2" | "B3" | "B4" | "B5" | "B8" | "B9" | "B10" | "B11" | "B12" | "B13"
-  | "C0" | "C1" | "C2" | "C3"
+  | "C0" | "C1" | "C2" | "C3" | "C4"
   | "D1" | "D3" | "D4" | "D5" | "D7" | "D8" | "D9" | "D10" | "D11" | "D15" | "D16"
   | "E0" | "E1" | "E2" | "E3"
   | "F1"
   | "STOP" | "WAIT" | "NEW";
 
-export const STATE_IDS: readonly StateId[] = ["B1", "B2", "B3", "B4", "B5", "B8", "B9", "B10", "B11", "B12", "B13", "C0", "C1", "C2", "C3", "D1", "D3", "D4", "D5", "D7", "D8", "D9", "D10", "D11", "D15", "D16", "E0", "E1", "E2", "E3", "F1", "STOP", "WAIT", "NEW"];
+export const STATE_IDS: readonly StateId[] = ["B1", "B2", "B3", "B4", "B5", "B8", "B9", "B10", "B11", "B12", "B13", "C0", "C1", "C2", "C3", "C4", "D1", "D3", "D4", "D5", "D7", "D8", "D9", "D10", "D11", "D15", "D16", "E0", "E1", "E2", "E3", "F1", "STOP", "WAIT", "NEW"];
 
 export type Subject = { kind: "none" } | { kind: "connected"; address: Address } | { kind: "checked"; address: Address };
 
@@ -81,7 +83,8 @@ export interface ViewInput {
 export type SendAction = "deposit" | "claim" | "lateClaim" | "refund";
 
 export type ViewButton =
-  | { kind: "send"; action: SendAction; amount: bigint; text: string }
+  /** `disabled`: the amount is zero, so there is nothing to send. The button is drawn but can't be pressed, and the note says why. */
+  | { kind: "send"; action: SendAction; amount: bigint; text: string; disabled?: boolean }
   | { kind: "connect"; text: string }
   | { kind: "switch"; text: string }
   | { kind: "trade"; text: string };
@@ -140,8 +143,19 @@ export function resolveWalletView(i: ViewInput): WalletView {
   if (i.verdict === "checking" || !i.m) return blank("WAIT", null);
   const m = i.m;
   const stage = stageOf(m);
-  const view = resolveConnected(i, m, stage);
+  const view = neverSendZero(resolveConnected(i, m, stage));
   return i.subject.kind === "checked" ? asChecked(view) : view;
+}
+
+/**
+ * The last word on every send button: an amount of zero is never sent. Each branch below already offers a send only for an amount above
+ * zero that the contract takes (it reverts ZeroAmount, NothingToClaim, ZeroPayout and NothingToRefund on nothing), so this changes no
+ * state the resolver gives today. It is here so that no later branch can put a live button beside a true zero: the button stays drawn,
+ * it can't be pressed, nothing is listed to sign, and the note says why.
+ */
+export function neverSendZero(v: WalletView): WalletView {
+  if (v.button?.kind !== "send" || v.button.amount > 0n) return v;
+  return { ...v, button: { ...v.button, disabled: true }, note: { text: NOTE.nothingToSend }, signs: [] };
 }
 
 function stop(stage: Stage | null): WalletView {
@@ -235,7 +249,11 @@ function resolveConnected(i: ViewInput, m: MigrationState, stage: Stage): Wallet
   }
   const S = i.eligibility.snapshotBalance;
 
-  if (stage === "migrating") return { ...base("C2"), label: plain(LABEL.depositsClosed), headline: HEADLINE.claimOnceAvailable, sentence: SENTENCE.keepUntilThen(old) };
+  if (stage === "migrating") {
+    // A claim with proofs is for old tokens still in the wallet. A wallet that holds none is not promised one (and has nothing to "keep").
+    if (W === 0n) return { ...base("C4"), label: plain(LABEL.depositsClosed), headline: HEADLINE.nothingToClaim };
+    return { ...base("C2"), label: plain(LABEL.depositsClosed), headline: HEADLINE.claimOnceAvailable, sentence: SENTENCE.keepUntilThen(old) };
+  }
 
   if (stage === "deposits") {
     // v1's `room` and `max` (Holder.tsx): the smaller of the wallet's balance and its unused snapshot balance.
@@ -310,7 +328,7 @@ function asChecked(v: WalletView): WalletView {
 
 /** The start screen row's personal line, from the same view: only when the connected wallet has something to do. */
 export function rowLine(v: WalletView, tickers: { old: string; fresh: string | null }): { prefix: string; amount: string; ticker: string } | null {
-  if (v.button?.kind !== "send" || !v.figure) return null;
+  if (v.button?.kind !== "send" || v.button.disabled || !v.figure) return null;
   if (v.button.action === "deposit") return { prefix: START.canDeposit, amount: v.figure.text, ticker: tickers.old };
   if (v.button.action === "claim" || v.button.action === "lateClaim") return { prefix: START.canClaim, amount: v.figure.text, ticker: tickers.fresh ?? tickers.old };
   return null;

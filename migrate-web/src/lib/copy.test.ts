@@ -98,7 +98,26 @@ test("wallet card: sentences, with the design's figures", () => {
   expect(copy.SENTENCE.claimsClosedOn("Mar 17, 15:00 UTC")).toBe("Claims closed on Mar 17, 15:00 UTC.");
 });
 
+test("no headline ends with a full stop, and none of the labels, buttons or titles does; every sentence does", () => {
+  const texts = (o: Record<string, unknown>) => Object.entries(o).map(([key, v]) => [key, typeof v === "function" ? (v as (...a: string[]) => string)("KAIRO", "KAIRO") : (v as string)] as const);
+  const stops = /[.!?:;,\u2026]$/;
+  expect(copy.HEADLINE.notOpenYet).toBe("Deposits haven't opened yet");
+  expect(Object.keys(copy.HEADLINE).length).toBe(13);
+  for (const [key, text] of texts(copy.HEADLINE)) expect(stops.test(text), `HEADLINE.${key}: ${text}`).toBe(false);
+  for (const [key, text] of texts(copy.LABEL)) expect(stops.test(text), `LABEL.${key}: ${text}`).toBe(false);
+  for (const [key, text] of texts({ ...copy.BUTTON, confirmInWallet: "" })) expect(stops.test(text), `BUTTON.${key}: ${text}`).toBe(false);
+  for (const text of [copy.START.title, copy.BACK, copy.BURN.title, copy.BURN.confirm, copy.BURN.done, copy.BURN.button, copy.CANCEL.title, copy.CANCEL.button, copy.DETAILS.title, copy.QUESTIONS_TITLE, copy.NEW_CONTRACT, ...Object.values(copy.START.tabs), ...Object.values(copy.START.rowButton)]) expect(stops.test(text), text).toBe(false);
+  for (const stage of ["deposits", "migrating", "claims", "cancelled", "ended"] as const) expect(stops.test(copy.badgeFor(stage)!.text)).toBe(false);
+  // The lines that are sentences keep theirs.
+  for (const [key, text] of texts(copy.SENTENCE)) expect(text.endsWith("."), `SENTENCE.${key}: ${text}`).toBe(true);
+  for (const [key, text] of texts(copy.RED)) expect(text.endsWith("."), `RED.${key}: ${text}`).toBe(true);
+  for (const [key, text] of texts(copy.NOTE)) expect(text.endsWith("."), `NOTE.${key}: ${text}`).toBe(true);
+  for (const text of Object.values(copy.START.empty)) expect(text.endsWith(".")).toBe(true);
+  expect(copy.START.subtitle.endsWith(".")).toBe(true);
+});
+
 test("buttons, the note and its tooltip, the field, the red lines, the step line", () => {
+  expect(copy.NOTE.nothingToSend).toBe("Nothing to send from this wallet.");
   expect(copy.BUTTON).toMatchObject({ connect: "Connect wallet", connectToDeposit: "Connect wallet to deposit", connectToClaim: "Connect wallet to claim", depositAll: "Deposit all", switchToArc: "Switch to Arc", claim: "Claim", refund: "Refund", trade: "Trade on Argus", burn: "Burn", check: "Check", confirmInWallet: "Confirm in wallet…", wrongNetwork: "Wrong network" });
   expect(copy.NOTE.depositsFinal).toBe("Deposits are final.");
   expect(copy.NOTE.depositsFinalTip).toBe("The Argus Safe can cancel before the pool migrates. Every depositor then gets a full refund.");

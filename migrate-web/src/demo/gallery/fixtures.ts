@@ -35,6 +35,8 @@ export const S = k(421_112n, 9n);
 /** A rate that pays the design's 482,709.47 for 421,112.09 (the mock prints it as 1.1463; 0.8597 with proofs). */
 export const RATE = (k(482_709n, 47n) * E18) / S + 1n;
 export const ENTITLEMENT = (S * RATE) / E18;
+/** An amount above zero and under a cent: 0.004200000000000001 KAIRO. The page prints it as "<0.01", never "0.00". */
+export const DUST = 4_200_000_000_000_001n;
 
 const DAY = 86_400n;
 const at = (y: number, month: number, d: number, h: number) => BigInt(Date.UTC(y, month - 1, d, h, 0) / 1000);
@@ -200,7 +202,15 @@ export const FIXTURES = {
   E0: page("Cancelled, not connected (not drawn)", null, "E0", { m: cancelled(), subject: nobody, w: null, eligibility: null }, { cancelledAt: CANCELLED_AT }),
   STOP: page("Owner check failed: nothing that needs a proof is offered (not drawn)", null, "STOP", { verdict: "ownerOnly", ...canDeposit }),
   B13A: page("The page can't verify the migration, and the build pins no ticker (not drawn)", null, "B13", { verdict: "hard" }, { ticker: null }),
-  A6: { kind: "start", title: "Start, a migration the page can't verify (not drawn)", page: null, tab: "live", counts: { live: 1, claim: 0, ended: 0 }, row: input({ verdict: "hard", subject: nobody, w: null, eligibility: null }), line: null },
+  C4: page("Migrating, did not deposit and holds no old tokens: nothing to claim (not drawn)", null, "C4", { m: depositsClosed() }),
+  B5A: page("Deposit, the wallet holds under 0.01 (not drawn)", null, "B5", { w: wallet({ oldBalance: DUST }) }),
+  B6A: page("The same, sending: the step line names the whole amount (not drawn)", null, "B5", { w: wallet({ oldBalance: DUST }) }, { overlay: { busy: true, step: "approve" } }),
+  B9A: page("Deposited before, under 0.01 left to deposit (not drawn)", null, "B9", { w: wallet({ deposited: S - DUST, oldBalance: k(500_000n) }) }),
+  D1A: page("Claim, under 0.01 (not drawn)", null, "D1", { m: claims(), w: wallet({ deposited: DUST, entitlement: (DUST * RATE) / E18 }) }),
+  D4A: page("Claim for a wallet that did not deposit, under 0.01 (not drawn)", null, "D4", { m: claims(), w: wallet({ oldBalance: DUST }), late: limit(S) }),
+  D8A: page("Claimed, and still holds under 0.01 of the old token (not drawn)", null, "D8", { m: claims(), w: wallet({ deposited: k(350_000n), claimed: true, oldBalance: DUST }), late: limit(S, k(350_000n)) }),
+  A1A: { kind: "start", title: "Start, Live, the wallet holds under 0.01 (not drawn)", page: null, tab: "live", counts: { live: 1, claim: 0, ended: 0 }, row: input({ w: wallet({ oldBalance: DUST }) }), line: "You can deposit <0.01 KAIRO" },
+  A6: { kind: "start", title: "Start, a migration the page can't verify: its address in full (not drawn)", page: null, tab: "live", counts: { live: 1, claim: 0, ended: 0 }, row: input({ verdict: "hard", subject: nobody, w: null, eligibility: null }), line: null },
   D14A: page("Details during claims, the USDC migrated neither found on chain nor set (not drawn)", null, "D1", canClaim, { overlay: { details: true }, usdcMigrated: null }),
   WAIT: page("Reading the chain (not drawn)", null, "WAIT", { verdict: "checking", m: null, w: null, eligibility: null, snapshot: { kind: "loading" } }, { file: null }),
   NEW: page("Before deposits open (not drawn)", null, "NEW", { m: deposits({ phase: PHASE.Created, depositEnd: 0n, totalDeposited: 0n }) }),

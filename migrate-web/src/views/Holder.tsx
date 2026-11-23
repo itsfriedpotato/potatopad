@@ -14,7 +14,7 @@ import { useWallet, type WalletApi } from "../hooks/useWallet";
 import { parseHolderAddress } from "../lib/address";
 import { ARC_CHAIN_ID } from "../lib/arc";
 import { CANT_VERIFY_BADGE, newTokenFlagged, showsProgress, STEP_LINE } from "../lib/copy";
-import { figure, shortAddress } from "../lib/format";
+import { shortAddress, signedFigure } from "../lib/format";
 import { proofFreeAction } from "../lib/gating";
 import { verdictKind } from "../lib/late-state";
 import { imageGateway, logoFor } from "../lib/logo";
@@ -291,7 +291,8 @@ function SendingCard({ card, view, m, engine, ctx, onSent, onStale }: { card: Wa
   }, [view.id]);
   const onAction = s.guarded(async () => {
     setProblem(null);
-    if (b?.kind !== "send" || !m) return;
+    // An amount of zero is never sent, whatever drew the button.
+    if (b?.kind !== "send" || b.disabled || b.amount <= 0n || !m) return;
     inFlight.current = true;
     setFlight({ view, m });
     try {
@@ -326,7 +327,7 @@ function SendingCard({ card, view, m, engine, ctx, onSent, onStale }: { card: Wa
   // Nothing to send and nothing in flight: the plain card, with what the last send said (if anything) until the card changes.
   if (shown.button?.kind !== "send") return <WalletCard {...card} error={card.error ?? (shown.label?.tone === "done" ? null : error)} />;
   const at = flight?.m ?? m;
-  const stepLine = s.step && at ? (s.step.kind === "approve" ? STEP_LINE.approve(figure(s.step.amount, at.old.decimals), at.old.symbol) : s.step.kind === "deposit" ? STEP_LINE.deposit(figure(s.step.amount, at.old.decimals), at.old.symbol) : STEP_LINE.claim) : null;
+  const stepLine = s.step && at ? (s.step.kind === "approve" ? STEP_LINE.approve(signedFigure(s.step.amount, at.old.decimals), at.old.symbol) : s.step.kind === "deposit" ? STEP_LINE.deposit(signedFigure(s.step.amount, at.old.decimals), at.old.symbol) : STEP_LINE.claim) : null;
   return <WalletCard {...card} view={shown} busy={s.busy || flight !== null || settling === stateKey} stepLine={stepLine} error={error} onAction={() => void onAction()} />;
 }
 

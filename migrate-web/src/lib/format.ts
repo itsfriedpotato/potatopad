@@ -1,6 +1,11 @@
 import { formatUnits } from "viem";
 
-export const amount = (raw: bigint, decimals: number, symbol: string) => `${Number(formatUnits(raw, decimals)).toLocaleString("en-US", { maximumFractionDigits: 6 })} ${symbol}`;
+/** The team view's amount: up to six decimals. An amount above zero is never printed as 0: under a millionth it is "<0.000001". */
+export function amount(raw: bigint, decimals: number, symbol: string): string {
+  const n = Number(formatUnits(raw, decimals));
+  if (raw > 0n && n < 0.000001) return `<0.000001 ${symbol}`;
+  return `${n.toLocaleString("en-US", { maximumFractionDigits: 6 })} ${symbol}`;
+}
 export const rawAmount = (raw: bigint, decimals: number) => formatUnits(raw, decimals);
 
 export const utc = (seconds: bigint) => (seconds === 0n ? "not set" : `${new Date(Number(seconds) * 1000).toISOString().replace("T", " ").replace(".000Z", " UTC")}`);
@@ -23,14 +28,35 @@ export const bps = (n: bigint | number) => `${(Number(n) / 100).toFixed(2)}%`;
 /*
  * The holder app's display formats (design section "Formats"). Display only: every send uses the raw bigint, never a formatted value.
  * All of them are integer math on the raw amount and round DOWN, so the page never shows more than the chain will move.
+ * An amount above zero is never printed as zero: where rounding would leave only zeros it is "<0.01" ("<0.1", "<0.0001"), so no wallet
+ * is shown "0.00" beside a live button. Only a true zero prints as zero.
  */
 const group = (digits: string) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 const pow10 = (n: number) => 10n ** BigInt(n);
 
-/** "421,112.09": thousands separators and two decimals, rounded down. */
+/** What `figure` prints for an amount above zero and under a cent. */
+export const UNDER_A_CENT = "<0.01";
+
+/** "421,112.09": thousands separators and two decimals, rounded down. Above zero but under a cent: "<0.01". Only zero is "0.00". */
 export function figure(raw: bigint, decimals: number): string {
   const cents = decimals >= 2 ? raw / pow10(decimals - 2) : raw * pow10(2 - decimals);
+  if (raw > 0n && cents === 0n) return UNDER_A_CENT;
   return `${group((cents / 100n).toString())}.${(cents % 100n).toString().padStart(2, "0")}`;
+}
+
+/**
+ * "0.004200000000000001": the whole amount, every decimal the token has, with thousands separators and no trailing zeros. For the one
+ * place a rounded figure would not do: the amount a wallet is about to be asked to sign for.
+ */
+export function exact(raw: bigint, decimals: number): string {
+  const [whole, fraction] = formatUnits(raw, decimals).split(".");
+  return fraction ? `${group(whole)}.${fraction}` : group(whole);
+}
+
+/** The amount in a line that names what is being signed: `figure`, or the whole amount where `figure` could only say "<0.01". */
+export function signedFigure(raw: bigint, decimals: number): string {
+  const text = figure(raw, decimals);
+  return text === UNDER_A_CENT ? exact(raw, decimals) : text;
 }
 
 const COMPACT_UNITS: ReadonlyArray<readonly [bigint, string]> = [[10n ** 12n, "T"], [10n ** 9n, "B"], [10n ** 6n, "M"], [10n ** 3n, "K"]];
@@ -39,9 +65,11 @@ const roundDiv = (a: bigint, b: bigint) => (a + b / 2n) / b;
 
 /**
  * "181.3M", "785.0M", "23.0K": a total in compact form, always one decimal, rounded to the nearest (the design prints 22,976.28 as
- * 23.0K). Under a thousand: "999.9". For totals only: a wallet's own amount is always `figure`, which rounds down.
+ * 23.0K). Under a thousand: "999.9". For totals only: a wallet's own amount is always `figure`, which rounds down. A total above zero
+ * that would round to "0.0" is "<0.1".
  */
 export function compact1(raw: bigint, decimals: number): string {
+  if (raw > 0n && roundDiv(raw * 10n, pow10(decimals)) === 0n) return "<0.1";
   // From the smallest unit up: the first one that reads below 1000.0 after rounding, so 999,960 is 1.0M rather than 1000.0K.
   const units: ReadonlyArray<readonly [bigint, string]> = [[1n, ""], ...[...COMPACT_UNITS].reverse()];
   for (let i = 0; i < units.length; i++) {
@@ -85,6 +113,8 @@ export function shareOf(part: bigint, total: bigint): string {
   if (total <= 0n) return "0.0";
   let tenths = roundDiv(part * 1_000n, total);
   if (tenths >= 1_000n && part < total) tenths = 999n;
+  // Something is in: never "0.0".
+  if (tenths === 0n && part > 0n) return "<0.1";
   return `${tenths / 10n}.${tenths % 10n}`;
 }
 
@@ -104,6 +134,8 @@ export function shareFraction(part: bigint, total: bigint): number {
 export function rate4(rateWad: bigint, oldDecimals: number, newDecimals: number): string {
   const den = pow10(newDecimals) * 10n ** 18n;
   const scaled = (rateWad * pow10(oldDecimals) * 10_000n + den / 2n) / den;
+  // A rate above zero is never printed as "0.0000".
+  if (rateWad > 0n && scaled === 0n) return "<0.0001";
   return `${group((scaled / 10_000n).toString())}.${(scaled % 10_000n).toString().padStart(4, "0")}`;
 }
 

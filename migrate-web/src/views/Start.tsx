@@ -1,7 +1,8 @@
 /**
  * The start screen: the container. One engine per listed migration (hooks/useMigration.ts), each verifying its own contract before
  * anything of it is read or shown; the tick, the 429 back-off and the Multicall3 check are shared. A migration this page can't verify
- * is a row with the "Can't verify" badge and nothing else: no share, no countdown, no line, no button, not a link.
+ * is a row with the "Can't verify" badge, its own address in full (the build's setting) and nothing else: no share, no countdown, no line,
+ * no button, not a link.
  *
  * A row never sends anything. With a wallet connected, its personal line is the same resolver's answer as the migration page's card.
  */
@@ -11,7 +12,6 @@ import { useMigration, useMigrationExtras } from "../hooks/useMigration";
 import { useTicker, type Ticker } from "../hooks/useTicker";
 import { useWallet } from "../hooks/useWallet";
 import { CANT_VERIFY_BADGE } from "../lib/copy";
-import { shortAddress } from "../lib/format";
 import type { MigrationEntry } from "../lib/migrations";
 import { pageData } from "../lib/page-data";
 import { pinnedToken } from "../lib/pinned";
@@ -65,7 +65,7 @@ function RowEngine({ read, entry, ticker, active, onPlace }: { read: PublicClien
     if (place !== null) onPlace(entry.address, place);
   }, [place, entry.address, onPlace]);
   if (place !== active) return null;
-  if (hard || !pd || !m) return <Row link={null} token={pinnedToken(entry)} fallback={shortAddress(entry.address)} badge={CANT_VERIFY_BADGE} line={null} share={null} countdown={null} closed={null} button={null} />;
+  if (hard || !pd || !m) return <Row link={null} token={pinnedToken(entry)} address={entry.address} badge={CANT_VERIFY_BADGE} line={null} share={null} countdown={null} closed={null} button={null} />;
   const tokens = tokensOf(m, extras, links);
   const path = migrationPath(entry);
   // A snapshot file that fails its check: the row says "Can't verify" and invites nothing, as the migration's page does. A wallet
@@ -75,7 +75,7 @@ function RowEngine({ read, entry, ticker, active, onPlace }: { read: PublicClien
     <Row
       link={{ href: path, onClick: (e: MouseEvent<HTMLAnchorElement>) => plainClick(e, path) }}
       token={{ ticker: m.old.symbol, logo: tokens.old.logo }}
-      fallback={shortAddress(entry.address)}
+      address={null}
       badge={cant ? CANT_VERIFY_BADGE : pd.badge}
       line={wallet.address ? rowLine(view, { old: m.old.symbol, fresh: m.fresh?.symbol ?? null }) : null}
       share={pd.share}

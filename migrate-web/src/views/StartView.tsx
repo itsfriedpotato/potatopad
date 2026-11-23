@@ -15,7 +15,11 @@ export interface RowProps {
   link: { href: string; onClick: (e: MouseEvent<HTMLAnchorElement>) => void } | null;
   /** The old token's own logo and ticker; null when nothing of the migration may be shown. */
   token: { ticker: string; logo: Logo } | null;
-  fallback: string;
+  /**
+   * The migration's own address, in full, on a row the page can't verify: it is what tells one such row from another, and it is the
+   * build's setting, never anything read from the contract. null on every other row. It wraps; it is never shortened.
+   */
+  address: string | null;
   badge: { text: string; dot: BadgeDot } | null;
   /** "You can deposit 421,112.09 KAIRO": only with a wallet connected that has something to do. */
   line: { prefix: string; amount: string; ticker: string } | null;
@@ -33,9 +37,14 @@ export function Row(p: RowProps) {
         {p.token && <TokenLogo logo={p.token.logo} size={48} />}
         <div className="row-name">
           <div className="row-name-line">
-            <span className={p.token ? "row-ticker" : "row-ticker mono"}>{p.token ? `$${p.token.ticker}` : p.fallback}</span>
+            {p.token && <span className="row-ticker">{`$${p.token.ticker}`}</span>}
             {p.badge && <Badge {...p.badge} />}
           </div>
+          {p.address && (
+            <p className="row-address mono" data-testid="row-address">
+              {p.address}
+            </p>
+          )}
           {p.line && (
             <p className="row-line" data-testid="row-line">
               {p.line.prefix}{" "}

@@ -102,6 +102,8 @@ export function WalletCard(p: WalletCardProps) {
   const { view, busy = false } = p;
   const token = view.figure ? (view.figure.token === "old" ? p.old : p.fresh) : null;
   const b = view.button;
+  // A send for an amount of zero is drawn but can't be pressed (lib/view.ts neverSendZero); the view's note says why.
+  const dead = b?.kind === "send" && (b.disabled === true || b.amount <= 0n);
   const red = p.error ?? (busy ? null : view.redLine);
   const step = busy && !p.error ? (p.stepLine ?? null) : null;
 
@@ -152,7 +154,7 @@ export function WalletCard(p: WalletCardProps) {
       )}
       {view.show.newContract && p.fresh && <NewContractBox token={p.fresh} />}
       {b && b.kind !== "trade" && (
-        <button type="button" className="btn btn-main btn-primary" data-testid="action" data-kind={b.kind} data-action={b.kind === "send" ? b.action : undefined} data-busy={busy ? "true" : "false"} disabled={busy} aria-busy={busy} onClick={p.onAction}>
+        <button type="button" className="btn btn-main btn-primary" data-testid="action" data-kind={b.kind} data-action={b.kind === "send" ? b.action : undefined} data-busy={busy ? "true" : "false"} disabled={busy || dead} aria-busy={busy} onClick={dead ? undefined : p.onAction}>
           {busy ? (
             <>
               <SpinnerIcon size={16} />
