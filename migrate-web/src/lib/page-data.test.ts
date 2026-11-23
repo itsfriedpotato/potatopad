@@ -3,7 +3,7 @@ import { describe, expect, test } from "vitest";
 import { getAddress, type Address } from "viem";
 import { buildTree, snapshotFile } from "../../e2e/merkle";
 import { PHASE } from "./abi";
-import { eligibilityOf, isReadable, lateStateOf, snapshotFileOf, snapshotStateOf, verdictKind } from "./late-state";
+import { checkpointCount, eligibilityOf, isReadable, lateStateOf, snapshotFileOf, snapshotStateOf, verdictKind } from "./late-state";
 import { CANT_VERIFY_PAGE, eligibleOf, pageData, type PageFacts } from "./page-data";
 import type { MigrationState } from "./reads";
 import type { SnapshotFile } from "./safety";
@@ -175,5 +175,20 @@ describe("the resolver's inputs, each from v1's own function", () => {
     expect(lateStateOf({ ...base, checkpoints: [] }).kind).toBe("refused");
     // Nothing is worked out without a position and a verified entry.
     for (const over of [{ w: null }, { subject: null }, { eligibility: null }, { eligibility: { kind: "not-in-snapshot" as const } }, { m: null }]) expect(lateStateOf({ ...base, checkpoints: ["x"], ...over })).toEqual({ kind: "loading" });
+  });
+  test("the balance-check files are asked for from the close of deposits, one per on-chain root, and not before or after", () => {
+    const roots = [{ root: `0x${"34".repeat(32)}` as const, checkpointBlock: 5n, lateTotal: 0n }, { root: `0x${"56".repeat(32)}` as const, checkpointBlock: 6n, lateTotal: 0n }];
+    const at = (over: Partial<MigrationState>) => checkpointCount(migration({ eligibilityRoots: roots, ...over }));
+    expect(checkpointCount(null)).toBe(0);
+    // Deposits open: a root may already be on chain, and it is not downloaded.
+    expect(at({ phase: PHASE.Open })).toBe(0);
+    expect(at({ phase: PHASE.Created })).toBe(0);
+    // Migrating, both ways the stage is reached: this is where a limit of 0 is first known.
+    expect(at({ phase: PHASE.Open, now: DEPOSIT_END })).toBe(2);
+    expect(at({ phase: PHASE.Withdrawn, now: DEPOSIT_END + DAY })).toBe(2);
+    expect(at({ phase: PHASE.Claiming, now: BURN_AT - DAY, burnAt: BURN_AT })).toBe(2);
+    expect(at({ phase: PHASE.Cancelled })).toBe(0);
+    expect(at({ phase: PHASE.Burned })).toBe(0);
+    expect(checkpointCount(migration({ phase: PHASE.Withdrawn, eligibilityRoots: [] }))).toBe(0);
   });
 });

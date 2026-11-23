@@ -78,7 +78,9 @@ test("the design's sample figures come out of the fixtures", () => {
     expect((v.button as { amount: bigint }).amount, id).toBeGreaterThan(0n);
   }
   // The wallet that did not deposit and holds nothing is not told it can claim.
-  expect(resolveWalletView(FIXTURES.C4.input)).toMatchObject({ id: "C4", headline: "This wallet has nothing to claim", sentence: null, button: null });
+  expect(resolveWalletView(FIXTURES.C4.input)).toMatchObject({ id: "C4", headline: "This wallet holds no KAIRO right now", sentence: null, button: null });
+  // Only a limit already 0 by a balance check on chain is "nothing to claim" while the pool migrates.
+  expect(resolveWalletView(FIXTURES.C5.input)).toMatchObject({ id: "C5", headline: "This wallet has nothing to claim", sentence: null, button: null });
   expect(resolveWalletView(FIXTURES.C2.input)).toMatchObject({ id: "C2", headline: "You can claim here once available" });
   expect(resolveWalletView(FIXTURES.NEW.input).headline).toBe("Deposits haven't opened yet");
 

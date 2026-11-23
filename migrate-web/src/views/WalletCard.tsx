@@ -105,6 +105,8 @@ export function WalletCard(p: WalletCardProps) {
   // A send for an amount of zero is drawn but can't be pressed (lib/view.ts neverSendZero); the view's note says why.
   const dead = b?.kind === "send" && (b.disabled === true || b.amount <= 0n);
   const red = p.error ?? (busy ? null : view.redLine);
+  // Why a drawn button can't be pressed is always said, also when a red line holds the note's usual place.
+  const deadReason = dead && red && view.note ? view.note.text : null;
   const step = busy && !p.error ? (p.stepLine ?? null) : null;
 
   if (view.id === "WAIT") {
@@ -170,6 +172,11 @@ export function WalletCard(p: WalletCardProps) {
           {b.text}
           <ArrowUpRightIcon size={14} />
         </a>
+      )}
+      {deadReason && (
+        <p className="note" data-testid="dead-reason">
+          <span className="note-in">{deadReason}</span>
+        </p>
       )}
       {red ? (
         <p className="red-line" data-testid="red-line" role="alert">

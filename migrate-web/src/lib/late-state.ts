@@ -6,6 +6,8 @@ import type { Address } from "viem";
 import { lateLimit } from "./eligibility";
 import type { MigrationState, WalletState } from "./reads";
 import { checkSnapshotFile, lookupEntry, type Eligibility, type SnapshotFile, type Verdict } from "./safety";
+import { PHASE } from "./abi";
+import { stageOf } from "./stage";
 import type { LateState, SnapshotState, ViewInput } from "./view";
 
 /** The resolver's verdict input from verifyMigration's result. null: not checked yet. */
@@ -45,6 +47,16 @@ export function eligibilityOf(file: SnapshotFile | null, m: Pick<MigrationState,
   if (!file || !m || !subject) return null;
   if (file.kind === "refused") return file;
   return lookupEntry(file, m.merkleRoot, subject);
+}
+
+/**
+ * How many balance-check files the page downloads for this migration: one per on-chain root, from the moment deposits close. While the
+ * pool migrates they only decide whether a wallet's limit is already 0 (lib/view.ts C5); once claims open they carry the claim. Before
+ * deposits close, and once the migration is cancelled or burned, none is asked for.
+ */
+export function checkpointCount(m: Pick<MigrationState, "phase" | "now" | "depositEnd" | "burnAt" | "eligibilityRoots"> | null): number {
+  if (!m) return 0;
+  return m.phase === PHASE.Claiming || stageOf(m) === "migrating" ? m.eligibilityRoots.length : 0;
 }
 
 /**

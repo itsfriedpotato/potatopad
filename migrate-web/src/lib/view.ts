@@ -28,8 +28,11 @@ import { stageOf, urgent, type Stage } from "./stage";
  * The card's states. B1 to F1 are the design's ids. The rest have no drawing and reuse approved words only:
  *   C0, E0  no wallet connected while migrating or cancelled (C2's and E3's label and headline, a Connect button, the address field)
  *   C3      migrating, wallet not in the snapshot (B3's label and headline)
- *   C4      migrating, in the snapshot, nothing deposited and no old tokens in the wallet (C2's label, D9's headline): it is not told
- *           it can claim, because a claim with proofs is for old tokens the wallet still holds
+ *   C4      migrating, in the snapshot, nothing deposited and no old tokens in the wallet right now (C2's label, B10's headline). It
+ *           is not told it can claim, and not told it can't: its limit is only fixed by a balance check, and it may still hold tokens
+ *           by then (bought back, or taken out of a liquidity position)
+ *   C5      migrating, in the snapshot, nothing deposited, and a balance check already on chain puts its limit at 0 (C2's label, D9's
+ *           headline). A later balance check can only lower a limit, so this is final whatever the wallet holds
  *   STOP    B13's card inside the normal page: the owner-only verdict or a refused file, for a wallet whose only possible action needs a proof
  *   WAIT    a skeleton: the contract is being checked, or the position or the snapshot is still loading
  *   NEW     before deposits open
@@ -38,13 +41,13 @@ import { stageOf, urgent, type Stage } from "./stage";
  */
 export type StateId =
   | "B1" | "B2" | "B3" | "B4" | "B5" | "B8" | "B9" | "B10" | "B11" | "B12" | "B13"
-  | "C0" | "C1" | "C2" | "C3" | "C4"
+  | "C0" | "C1" | "C2" | "C3" | "C4" | "C5"
   | "D1" | "D3" | "D4" | "D5" | "D7" | "D8" | "D9" | "D10" | "D11" | "D15" | "D16"
   | "E0" | "E1" | "E2" | "E3"
   | "F1"
   | "STOP" | "WAIT" | "NEW";
 
-export const STATE_IDS: readonly StateId[] = ["B1", "B2", "B3", "B4", "B5", "B8", "B9", "B10", "B11", "B12", "B13", "C0", "C1", "C2", "C3", "C4", "D1", "D3", "D4", "D5", "D7", "D8", "D9", "D10", "D11", "D15", "D16", "E0", "E1", "E2", "E3", "F1", "STOP", "WAIT", "NEW"];
+export const STATE_IDS: readonly StateId[] = ["B1", "B2", "B3", "B4", "B5", "B8", "B9", "B10", "B11", "B12", "B13", "C0", "C1", "C2", "C3", "C4", "C5", "D1", "D3", "D4", "D5", "D7", "D8", "D9", "D10", "D11", "D15", "D16", "E0", "E1", "E2", "E3", "F1", "STOP", "WAIT", "NEW"];
 
 export type Subject = { kind: "none" } | { kind: "connected"; address: Address } | { kind: "checked"; address: Address };
 
@@ -250,8 +253,13 @@ function resolveConnected(i: ViewInput, m: MigrationState, stage: Stage): Wallet
   const S = i.eligibility.snapshotBalance;
 
   if (stage === "migrating") {
-    // A claim with proofs is for old tokens still in the wallet. A wallet that holds none is not promised one (and has nothing to "keep").
-    if (W === 0n) return { ...base("C4"), label: plain(LABEL.depositsClosed), headline: HEADLINE.nothingToClaim };
+    // The wallet's limit is the least of its snapshot balance and every balance check (ArgusMigration.lateDepositAndClaim), and a check
+    // can be on chain before claims open. Only a limit of 0 read from the verified files says "nothing to claim": it can't rise again.
+    // Files that are missing, loading, unreachable or refused say nothing here, and no action depends on them at this stage.
+    if (i.late.kind === "ok" && i.late.available === 0n) return { ...base("C5"), label: plain(LABEL.depositsClosed), headline: HEADLINE.nothingToClaim };
+    // No old tokens in the wallet right now: it is not promised a claim (and has nothing to "keep"), and it is not refused one either,
+    // because what counts is what it holds at the balance check. It is told the one thing that is known.
+    if (W === 0n) return { ...base("C4"), label: plain(LABEL.depositsClosed), headline: HEADLINE.holdsNone(old) };
     return { ...base("C2"), label: plain(LABEL.depositsClosed), headline: HEADLINE.claimOnceAvailable, sentence: SENTENCE.keepUntilThen(old) };
   }
 

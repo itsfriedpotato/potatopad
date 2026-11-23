@@ -12,7 +12,7 @@ import { PHASE } from "../lib/abi";
 import { reanchor, type ClockAnchor } from "../lib/clock";
 import { checkpointUrl } from "../lib/eligibility";
 import { explainError } from "../lib/errors";
-import { eligibilityOf, isReadable, lateStateOf, nextVerdict, snapshotFileOf, snapshotStateOf } from "../lib/late-state";
+import { checkpointCount, eligibilityOf, isReadable, lateStateOf, nextVerdict, snapshotFileOf, snapshotStateOf } from "../lib/late-state";
 import type { MigrationEntry } from "../lib/migrations";
 import { isRateLimited, verifyRound } from "../lib/poll";
 import { cancelTime, readMigration, readWallet, snapshotTime, tokenLogo, type MigrationState, type WalletState } from "../lib/reads";
@@ -120,11 +120,11 @@ export function useMigration(o: { read: PublicClient; entry: MigrationEntry; sub
       .catch((e) => setSnapshotError(`The snapshot file couldn't be loaded: ${e instanceof Error ? e.message : String(e)}`));
   }, [m, entry.snapshotUrl, snapshotText]);
 
-  // HH3: the checkpoint files, once claims are open and the Safe has uploaded at least one root. Checked, never trusted (lib/eligibility).
+  // HH3: the checkpoint files, from the close of deposits (lib/late-state.ts checkpointCount) once the Safe has uploaded at least one root. Checked, never trusted (lib/eligibility).
   // The download is keyed by the roots, not by the tick: a set of files that takes longer than one tick to arrive is not thrown away
   // and started again. A failed download is asked again on a later tick (`checkpointRetry`).
   const rootsKey = m ? m.eligibilityRoots.map((r) => `${r.root}:${r.checkpointBlock}`).join(",") : "";
-  const rootCount = m && m.phase === PHASE.Claiming ? m.eligibilityRoots.length : 0;
+  const rootCount = checkpointCount(m);
   const [checkpointRetry, setCheckpointRetry] = useState(0);
   useEffect(() => {
     if (checkpointError !== null) setCheckpointRetry((n) => n + 1);

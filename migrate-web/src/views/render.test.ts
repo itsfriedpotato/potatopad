@@ -142,12 +142,17 @@ describe("the wallet card says the design's words, state by state", () => {
     expect(seen(cardHtml({ m, w: wallet({ deposited: S }) }))).toBe("Deposited 421,112.09 KA KAIRO Claim opens here once available.");
     expect(seen(cardHtml({ m, w: wallet({ oldBalance: S }) }))).toBe("Deposits are closed You can claim here once available Keep your KAIRO in this wallet until then.");
   });
-  test("C4: a wallet that did not deposit and holds no KAIRO is not told it can claim", () => {
+  test("C4 and C5: a wallet that holds no KAIRO is told that; 'nothing to claim' is said only for a limit already 0", () => {
     const m = migration({ phase: PHASE.Withdrawn, now: DEPOSIT_END + DAY });
     const out = cardHtml({ m });
     expect(out).toContain('data-state="C4"');
-    expect(seen(out)).toBe("Deposits are closed This wallet has nothing to claim");
+    expect(seen(out)).toBe("Deposits are closed This wallet holds no KAIRO right now");
     expect(out).not.toContain("<button");
+    const zero: LateState = { kind: "ok", limit: 0n, available: 0n, capped: true, eligibility: [] };
+    const c5 = cardHtml({ m, w: wallet({ oldBalance: S }), late: zero });
+    expect(c5).toContain('data-state="C5"');
+    expect(seen(c5)).toBe("Deposits are closed This wallet has nothing to claim");
+    expect(c5).not.toContain("<button");
     // One base unit is enough to be C2 again.
     expect(cardHtml({ m, w: wallet({ oldBalance: 1n }) })).toContain('data-state="C2"');
   });
@@ -188,6 +193,12 @@ describe("the wallet card says the design's words, state by state", () => {
     const out = html(h(WalletCard, { ...c, view: zero }));
     expect(out).toMatch(/<button[^>]*data-testid="action"[^>]* disabled=""/);
     expect(seen(out)).toBe("You can deposit 0.00 KA KAIRO You claim the new token once available. Deposit all Nothing to send from this wallet.");
+    // With a red line in the note's place (the burn date, a failed send) the reason is still printed, above it.
+    const red = html(h(WalletCard, { ...c, view: { ...zero, redLine: "Unclaimed tokens are burned on Mar 17, 15:00 UTC." } }));
+    expect(seen(red)).toBe("You can deposit 0.00 KA KAIRO You claim the new token once available. Deposit all Nothing to send from this wallet. Unclaimed tokens are burned on Mar 17, 15:00 UTC.");
+    expect(seen(html(h(WalletCard, { ...c, view: zero, error: "You rejected the request in your wallet. Nothing was sent." })))).toContain("Deposit all Nothing to send from this wallet. You rejected the request");
+    // A live button with a red line prints the red line alone, as before.
+    expect(html(h(WalletCard, { ...c, view: { ...c.view, redLine: "x" } }))).not.toContain("dead-reason");
     // A live amount is left exactly as it was.
     expect(neverSendZero(c.view)).toBe(c.view);
     expect(html(h(WalletCard, c))).not.toMatch(/<button[^>]*data-testid="action"[^>]* disabled/);
@@ -388,6 +399,13 @@ describe("start screen", () => {
     // Three columns by default, with the countdown and button in the third.
     expect(css).toContain(".row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.1fr);");
     expect(css).toMatch(/\.row-end \{ grid-column: 3; [^}]*min-width: 0; \}/);
+    // Also in three columns the pair may wrap, and the countdown may shrink and break between its groups: with larger browser text
+    // (1024px at 125%) it otherwise ran left over the share, since a flex item that can't shrink spills out of a right-aligned line.
+    expect(css).toMatch(/\.row-end \{ grid-column: 3; [^}]*flex-wrap: wrap;/);
+    expect(css).toContain(".row-end .countdown { flex: 0 1 auto; min-width: 0; }");
+    expect(css).toContain(".row-end .countdown-time { flex-wrap: wrap; }");
+    // A ticker of the longest allowed length breaks inside the card instead of running out of it.
+    expect(css).toMatch(/\.row-ticker \{ min-width: 0; [^}]*overflow-wrap: anywhere; \}/);
     // At 1023px and under they span the whole row under the token and the bar, and may wrap rather than run over anything.
     const mid = block("max-width: 1023px");
     expect(mid).toMatch(/\.row-end \{ grid-column: 1 \/ -1; [^}]*flex-wrap: wrap;/);

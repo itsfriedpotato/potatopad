@@ -152,7 +152,8 @@ const CASES: Record<StateId, { in: Partial<ViewInput>; out: Partial<Record<keyof
   C0: { in: { m: migrating(), subject: { kind: "none" }, w: null }, out: { label: { text: "Deposits are closed", tone: "plain" }, headline: "You can claim here once available", sentence: null, button: { kind: "connect", text: "Connect wallet" }, show: { newContract: false, addressCheck: true, txLink: null } } },
   C1: { in: { m: migrating(), w: wallet({ deposited: S }) }, out: { label: { text: "Deposited", tone: "done" }, figure: { raw: S, token: "old", text: "421,112.09" }, sentence: "Claim opens here once available.", button: null, show: { newContract: false, addressCheck: false, txLink: null } } },
   C2: { in: { m: migrating(), w: wallet({ oldBalance: S }) }, out: { label: { text: "Deposits are closed", tone: "plain" }, headline: "You can claim here once available", sentence: "Keep your KAIRO in this wallet until then.", button: null } },
-  C4: { in: { m: migrating(), w: wallet() }, out: { label: { text: "Deposits are closed", tone: "plain" }, figure: null, headline: "This wallet has nothing to claim", sentence: null, button: null, note: null, signs: [] } },
+  C4: { in: { m: migrating(), w: wallet() }, out: { label: { text: "Deposits are closed", tone: "plain" }, figure: null, headline: "This wallet holds no KAIRO right now", sentence: null, button: null, note: null, signs: [] } },
+  C5: { in: { m: migrating(), w: wallet({ oldBalance: S }), late: limit(0n, 0n) }, out: { label: { text: "Deposits are closed", tone: "plain" }, figure: null, headline: "This wallet has nothing to claim", sentence: null, button: null, note: null, signs: [] } },
   C3: { in: { m: migrating(), w: wallet({ oldBalance: 5n }), eligibility: { kind: "not-in-snapshot" } }, out: { label: { text: "Not in the snapshot", tone: "plain" }, headline: "This wallet held no KAIRO at the snapshot", sentence: null, button: null } },
   D1: { in: { m: claims(), w: wallet({ deposited: S, entitlement: (S * RATE) / E18 }) }, out: { label: { text: "You can claim", tone: "plain" }, figure: { raw: (S * RATE) / E18, token: "new", text: "482,709.47" }, sentence: null, button: { kind: "send", action: "claim", amount: (S * RATE) / E18, text: "Claim" }, note: null, redLine: null, show: { newContract: true, addressCheck: false, txLink: null } } },
   D3: { in: { m: claims(), w: wallet({ deposited: S, claimed: true }), session: { claimTx: TX } }, out: { label: { text: "Claimed", tone: "done" }, figure: { raw: (S * RATE) / E18, token: "new", text: "482,709.47" }, sentence: "The tokens are in your wallet.", button: { kind: "trade", text: "Trade on Argus" }, show: { newContract: true, addressCheck: false, txLink: TX } } },
@@ -566,19 +567,45 @@ describe("review notes of 2026-11-23: amounts under a cent, and the wallet with 
     expect(neverSendZero(connect)).toBe(connect);
   });
 
-  test("C4: while the pool migrates, a wallet in the snapshot that did not deposit and holds no KAIRO is not told it can claim", () => {
+  test("C4: while the pool migrates, a wallet in the snapshot that did not deposit and holds no KAIRO is told only that, never that it can or can't claim", () => {
     for (const m of [migrating(), open({ now: DEPOSIT_END })]) {
       const none = view({ m, w: wallet() });
-      expect(none).toMatchObject({ id: "C4", stage: "migrating", label: { text: "Deposits are closed", tone: "plain" }, headline: "This wallet has nothing to claim", sentence: null, figure: null, button: null, signs: [] });
+      expect(none).toMatchObject({ id: "C4", stage: "migrating", label: { text: "Deposits are closed", tone: "plain" }, headline: "This wallet holds no KAIRO right now", sentence: null, figure: null, button: null, signs: [] });
       expect(JSON.stringify(none)).not.toContain("once available");
       expect(JSON.stringify(none)).not.toContain("Keep your");
+      // Its limit is not fixed yet (it may hold tokens again by the balance check, or hold them in a liquidity position), so no "nothing to claim".
+      expect(JSON.stringify(none)).not.toContain("nothing to claim");
+      // The same while the balance-check files are missing, loading, unreachable or refused, and with a limit above 0: none of them says "nothing".
+      for (const late of [{ kind: "no-checkpoint" }, { kind: "loading" }, { kind: "error" }, { kind: "refused", reason: "x" }, limit(S)] as LateState[]) {
+        expect(view({ m, w: wallet(), late }), late.kind).toMatchObject({ id: "C4", headline: "This wallet holds no KAIRO right now" });
+        expect(view({ m, w: wallet({ oldBalance: S }), late }), late.kind).toMatchObject({ id: "C2", headline: "You can claim here once available" });
+      }
       // Anything above zero in the wallet is C2, with its own words.
       expect(view({ m, w: wallet({ oldBalance: 1n }) })).toMatchObject({ id: "C2", headline: "You can claim here once available", sentence: "Keep your KAIRO in this wallet until then." });
       // A depositor is C1 whatever it holds, and a wallet outside the snapshot is C3.
       expect(view({ m, w: wallet({ deposited: 1n }) }).id).toBe("C1");
       expect(view({ m, w: wallet(), eligibility: { kind: "not-in-snapshot" } }).id).toBe("C3");
       // A checked address gets the same answer, with the address field and no button.
-      expect(view({ m, w: wallet(), subject: { kind: "checked", address: HOLDER } })).toMatchObject({ id: "C4", headline: "This wallet has nothing to claim", button: null, show: { addressCheck: true } });
+      expect(view({ m, w: wallet(), subject: { kind: "checked", address: HOLDER } })).toMatchObject({ id: "C4", headline: "This wallet holds no KAIRO right now", button: null, show: { addressCheck: true } });
     }
+  });
+
+  test("C5: a limit of 0 from a balance check already on chain is 'nothing to claim', whatever the wallet holds now", () => {
+    for (const m of [migrating(), open({ now: DEPOSIT_END })]) {
+      for (const w of [wallet({ oldBalance: 1n }), wallet({ oldBalance: S }), wallet()]) {
+        const v = view({ m, w, late: limit(0n, 0n) });
+        expect(v).toMatchObject({ id: "C5", stage: "migrating", label: { text: "Deposits are closed", tone: "plain" }, headline: "This wallet has nothing to claim", sentence: null, figure: null, button: null, note: null, signs: [] });
+        expect(JSON.stringify(v)).not.toContain("once available");
+        expect(JSON.stringify(v)).not.toContain("Keep your");
+      }
+      // A depositor keeps C1 and a wallet outside the snapshot keeps C3; a checked address gets the same C5 with the address field.
+      expect(view({ m, w: wallet({ deposited: 1n }), late: limit(0n, 0n) }).id).toBe("C1");
+      expect(view({ m, w: wallet({ oldBalance: S }), eligibility: { kind: "not-in-snapshot" }, late: limit(0n, 0n) }).id).toBe("C3");
+      expect(view({ m, w: wallet({ oldBalance: S }), late: limit(0n, 0n), subject: { kind: "checked", address: HOLDER } })).toMatchObject({ id: "C5", button: null, show: { addressCheck: true } });
+      // Anything above 0 left of the limit is C2.
+      expect(view({ m, w: wallet({ oldBalance: S }), late: limit(1n, 1n) }).id).toBe("C2");
+    }
+    // While deposits are open a balance check changes nothing.
+    expect(view({ w: wallet({ oldBalance: S }), late: limit(0n, 0n) }).id).toBe("B4");
   });
 });

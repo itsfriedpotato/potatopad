@@ -3,7 +3,9 @@
  * src/theme/theme.css; nothing here names a colour. The team view keeps v1's rules in src/styles.css.
  * Two breakpoints. 640px: under it the countdown drops under the title, rows stack, and the footer stacks. 1023px: at or under it a
  * start row keeps its countdown and button on a line of their own, because the three-column row only has room for them from 1024px up
- * (between 641px and about 950px they used to be drawn over the "Deposited" bar).
+ * (between 641px and about 950px they used to be drawn over the "Deposited" bar). In the three-column row the pair may still wrap, and
+ * the countdown may shrink and break between its groups, so larger browser text or a long countdown grows the row instead of running
+ * left over the bar (review of 2026-11-23: at 1024px with 125% text the digits sat on the share again).
  */
 @import "../theme/theme.css";
 
@@ -228,7 +230,7 @@ a.row:hover { border-color: var(--input); }
 .row-token { display: flex; align-items: center; gap: var(--space-4); min-width: 0; }
 .row-name { min-width: 0; }
 .row-name-line { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-3); }
-.row-ticker { font-size: var(--text-title); font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; }
+.row-ticker { min-width: 0; font-size: var(--text-title); font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; overflow-wrap: anywhere; }
 .row-line { margin: var(--space-1) 0 0; font-size: var(--text-small); color: var(--muted-foreground); }
 .row-line strong { font-weight: 500; color: var(--foreground); font-variant-numeric: tabular-nums; }
 .row-share-head { display: flex; justify-content: space-between; font-size: var(--text-caption); color: var(--muted-foreground); }
@@ -236,7 +238,9 @@ a.row:hover { border-color: var(--input); }
 .row-share .meter { margin-top: var(--space-2); }
 .row-address { margin: var(--space-1) 0 0; font-size: var(--text-caption); line-height: 1.5; color: var(--muted-foreground); overflow-wrap: anywhere; }
 .row[data-unverified="true"] .row-token { grid-column: 1 / -1; }
-.row-end { grid-column: 3; display: flex; align-items: center; justify-content: flex-end; gap: var(--space-5); min-width: 0; }
+.row-end { grid-column: 3; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-3) var(--space-5); min-width: 0; }
+.row-end .countdown { flex: 0 1 auto; min-width: 0; }
+.row-end .countdown-time { flex-wrap: wrap; }
 .row-closed { font-size: var(--text-note); color: var(--muted-foreground); }
 .btn-row { height: 44px; min-width: 108px; padding: 0 var(--space-5); font-size: var(--text-body); font-weight: 500; }
 .row-empty { display: grid; place-items: center; min-height: 134px; padding: var(--space-5); font-size: var(--text-small); color: var(--muted-foreground); text-align: center; }
