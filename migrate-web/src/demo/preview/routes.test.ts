@@ -40,7 +40,8 @@ test("Next from any state reaches every other state and comes back round", () =>
 });
 
 test("routes: the index, a state, a state in the phone frame, and anything else", () => {
-  expect(route("/")).toEqual({ kind: "index" });
+  expect(route("/")).toEqual({ kind: "flow" });
+  expect(route("")).toEqual({ kind: "flow" });
   expect(route("/gallery")).toEqual({ kind: "index" });
   expect(route("/gallery/B4")).toEqual({ kind: "state", id: "B4", embed: false });
   expect(route("/gallery/B4/", "?embed=1")).toEqual({ kind: "state", id: "B4", embed: true });

@@ -5,6 +5,7 @@
  */
 import { useEffect } from "react";
 import { Gallery } from "../gallery/Gallery";
+import { Flow } from "./Flow";
 import { GALLERY_MARKER } from "../gallery/fixtures";
 import type { GalleryId } from "../gallery/fixtures";
 import { Shell } from "../../ui/Shell";
@@ -34,7 +35,7 @@ function PreviewBar({ id, phone, bare }: { id: GalleryId | null; phone: boolean;
       </p>
       {!bare && id && n && (
         <nav className="preview-nav" aria-label="Preview states">
-          <a href="/" data-testid="preview-all">
+          <a href="/gallery" data-testid="preview-all">
             All states
           </a>
           <a href={stateHref(n.previous, phone)} data-testid="preview-previous" rel="prev">
@@ -59,10 +60,13 @@ function Index({ unknown }: { unknown: boolean }) {
   return (
     <Shell year={YEAR}>
       <main className="page column" data-testid="preview-index">
-        <h1 className="start-title">Argus Migrate, in preview</h1>
+        <h1 className="start-title">Every screen, one by one</h1>
         <p className="start-subtitle">
-          Every screen of the design, drawn by the real page from sample data. No chain is read, no wallet is asked, and no button sends anything. Open a
-          screen, then step through with Next or the arrow keys.
+          Each screen of the design as a still, drawn by the real page from sample data. Open one, then step through with Next or the arrow keys.{" "}
+          <a href="/" data-testid="preview-flow">
+            Walk through the app instead
+          </a>
+          .
         </p>
         {unknown && (
           <p className="preview-unknown" data-testid="preview-unknown">
@@ -106,6 +110,7 @@ function Phone({ id }: { id: GalleryId }) {
 }
 
 export function Preview({ at }: { at: Route }) {
+  if (at.kind === "flow") return <Flow />;
   if (at.kind === "state") {
     return (
       <>

@@ -43,13 +43,15 @@ export const GROUPS: readonly Group[] = [
 /** The order Next and Previous walk: the index, top to bottom, without the phone group (its states are already in it). */
 export const ORDER: readonly GalleryId[] = GROUPS.filter((g) => !g.phone).flatMap((g) => g.ids);
 
-export type Route = { kind: "index" } | { kind: "state"; id: GalleryId; embed: boolean } | { kind: "phone"; id: GalleryId } | { kind: "unknown" };
+export type Route = { kind: "flow" } | { kind: "index" } | { kind: "state"; id: GalleryId; embed: boolean } | { kind: "phone"; id: GalleryId } | { kind: "unknown" };
 
 const known = (id: string): id is GalleryId => (GALLERY_IDS as string[]).includes(id);
 
 export function route(pathname: string, search = ""): Route {
   const path = pathname.replace(/\/+$/, "");
-  if (path === "" || path === "/gallery" || path === "/phone") return { kind: "index" };
+  // The site opens on the walk-through: the app itself, with buttons that work. The list of single screens is at /gallery.
+  if (path === "") return { kind: "flow" };
+  if (path === "/gallery" || path === "/phone") return { kind: "index" };
   const m = /^\/(gallery|phone)\/([A-Za-z0-9]+)$/.exec(path);
   if (!m || !known(m[2])) return { kind: "unknown" };
   if (m[1] === "phone") return { kind: "phone", id: m[2] };

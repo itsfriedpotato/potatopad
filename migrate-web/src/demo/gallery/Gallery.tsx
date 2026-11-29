@@ -38,7 +38,7 @@ function header(i: ViewInput | null, menu = false) {
 }
 
 /** The tokens' own logos: the monogram for each token's own address (the gallery fetches nothing). */
-function tokens(i: ViewInput): { old: CardToken; fresh: NewContract | null } | null {
+export function tokens(i: ViewInput): { old: CardToken; fresh: NewContract | null } | null {
   const m = i.m;
   if (!m) return null;
   const old = { symbol: m.old.symbol, logo: logoFor(m.oldToken, { symbol: m.old.symbol, onChain: null, gateway: null }) };
@@ -46,7 +46,7 @@ function tokens(i: ViewInput): { old: CardToken; fresh: NewContract | null } | n
   return { old, fresh };
 }
 
-const countdown = (pd: ReturnType<typeof pageData>, i: ViewInput): CountdownProps | null => {
+export const countdown = (pd: ReturnType<typeof pageData>, i: ViewInput): CountdownProps | null => {
   const m = i.m;
   if (!pd.countdown || !m) return null;
   return { anchor: { chainNow: m.now, at: 0 }, target: pd.countdown.target, label: pd.countdown.label, redFrom: pd.stage === "claims" ? m.burnAt - BURN_WARNING_SECONDS : null, frozen: m.now };

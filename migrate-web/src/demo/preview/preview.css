@@ -26,3 +26,6 @@
   .preview-bar { padding-top: 4px; padding-bottom: 5px; gap: 3px 12px; }
   .preview-nav a[data-testid="preview-width"] { display: none; }
 }
+
+/* The walk-through's stage buttons: the one the sample migration is at reads as pressed. */
+.preview-nav a[aria-current="step"] { background: #201300; color: var(--warning); }
