@@ -1,13 +1,15 @@
 /**
  * The sample-data preview's own routes and index (preview only: `vite build --mode preview`; a production build refuses this folder).
  *
- *   /                 the index: every state of the gallery, grouped as the design groups its pages
+ *   /                 the walk-through: the app itself on sample data, opening on its start screen
+ *   /m/<migration>    the walk-through, on the sample migration's page
+ *   /gallery          the index: every state of the gallery, grouped as the design groups its pages
  *   /gallery/<id>     one state as the full page
  *   /phone/<id>       the same state inside a 390 px frame, so a desktop browser shows the phone layout
  *
  * Nothing here says what a screen shows: the states are the gallery's fixtures (../gallery/fixtures.ts), drawn by the real views.
  */
-import { DESIGN_IDS, FIXTURES, GALLERY_IDS, PHONE_IDS, type Fixture, type GalleryId } from "../gallery/fixtures";
+import { DESIGN_IDS, FIXTURES, GALLERY_IDS, MIGRATION, PHONE_IDS, type Fixture, type GalleryId } from "../gallery/fixtures";
 
 /** The words on every page of the preview. */
 export const PREVIEW_NOTICE = "Preview: sample data. Nothing here is live.";
@@ -51,6 +53,8 @@ export function route(pathname: string, search = ""): Route {
   const path = pathname.replace(/\/+$/, "");
   // The site opens on the walk-through: the app itself, with buttons that work. The list of single screens is at /gallery.
   if (path === "") return { kind: "flow" };
+  // The sample migration's own page, by its address, as the app routes it: the link in a row opens it directly or in a new tab.
+  if (path.toLowerCase() === `/m/${MIGRATION}`.toLowerCase()) return { kind: "flow" };
   if (path === "/gallery" || path === "/phone") return { kind: "index" };
   const m = /^\/(gallery|phone)\/([A-Za-z0-9]+)$/.exec(path);
   if (!m || !known(m[2])) return { kind: "unknown" };

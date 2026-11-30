@@ -9,7 +9,7 @@ import { shortAddress } from "../lib/format";
 import type { Progress } from "../lib/page-data";
 import type { BurnView } from "../lib/view";
 import { ArrowUpRightIcon, CheckCircleIcon, ChevronDownIcon, SpinnerIcon, UsersIcon } from "../ui/icons";
-import { CopyButton, ExplorerButton, Fold } from "../ui/parts";
+import { Announce, CopyButton, ExplorerButton, Fold, useKeepFocus } from "../ui/parts";
 
 /** "Deposited so far 23.1%", the bar, then "181.3M of 785.0M KAIRO · 1.34K". null draws the skeleton (the snapshot file is not verified yet). */
 export function ProgressCard({ progress }: { progress: Progress | null }) {
@@ -96,11 +96,10 @@ export function Questions({ questions, initialOpen = null }: { questions: readon
                   <ChevronDownIcon size={14} />
                 </span>
               </button>
-              {isOpen && (
-                <p className="answer" id={`${id}-${i}`}>
-                  {item.a}
-                </p>
-              )}
+              {/* Always on the page, so the question's aria-controls names an element that exists; closed, it is hidden and empty. */}
+              <p className="answer" id={`${id}-${i}`} hidden={!isOpen}>
+                {isOpen && item.a}
+              </p>
             </div>
           );
         })}
@@ -126,10 +125,13 @@ export interface BurnSectionProps {
 
 export function BurnSection(p: BurnSectionProps) {
   const v = p.view;
+  // The Burn button is replaced by the result: the keyboard's place goes to the result, and a screen reader is told both.
+  const body = useKeepFocus<HTMLDivElement>(v.id);
   return (
     <Fold title={v.title} testid="burn-section" initialOpen={p.initialOpen}>
+      <Announce text={p.busy ? NAMES.waitingForWallet : v.id === "F3" ? v.done : ""} testid="burn-status" />
       {v.id === "F3" ? (
-        <div className="burn-done" data-testid="burned">
+        <div className="burn-done" data-testid="burned" ref={body} tabIndex={-1}>
           <p className="burn-done-line">
             <CheckCircleIcon size={20} className="ok" />
             {v.done}
@@ -142,13 +144,13 @@ export function BurnSection(p: BurnSectionProps) {
           )}
         </div>
       ) : (
-        <div className="burn">
+        <div className="burn" ref={body} tabIndex={-1}>
           <label className="tick">
             <input type="checkbox" data-testid="burn-all-confirm" checked={p.confirmed} onChange={(e) => p.onConfirm(e.target.checked)} />
             <span>{v.confirm}</span>
           </label>
           {p.connected ? (
-            <button type="button" className="btn btn-main btn-sell" data-testid="burn-all-send" disabled={p.busy || !p.confirmed} aria-busy={p.busy} onClick={p.onBurn}>
+            <button type="button" className="btn btn-main btn-sell" data-testid="burn-all-send" disabled={!p.confirmed && !p.busy} aria-disabled={p.busy || !p.confirmed} aria-busy={p.busy} onClick={p.busy || !p.confirmed ? undefined : p.onBurn}>
               {p.busy ? (
                 <>
                   <SpinnerIcon size={16} />

@@ -69,14 +69,16 @@ test("the design's sample figures come out of the fixtures", () => {
   // The mock prints 61,135.41 (61,135.408 rounded up); the page rounds a wallet's figure down.
   expect(figure("D8")).toBe("61,135.40");
   expect(figure("E1")).toBe("421,112.09");
-  // Under a cent: "<0.01" beside a live button, never "0.00".
-  for (const id of ["B5A", "B6A", "B9A", "D1A", "D4A", "D8A"] as const) {
-    const v = resolveWalletView(FIXTURES[id].input);
-    expect(v.figure?.text, id).toBe("<0.01");
-    expect(v.figure!.raw, id).toBeGreaterThan(0n);
-    expect(v.button, id).toMatchObject({ kind: "send" });
-    expect((v.button as { amount: bigint }).amount, id).toBeGreaterThan(0n);
-  }
+  // The 0.01 minimum: under 0.01 old tokens nothing is offered to send, and each wallet sees an existing screen.
+  expect(resolveWalletView(FIXTURES.B5A.input)).toMatchObject({ id: "B10", button: null, figure: null });
+  expect(resolveWalletView(FIXTURES.B9A.input)).toMatchObject({ id: "B8", button: null, figure: { text: "421,112.08" } });
+  expect(resolveWalletView(FIXTURES.D4A.input)).toMatchObject({ id: "D9", button: { kind: "trade" } });
+  expect(resolveWalletView(FIXTURES.D8A.input)).toMatchObject({ id: "D3", button: { kind: "trade" }, figure: { text: "401,195.59" } });
+  // Tokens already in the migration have no minimum: "<0.01" beside a live Claim, never "0.00".
+  const dust = resolveWalletView(FIXTURES.D1A.input);
+  expect(dust.figure?.text).toBe("<0.01");
+  expect(dust.figure!.raw).toBeGreaterThan(0n);
+  expect(dust.button).toMatchObject({ kind: "send", action: "claim", amount: dust.figure!.raw });
   // The wallet that did not deposit and holds nothing is not told it can claim.
   expect(resolveWalletView(FIXTURES.C4.input)).toMatchObject({ id: "C4", headline: "This wallet holds no KAIRO right now", sentence: null, button: null });
   // Only a limit already 0 by a balance check on chain is "nothing to claim" while the pool migrates.

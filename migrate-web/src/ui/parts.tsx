@@ -6,7 +6,53 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { countdownParts, runningNow, type ClockAnchor } from "../lib/clock";
 import { NAMES, type BadgeDot, type Step } from "../lib/copy";
 import type { TokenLogo as Logo } from "../lib/logo";
+import { takeArrival } from "../lib/route";
 import { CheckIcon, ChevronDownIcon, CopyIcon, ExternalLinkIcon, InfoIcon } from "./icons";
+
+/**
+ * Keeps the keyboard's place when the thing that held focus is replaced: a send button that becomes a result, a wallet button that
+ * becomes "Connect wallet". A removed element drops focus to the page body, and the next Tab would start from the top of the page.
+ * When `key` changes and focus was last inside the element this ref is on, and is on nothing now, it goes to `pick`'s element, or to
+ * the element itself (give it tabIndex -1). Focus that moved somewhere else on purpose is left alone.
+ */
+export function useKeepFocus<T extends HTMLElement>(key: string, pick?: (root: T) => HTMLElement | null) {
+  const ref = useRef<T>(null);
+  const started = useRef(false);
+  // Read while rendering, so before the page is changed: was focus inside, in what is about to be replaced? It asks the page itself
+  // and waits for no focus event, which a browser does not send to a window that is not the front one.
+  const inside = useRef(false);
+  inside.current = typeof document !== "undefined" && ref.current !== null && ref.current.contains(document.activeElement);
+  useEffect(() => {
+    if (!started.current) {
+      started.current = true;
+      return;
+    }
+    const root = ref.current;
+    const active = document.activeElement;
+    if (!root || !inside.current || (active !== null && active !== document.body)) return;
+    (pick?.(root) ?? root).focus({ preventScroll: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return ref;
+}
+
+/** A screen's heading takes focus when the screen was arrived at from inside the page (lib/route.ts). Give the heading tabIndex -1. */
+export function useArrivalFocus<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  useEffect(() => {
+    if (takeArrival()) ref.current?.focus({ preventScroll: true });
+  }, []);
+  return ref;
+}
+
+/** Said to a screen reader when it changes, and drawn nowhere: a send waiting, a send landed, an address copied. */
+export function Announce({ text, testid }: { text: string; testid?: string }) {
+  return (
+    <span className="sr-only" role="status" data-testid={testid}>
+      {text}
+    </span>
+  );
+}
 
 /** A neutral pill with a status dot (design U6). */
 export function Badge({ text, dot }: { text: string; dot: BadgeDot }) {
@@ -112,11 +158,10 @@ export function Fold({ title, testid, initialOpen = false, children }: { title: 
           <ChevronDownIcon size={14} />
         </span>
       </button>
-      {open && (
-        <div className="fold-body" id={id}>
-          {children}
-        </div>
-      )}
+      {/* Always on the page, so the header's aria-controls names an element that exists; closed, it is hidden and empty. */}
+      <div className="fold-body" id={id} hidden={!open}>
+        {open && children}
+      </div>
     </section>
   );
 }
@@ -124,10 +169,33 @@ export function Fold({ title, testid, initialOpen = false, children }: { title: 
 /** The one tooltip (on "Deposits are final."): opens on hover, on keyboard focus and on a tap. */
 export function InfoTip({ text, initialOpen = false }: { text: string; initialOpen?: boolean }) {
   const [open, setOpen] = useState(initialOpen);
+  // Escape closes it also while the pointer or the keyboard is still on it, until either leaves.
+  const [dismissed, setDismissed] = useState(false);
   const id = useId();
+  const close = () => {
+    setOpen(false);
+    setDismissed(false);
+  };
   return (
-    <span className="tip" data-open={open ? "true" : "false"}>
-      <button type="button" className="tip-button" aria-label={NAMES.moreInfo} aria-describedby={id} aria-expanded={open} data-testid="tip" onClick={() => setOpen((v) => !v)} onBlur={() => setOpen(false)}>
+    <span className="tip" data-open={open ? "true" : "false"} data-dismissed={dismissed ? "true" : "false"} onMouseLeave={() => setDismissed(false)}>
+      <button
+        type="button"
+        className="tip-button"
+        aria-label={NAMES.moreInfo}
+        aria-describedby={id}
+        aria-expanded={open && !dismissed}
+        data-testid="tip"
+        onClick={() => {
+          setDismissed(false);
+          setOpen((v) => (dismissed ? true : !v));
+        }}
+        onBlur={close}
+        onKeyDown={(e) => {
+          if (e.key !== "Escape") return;
+          setOpen(false);
+          setDismissed(true);
+        }}
+      >
         <InfoIcon size={14} />
       </button>
       <span className="tip-box" role="tooltip" id={id}>
@@ -146,9 +214,12 @@ export function CopyButton({ value, what }: { value: string; what: string }) {
     return () => clearTimeout(id);
   }, [copied]);
   return (
-    <button type="button" className="icon-button" aria-label={copied ? NAMES.copied : NAMES.copyAddress(what)} data-testid="copy" onClick={() => void navigator.clipboard?.writeText(value).then(() => setCopied(true), () => undefined)}>
-      {copied ? <CheckIcon size={14} className="ok" /> : <CopyIcon size={14} />}
-    </button>
+    <>
+      <button type="button" className="icon-button" aria-label={copied ? NAMES.copied : NAMES.copyAddress(what)} data-testid="copy" onClick={() => void navigator.clipboard?.writeText(value).then(() => setCopied(true), () => undefined)}>
+        {copied ? <CheckIcon size={14} className="ok" /> : <CopyIcon size={14} />}
+      </button>
+      <Announce text={copied ? NAMES.copied : ""} />
+    </>
   );
 }
 

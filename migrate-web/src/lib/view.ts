@@ -14,9 +14,9 @@
 import type { Address, Hex } from "viem";
 import { holderPanel } from "../views/panel";
 import { PHASE } from "./abi";
-import { BURN, BUTTON, HEADLINE, LABEL, NOTE, RED, SENTENCE, START } from "./copy";
+import { BURN, BUTTON, HEADLINE, LABEL, NOTE, RED, SENTENCE, START, STEP_LINE } from "./copy";
 import type { LateLimit } from "./eligibility";
-import { dateTime, figure as fmtFigure } from "./format";
+import { dateTime, figure as fmtFigure, signedFigure } from "./format";
 import { burnAllGate, proofFreeAction } from "./gating";
 import { MAX_HEAD_AGE_SECONDS } from "@tools/late-quote-lib.js";
 import { latePayout, staleDataSentence } from "./late";
@@ -140,6 +140,22 @@ export const isFresh = (m: Pick<MigrationState, "chainId" | "now">, nowMs: numbe
  */
 export const staleAfterMs = (now: bigint, nowMs: number = Date.now()) => (Number(now) + Number(MAX_HEAD_AGE_SECONDS) + 1) * 1000 - nowMs;
 
+/** 0.01 of the old token, in its base units: the least a wallet is offered to deposit, or to claim with the balance check (U26). */
+export const minimumOf = (decimals: number) => (decimals >= 2 ? 10n ** BigInt(decimals - 2) : 1n);
+
+/**
+ * The line under a waiting button, from what the wallet is asked to sign and never from the card's figure: a claim's figure is the new
+ * token paid out, while its approval is for the old tokens moved. `step` is which of the two requests is open; a send of one request
+ * has no line.
+ */
+export function stepLineOf(v: Pick<WalletView, "signs" | "button">, step: "approve" | "send", old: { symbol: string; decimals: number }): string | null {
+  const approval = v.signs.find((sign): sign is Extract<Sign, { call: "approve" }> => sign.call === "approve");
+  if (!approval) return null;
+  const amount = signedFigure(approval.amount, old.decimals);
+  if (step === "approve") return STEP_LINE.approve(amount, old.symbol);
+  return v.button?.kind === "send" && v.button.action === "deposit" ? STEP_LINE.deposit(amount, old.symbol) : STEP_LINE.claim;
+}
+
 export function resolveWalletView(i: ViewInput): WalletView {
   // 1. The contract. A hard refusal shows nothing read from it; while it is being checked there is nothing to show.
   if (i.verdict === "hard") return stop(null);
@@ -197,8 +213,14 @@ function resolveConnected(i: ViewInput, m: MigrationState, stage: Stage): Wallet
 
   const w = i.w;
   if (!w) return base("WAIT");
+  // The 0.01 minimum (U26): what a wallet could still move is counted as nothing when it is under 0.01 old tokens, so nobody is offered
+  // a send that pays gas to move a few base units. It is applied to the wallet's balance, its snapshot balance, what it can still
+  // deposit and what the balance check still allows, and to nothing already in the migration: a claim or a refund for deposited tokens
+  // has no minimum, or they would be locked in. Exactly 0.01 counts. The contract is unchanged.
+  const least = minimumOf(m.old.decimals);
+  const atLeast = (v: bigint) => (v < least ? 0n : v);
   const D = w.deposited;
-  const W = w.oldBalance;
+  const W = atLeast(w.oldBalance);
 
   // 2. Claim and Refund take no proof (v1, G9): decided before any snapshot, balance-check, owner-only or freshness state is looked at.
   const proofFree = proofFreeAction(m, w);
@@ -245,18 +267,19 @@ function resolveConnected(i: ViewInput, m: MigrationState, stage: Stage): Wallet
     return { ...base("WAIT"), redLine: i.snapshot.kind === "error" ? i.snapshot.text : null };
   }
 
-  if (i.eligibility.kind === "not-in-snapshot") {
+  // A snapshot balance under 0.01 is no snapshot balance (the minimum above), unless something was deposited from it: that is said.
+  const S = i.eligibility.kind === "eligible" ? i.eligibility.snapshotBalance : 0n;
+  if (i.eligibility.kind === "not-in-snapshot" || (atLeast(S) === 0n && D === 0n)) {
     if (stage === "deposits") return { ...base("B11"), label: plain(LABEL.notInSnapshot), headline: HEADLINE.heldNone(old), sentence: SENTENCE.onlySnapshotHolders };
     if (stage === "migrating") return { ...base("C3"), label: plain(LABEL.notInSnapshot), headline: HEADLINE.heldNone(old) };
     return settled();
   }
-  const S = i.eligibility.snapshotBalance;
 
   if (stage === "migrating") {
     // The wallet's limit is the least of its snapshot balance and every balance check (ArgusMigration.lateDepositAndClaim), and a check
     // can be on chain before claims open. Only a limit of 0 read from the verified files says "nothing to claim": it can't rise again.
     // Files that are missing, loading, unreachable or refused say nothing here, and no action depends on them at this stage.
-    if (i.late.kind === "ok" && i.late.available === 0n) return { ...base("C5"), label: plain(LABEL.depositsClosed), headline: HEADLINE.nothingToClaim };
+    if (i.late.kind === "ok" && atLeast(i.late.available) === 0n) return { ...base("C5"), label: plain(LABEL.depositsClosed), headline: HEADLINE.nothingToClaim };
     // No old tokens in the wallet right now: it is not promised a claim (and has nothing to "keep"), and it is not refused one either,
     // because what counts is what it holds at the balance check. It is told the one thing that is known.
     if (W === 0n) return { ...base("C4"), label: plain(LABEL.depositsClosed), headline: HEADLINE.holdsNone(old) };
@@ -265,7 +288,7 @@ function resolveConnected(i: ViewInput, m: MigrationState, stage: Stage): Wallet
 
   if (stage === "deposits") {
     // v1's `room` and `max` (Holder.tsx): the smaller of the wallet's balance and its unused snapshot balance.
-    const room = S > D ? S - D : 0n;
+    const room = atLeast(S > D ? S - D : 0n);
     const amount = min(W, room);
     if (amount === 0n) {
       if (D > 0n) return { ...base("B8"), label: done(LABEL.deposited), figure: oldFig(D), sentence: SENTENCE.claimOpensHere, show: { newContract: false, addressCheck: false, txLink: i.session.depositTx ?? null } };
@@ -290,7 +313,7 @@ function resolveConnected(i: ViewInput, m: MigrationState, stage: Stage): Wallet
   const late = i.late;
   if (late.kind === "refused") return stop(stage);
   if (late.kind !== "ok") return preparing(late.kind === "error" ? RED.filesUnreachable : null); // no balance check on chain yet, files loading, or files unreachable
-  const amount = min(W, late.available);
+  const amount = min(W, atLeast(late.available));
   if (amount <= 0n) return settled();
   if (!i.fresh) return preparing(); // before the reserve is judged, so nothing is said from old data
   const pay = latePayout(amount, m.rateWad, m.latePenaltyBps);

@@ -708,7 +708,7 @@ test("HH5: before any balance check nothing is offered, and a balance-check file
   await expect(page2.getByTestId("figure")).toHaveCount(0);
   await expect(page2.getByTestId("action")).toHaveCount(0);
   // A file that can't be fetched at all is said, so nobody waits without knowing why.
-  await expect(page2.getByTestId("red-line")).toHaveText("The balance check couldn't be loaded. The page tries again by itself.");
+  await expect(page2.getByTestId("red-line")).toHaveText("The balance check couldn't be loaded.");
   await page2.close();
 });
 

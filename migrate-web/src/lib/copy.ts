@@ -141,8 +141,8 @@ export const RED = {
   rejected: "You rejected the request in your wallet. Nothing was sent.",
   /** Not in the design: a wallet that doesn't know Arc (open question 10). */
   addArc: "Add Arc to your wallet, then try again.",
-  /** Not in the design: D15 when the balance-check files can't be fetched at all. The page keeps trying each tick. */
-  filesUnreachable: "The balance check couldn't be loaded. The page tries again by itself.",
+  /** D15 when the balance-check files can't be fetched at all, left-aligned under the headline. The page keeps trying each tick and does not say so. */
+  filesUnreachable: "The balance check couldn't be loaded.",
   /** Not in the design: a claim with proofs the tools refuse at the click (their own text names internals, so it is not printed). */
   claimNotSent: "This claim can't be sent right now. Nothing was sent.",
 } as const;
@@ -391,6 +391,10 @@ export const NAMES = {
   copied: "Copied",
   viewOnExplorer: (what: string) => `View the ${what} on the explorer`,
   holders: (count: string) => `${count} holders`,
+  /** For a keyboard and a screen reader only: the first stop on every page, and what a send says while it waits and when it lands. */
+  skip: "Skip to content",
+  waitingForWallet: "Waiting for your wallet.",
+  migrationAddress: "migration contract",
 } as const;
 
 /**

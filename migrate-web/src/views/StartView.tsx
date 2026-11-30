@@ -2,11 +2,11 @@
  * The start screen, props only (design U4): the title, the Live / Claim / Ended tabs with their counts, one full-width row per
  * migration, and the empty state. A row is one link to that migration's page; its "button" is part of that link and never sends.
  */
-import type { MouseEvent, ReactNode } from "react";
+import { useId, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { NAMES, START, type BadgeDot } from "../lib/copy";
 import type { TokenLogo as Logo } from "../lib/logo";
 import type { Tab } from "../lib/stage";
-import { Badge, Countdown, TokenLogo, type CountdownProps } from "../ui/parts";
+import { Badge, Countdown, TokenLogo, useArrivalFocus, type CountdownProps } from "../ui/parts";
 
 export const TABS: readonly Tab[] = ["live", "claim", "ended"];
 
@@ -103,19 +103,33 @@ export interface StartViewProps {
 }
 
 export function StartView(p: StartViewProps) {
+  const heading = useArrivalFocus<HTMLHeadingElement>();
+  const id = useId();
+  const list = useRef<HTMLDivElement>(null);
+  // The tab pattern's keys: Left and Right move to the next tab and select it, Home and End go to the ends. Tab leaves the list.
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const at = TABS.indexOf(p.active);
+    const to = e.key === "ArrowRight" ? (at + 1) % TABS.length : e.key === "ArrowLeft" ? (at - 1 + TABS.length) % TABS.length : e.key === "Home" ? 0 : e.key === "End" ? TABS.length - 1 : -1;
+    if (to < 0) return;
+    e.preventDefault();
+    p.onTab(TABS[to]);
+    list.current?.querySelector<HTMLButtonElement>(`[data-testid="tab-${TABS[to]}"]`)?.focus();
+  };
   return (
     <main className="page wide" data-testid="start">
-      <h1 className="start-title">{START.title}</h1>
+      <h1 className="start-title" ref={heading} tabIndex={-1}>
+        {START.title}
+      </h1>
       <p className="start-subtitle">{START.subtitle}</p>
-      <div className="tabs" role="tablist" aria-label={NAMES.tabs}>
+      <div className="tabs" role="tablist" aria-label={NAMES.tabs} ref={list} onKeyDown={onKeyDown}>
         {TABS.map((tab) => (
-          <button key={tab} type="button" role="tab" className="tab" aria-selected={p.active === tab} data-testid={`tab-${tab}`} onClick={() => p.onTab(tab)}>
+          <button key={tab} type="button" role="tab" className="tab" id={`${id}-${tab}`} aria-selected={p.active === tab} aria-controls={`${id}-panel`} tabIndex={p.active === tab ? 0 : -1} data-testid={`tab-${tab}`} onClick={() => p.onTab(tab)}>
             {START.tabs[tab]}
             {p.counts[tab] !== null && <span className="tab-count">{p.counts[tab]}</span>}
           </button>
         ))}
       </div>
-      <div className="rows" role="tabpanel">
+      <div className="rows" role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${p.active}`}>
         {p.children}
         {p.empty && (
           <div className="card row-empty" data-testid="empty">

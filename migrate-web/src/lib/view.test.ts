@@ -7,7 +7,7 @@ import { proofFreeAction } from "./gating";
 import { latePayout } from "./late";
 import type { MigrationState, WalletState } from "./reads";
 import type { Eligibility } from "./safety";
-import { burnView, cantVerify, claimedSum, isFresh, neverSendZero, resolveWalletView, rowButton, rowLine, STATE_IDS, type LateState, type SnapshotState, type StateId, type ViewInput, type WalletView } from "./view";
+import { burnView, cantVerify, claimedSum, isFresh, minimumOf, neverSendZero, resolveWalletView, rowButton, rowLine, STATE_IDS, stepLineOf, type LateState, type SnapshotState, type StateId, type ViewInput, type WalletView } from "./view";
 
 /*
  * The design's own figures (page 52, "Data in the mock"). One differs by a cent: the mock prints D8 as 61,135.41, which is 61,135.408 rounded
@@ -474,42 +474,83 @@ describe("invariants over an input grid", () => {
   });
 });
 
-describe("review notes of 2026-11-23: amounts under a cent, and the wallet with nothing to claim", () => {
+describe("the 0.01 minimum (U26), amounts under a cent, and the wallet with nothing to claim", () => {
   const CENT = 10n ** 16n;
-  /** Every send state the page has (B4, B5, B9, D1, D4, D5, D8, E1), each with an amount above zero and under 0.01. */
-  const DUST: Record<string, { in: Partial<ViewInput>; id: StateId; action: string; amount: bigint; raw: bigint }> = {
-    B4: { in: { w: wallet({ oldBalance: 5n }), eligibility: { kind: "eligible", snapshotBalance: 5n, proof: [] } }, id: "B4", action: "deposit", amount: 5n, raw: 5n },
-    B5: { in: { w: wallet({ oldBalance: CENT - 1n }) }, id: "B5", action: "deposit", amount: CENT - 1n, raw: CENT - 1n },
-    B9: { in: { w: wallet({ deposited: S - 7n, oldBalance: k(1n) }) }, id: "B9", action: "deposit", amount: 7n, raw: 7n },
-    D1: { in: { m: claims(), w: wallet({ deposited: 3n, entitlement: 3n }) }, id: "D1", action: "claim", amount: 3n, raw: 3n },
-    D4: { in: { m: claims(), w: wallet({ oldBalance: 9n }), late: limit(S) }, id: "D4", action: "lateClaim", amount: 9n, raw: latePayout(9n, RATE, 2_500).payout },
-    D5: { in: { m: claims(), w: wallet({ oldBalance: S }), late: limit(9n, 9n) }, id: "D5", action: "lateClaim", amount: 9n, raw: latePayout(9n, RATE, 2_500).payout },
-    D8: { in: { m: claims(), w: wallet({ deposited: k(350_000n), claimed: true, oldBalance: 9n }), late: limit(S - k(350_000n)) }, id: "D8", action: "lateClaim", amount: 9n, raw: latePayout(9n, RATE, 2_500).payout },
-    E1: { in: { m: cancelled(), w: wallet({ deposited: 4n }) }, id: "E1", action: "refund", amount: 4n, raw: 4n },
+  const tiny: Eligibility = { kind: "eligible", snapshotBalance: 9n, proof: [] };
+  /** A wallet with under 0.01 old tokens to move is offered nothing: each sees an existing screen. `sends` is false for these. */
+  const DUST: Record<string, { in: Partial<ViewInput>; id: StateId; sends: boolean }> = {
+    "deposits, the snapshot balance itself under 0.01": { in: { w: wallet({ oldBalance: 5n }), eligibility: { kind: "eligible", snapshotBalance: 5n, proof: [] } }, id: "B11", sends: false },
+    "deposits, the wallet holds under 0.01": { in: { w: wallet({ oldBalance: CENT - 1n }) }, id: "B10", sends: false },
+    "deposits, under 0.01 left of the snapshot balance": { in: { w: wallet({ deposited: S - 7n, oldBalance: k(1n) }) }, id: "B8", sends: false },
+    "claims, did not deposit and holds under 0.01": { in: { m: claims(), w: wallet({ oldBalance: 9n }), late: limit(S) }, id: "D9", sends: false },
+    "claims, the balance check leaves under 0.01": { in: { m: claims(), w: wallet({ oldBalance: S }), late: limit(9n, 9n) }, id: "D9", sends: false },
+    "claims, claimed on time and still holds under 0.01": { in: { m: claims(), w: wallet({ deposited: k(350_000n), claimed: true, oldBalance: 9n }), late: limit(S - k(350_000n)) }, id: "D3", sends: false },
+    // No minimum on tokens already in the migration: they would be locked in.
+    "claims, a deposit under 0.01 is still claimed": { in: { m: claims(), w: wallet({ deposited: 3n, entitlement: 3n }) }, id: "D1", sends: true },
+    "cancelled, a deposit under 0.01 is still refunded": { in: { m: cancelled(), w: wallet({ deposited: 4n }) }, id: "E1", sends: true },
   };
 
   for (const [name, c] of Object.entries(DUST)) {
-    test(`${name}: under 0.01 the figure is "<0.01", never "0.00", and the button is live for the real amount`, () => {
+    test(`${name}: ${c.id}${c.sends ? ", with its button" : ", nothing to send"}`, () => {
       const v = view(c.in);
       expect(v.id).toBe(c.id);
-      expect(c.raw).toBeGreaterThan(0n);
-      expect(v.figure).toMatchObject({ raw: c.raw, text: "<0.01" });
-      expect(v.button).toEqual({ kind: "send", action: c.action, amount: c.amount, text: v.button?.text });
-      // What is signed is the real amount, never a rounded one.
-      if (c.action === "deposit" || c.action === "lateClaim") expect(v.signs[0]).toEqual({ call: "approve", amount: c.amount });
-      expect(v.note?.text ?? "").not.toBe("Nothing to send from this wallet.");
+      if (!c.sends) {
+        expect(v.button?.kind).not.toBe("send");
+        expect(v.signs).toEqual([]);
+        expect(rowLine(v, { old: "KAIRO", fresh: "KAIRO" })).toBeNull();
+        return;
+      }
+      expect(v.figure).toMatchObject({ text: "<0.01" });
+      expect(v.figure!.raw).toBeGreaterThan(0n);
+      expect(v.button).toMatchObject({ kind: "send", amount: v.figure!.raw });
+      expect(v.button).not.toHaveProperty("disabled");
     });
   }
 
+  test("exactly 0.01 counts, for the balance, the snapshot balance, what is left to deposit and what the balance check allows", () => {
+    expect(view({ w: wallet({ oldBalance: CENT }) })).toMatchObject({ id: "B5", button: { kind: "send", action: "deposit", amount: CENT }, signs: [{ call: "approve", amount: CENT }, { call: "deposit" }] });
+    expect(view({ w: wallet({ oldBalance: S }), eligibility: { kind: "eligible", snapshotBalance: CENT, proof: [] } })).toMatchObject({ id: "B4", button: { amount: CENT } });
+    expect(view({ w: wallet({ deposited: S - CENT, oldBalance: k(1n) }) })).toMatchObject({ id: "B9", button: { amount: CENT } });
+    // A claim for exactly 0.01 old tokens is offered; what it pays is under 0.01 new tokens, and is printed as that.
+    expect(view({ m: claims(), w: wallet({ oldBalance: CENT }), late: limit(S) })).toMatchObject({ id: "D4", figure: { text: "<0.01" }, button: { kind: "send", action: "lateClaim", amount: CENT }, signs: [{ call: "approve", amount: CENT }, { call: "lateDepositAndClaim" }] });
+    expect(view({ m: claims(), w: wallet({ oldBalance: S }), late: limit(CENT, CENT) })).toMatchObject({ id: "D5", button: { amount: CENT } });
+    // One base unit under it does not.
+    expect(view({ w: wallet({ oldBalance: S }), eligibility: { kind: "eligible", snapshotBalance: CENT - 1n, proof: [] } }).id).toBe("B11");
+    expect(view({ w: wallet({ oldBalance: S }), eligibility: { kind: "eligible", snapshotBalance: CENT - 1n, proof: [] }, subject: { kind: "checked", address: HOLDER } }).id).toBe("B3");
+    expect(minimumOf(18)).toBe(CENT);
+    expect(minimumOf(6)).toBe(10_000n);
+    expect(minimumOf(0)).toBe(1n);
+  });
+
+  test("the line under a waiting button names what is signed: the old tokens approved, never the claim's payout", () => {
+    const old = { symbol: "KAIRO", decimals: 18 };
+    const deposit = view({ w: wallet({ oldBalance: S }) });
+    expect(stepLineOf(deposit, "approve", old)).toBe("Step 1 of 2: approve 421,112.09 KAIRO.");
+    expect(stepLineOf(deposit, "send", old)).toBe("Step 2 of 2: deposit 421,112.09 KAIRO.");
+    // D4: the card's figure is 362,032.10 new tokens; the approval is for the 421,112.09 old tokens moved.
+    const d4 = view({ m: claims(), w: wallet({ oldBalance: S }), late: limit(S) });
+    expect(d4.figure?.text).toBe("362,032.10");
+    expect(stepLineOf(d4, "approve", old)).toBe("Step 1 of 2: approve 421,112.09 KAIRO.");
+    expect(stepLineOf(d4, "send", old)).toBe("Step 2 of 2: claim.");
+    // D5 and D8: limited by the balance check, and after an on-time claim.
+    expect(stepLineOf(view({ m: claims(), w: wallet({ oldBalance: S }), late: limit(k(300_000n)) }), "approve", old)).toBe("Step 1 of 2: approve 300,000.00 KAIRO.");
+    expect(stepLineOf(view({ m: claims(), w: wallet({ deposited: k(350_000n), claimed: true, oldBalance: k(71_112n, 9n) }), late: limit(S - k(350_000n)) }), "approve", old)).toBe("Step 1 of 2: approve 71,112.09 KAIRO.");
+    // A send of one request has no line.
+    const d1 = view({ m: claims(), w: wallet({ deposited: S, entitlement: 5n }) });
+    expect(stepLineOf(d1, "approve", old)).toBeNull();
+    expect(stepLineOf(d1, "send", old)).toBeNull();
+  });
+
   test("the sentences and the start row print the same: no amount above zero reads as zero", () => {
     expect(view({ w: wallet({ deposited: 7n, oldBalance: S }) }).sentence).toBe("You've deposited <0.01 KAIRO so far.");
-    expect(view({ w: wallet({ oldBalance: S }), eligibility: { kind: "eligible", snapshotBalance: 9n, proof: [] } })).toMatchObject({ id: "B4", figure: { text: "<0.01" } });
-    expect(view({ w: wallet({ oldBalance: 3n }), eligibility: { kind: "eligible", snapshotBalance: 9n, proof: [] } }).sentence).toBe("Of <0.01 in your snapshot.");
-    expect(view({ w: wallet(), eligibility: { kind: "eligible", snapshotBalance: 9n, proof: [] } })).toMatchObject({ id: "B10", sentence: "Your snapshot allows up to <0.01 KAIRO." });
-    expect(rowLine(view(DUST.B5.in), { old: "KAIRO", fresh: null })).toEqual({ prefix: "You can deposit", amount: "<0.01", ticker: "KAIRO" });
-    expect(rowLine(view(DUST.D1.in), { old: "KAIRO", fresh: "KAIRO" })).toEqual({ prefix: "You can claim", amount: "<0.01", ticker: "KAIRO" });
-    // Done states too: what was deposited, claimed or refunded.
-    expect(view({ w: wallet({ deposited: 9n }), eligibility: { kind: "eligible", snapshotBalance: 9n, proof: [] } })).toMatchObject({ id: "B8", figure: { raw: 9n, text: "<0.01" } });
+    // A snapshot balance under 0.01 is no snapshot balance, whatever the wallet holds now.
+    expect(view({ w: wallet({ oldBalance: S }), eligibility: tiny })).toMatchObject({ id: "B11", figure: null, button: null });
+    expect(view({ w: wallet({ oldBalance: 3n }), eligibility: tiny }).sentence).toBe("Only snapshot holders can deposit.");
+    expect(view({ w: wallet(), eligibility: tiny })).toMatchObject({ id: "B11" });
+    expect(rowLine(view(DUST["deposits, the wallet holds under 0.01"].in), { old: "KAIRO", fresh: null })).toBeNull();
+    expect(rowLine(view(DUST["claims, a deposit under 0.01 is still claimed"].in), { old: "KAIRO", fresh: "KAIRO" })).toEqual({ prefix: "You can claim", amount: "<0.01", ticker: "KAIRO" });
+    // Done states too: what was deposited, claimed or refunded. A deposit made from a snapshot balance under 0.01 is still said.
+    expect(view({ w: wallet({ deposited: 9n }), eligibility: tiny })).toMatchObject({ id: "B8", figure: { raw: 9n, text: "<0.01" } });
     expect(view({ m: migrating(), w: wallet({ deposited: 9n }) })).toMatchObject({ id: "C1", figure: { text: "<0.01" } });
     expect(view({ m: cancelled(), w: wallet({ deposited: 9n, refunded: true }) })).toMatchObject({ id: "E2", figure: { text: "<0.01" } });
   });
@@ -580,8 +621,9 @@ describe("review notes of 2026-11-23: amounts under a cent, and the wallet with 
         expect(view({ m, w: wallet(), late }), late.kind).toMatchObject({ id: "C4", headline: "This wallet holds no KAIRO right now" });
         expect(view({ m, w: wallet({ oldBalance: S }), late }), late.kind).toMatchObject({ id: "C2", headline: "You can claim here once available" });
       }
-      // Anything above zero in the wallet is C2, with its own words.
-      expect(view({ m, w: wallet({ oldBalance: 1n }) })).toMatchObject({ id: "C2", headline: "You can claim here once available", sentence: "Keep your KAIRO in this wallet until then." });
+      // Under 0.01 in the wallet is still C4 (the 0.01 minimum); from 0.01 it is C2, with its own words.
+      expect(view({ m, w: wallet({ oldBalance: 1n }) }).id).toBe("C4");
+      expect(view({ m, w: wallet({ oldBalance: 10n ** 16n }) })).toMatchObject({ id: "C2", headline: "You can claim here once available", sentence: "Keep your KAIRO in this wallet until then." });
       // A depositor is C1 whatever it holds, and a wallet outside the snapshot is C3.
       expect(view({ m, w: wallet({ deposited: 1n }) }).id).toBe("C1");
       expect(view({ m, w: wallet(), eligibility: { kind: "not-in-snapshot" } }).id).toBe("C3");
@@ -602,8 +644,9 @@ describe("review notes of 2026-11-23: amounts under a cent, and the wallet with 
       expect(view({ m, w: wallet({ deposited: 1n }), late: limit(0n, 0n) }).id).toBe("C1");
       expect(view({ m, w: wallet({ oldBalance: S }), eligibility: { kind: "not-in-snapshot" }, late: limit(0n, 0n) }).id).toBe("C3");
       expect(view({ m, w: wallet({ oldBalance: S }), late: limit(0n, 0n), subject: { kind: "checked", address: HOLDER } })).toMatchObject({ id: "C5", button: null, show: { addressCheck: true } });
-      // Anything above 0 left of the limit is C2.
-      expect(view({ m, w: wallet({ oldBalance: S }), late: limit(1n, 1n) }).id).toBe("C2");
+      // Under 0.01 left of the limit is C5 too (the 0.01 minimum); from 0.01 it is C2.
+      expect(view({ m, w: wallet({ oldBalance: S }), late: limit(1n, 1n) }).id).toBe("C5");
+      expect(view({ m, w: wallet({ oldBalance: S }), late: limit(10n ** 16n, 10n ** 16n) }).id).toBe("C2");
     }
     // While deposits are open a balance check changes nothing.
     expect(view({ w: wallet({ oldBalance: S }), late: limit(0n, 0n) }).id).toBe("B4");

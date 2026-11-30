@@ -68,8 +68,11 @@ function card(over: Partial<ViewInput>, extra: Partial<WalletCardProps> = {}): W
   return { view, old, fresh, tradeHref: fresh ? tradeUrl(SITE, m.newToken) : null, txHref: view.show.txLink ? txUrl(EXPLORER, view.show.txLink) : null, check: { value: "", error: null, onCheck: () => undefined }, ...extra };
 }
 const html = (el: ReactElement) => renderToStaticMarkup(el);
+/** What is said to a screen reader only (ui/parts.tsx Announce): drawn nowhere, so it is not part of what a reader sees. */
+const STATUS = /<span class="sr-only" role="status"[^>]*>([^<]*)<\/span>/g;
+const said = (markup: string) => [...markup.matchAll(STATUS)].map((match) => match[1]).filter(Boolean);
 /** What a reader sees: the markup without tags and attributes. */
-const seen = (markup: string) => markup.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const seen = (markup: string) => markup.replace(STATUS, "").replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const cardHtml = (over: Partial<ViewInput>, extra: Partial<WalletCardProps> = {}) => html(h(WalletCard, card(over, extra)));
 const count = (markup: string, re: RegExp) => (markup.match(re) ?? []).length;
 /** "<0.01" as a reader sees it (the markup carries it escaped). */
@@ -99,7 +102,10 @@ describe("the wallet card says the design's words, state by state", () => {
   test("B6: the button waits with a spinner and the step line takes the note's place", () => {
     const out = cardHtml({ w: wallet({ oldBalance: S }) }, { busy: true, stepLine: STEP_LINE.approve("421,112.09", "KAIRO") });
     expect(seen(out)).toBe("You can deposit 421,112.09 KA KAIRO You claim the new token once available. Confirm in wallet… Step 1 of 2: approve 421,112.09 KAIRO.");
-    expect(out).toMatch(/<button[^>]*data-busy="true"[^>]*disabled=""/);
+    // It waits without being disabled, so the keyboard's focus stays on it; a press does nothing, and a screen reader is told the step.
+    expect(out).toMatch(/<button[^>]*data-busy="true"[^>]*aria-disabled="true"/);
+    expect(out).not.toMatch(/<button[^>]*data-testid="action"[^>]* disabled=""/);
+    expect(said(out)).toEqual(["Step 1 of 2: approve 421,112.09 KAIRO."]);
     expect(out).toContain('class="spin ');
     expect(out).not.toContain("Deposits are final.");
   });
@@ -153,35 +159,39 @@ describe("the wallet card says the design's words, state by state", () => {
     expect(c5).toContain('data-state="C5"');
     expect(seen(c5)).toBe("Deposits are closed This wallet has nothing to claim");
     expect(c5).not.toContain("<button");
-    // One base unit is enough to be C2 again.
-    expect(cardHtml({ m, w: wallet({ oldBalance: 1n }) })).toContain('data-state="C2"');
+    // Under 0.01 KAIRO counts as none (the 0.01 minimum); exactly 0.01 is C2 again.
+    expect(cardHtml({ m, w: wallet({ oldBalance: 1n }) })).toContain('data-state="C4"');
+    expect(cardHtml({ m, w: wallet({ oldBalance: 10n ** 16n }) })).toContain('data-state="C2"');
   });
   test("before deposits open: the headline has no full stop, like every other headline", () => {
     const out = cardHtml({ m: migration({ phase: PHASE.Created, depositEnd: 0n }) });
     expect(out).toContain('data-state="NEW"');
     expect(seen(out)).toBe("Deposits haven't opened yet");
   });
-  test("under 0.01: the figure is <0.01, never 0.00, the button is live, and the step line names the whole amount", () => {
+  test("the 0.01 minimum: under 0.01 of the old token nothing is offered to send; a claim for deposited tokens keeps its button", () => {
     const dust = 4_200_000_000_000_001n;
     const b5 = cardHtml({ w: wallet({ oldBalance: dust }) });
-    expect(lt(seen(b5))).toBe("You can deposit <0.01 KA KAIRO Of 421,112.09 in your snapshot. Deposit all Deposits are final. The Argus Safe can cancel before the pool migrates. Every depositor then gets a full refund.");
-    expect(b5).toContain(`data-raw="${dust}"`);
-    expect(b5).toMatch(/<button[^>]*data-testid="action"[^>]*data-action="deposit"/);
-    expect(b5).not.toMatch(/<button[^>]*data-testid="action"[^>]* disabled/);
+    expect(b5).toContain('data-state="B10"');
+    expect(seen(b5)).toBe("Nothing to deposit yet This wallet holds no KAIRO right now Your snapshot allows up to 421,112.09 KAIRO.");
+    expect(b5).not.toContain("<button");
     const b9 = cardHtml({ w: wallet({ deposited: S - 7n, oldBalance: k(1n) }) });
-    expect(lt(seen(b9))).toContain("You can deposit <0.01 KA KAIRO You've deposited 421,112.08 KAIRO so far. Deposit all");
-    const sending = cardHtml({ w: wallet({ oldBalance: dust }) }, { busy: true, stepLine: STEP_LINE.approve(signedFigure(dust, 18), "KAIRO") });
-    expect(lt(seen(sending))).toBe("You can deposit <0.01 KA KAIRO Of 421,112.09 in your snapshot. Confirm in wallet… Step 1 of 2: approve 0.004200000000000001 KAIRO.");
+    expect(b9).toContain('data-state="B8"');
+    expect(seen(b9)).toBe("Deposited 421,112.08 KA KAIRO Claim opens here once available.");
+    // Tokens already in the migration have no minimum: the claim stays, and its figure is "<0.01", never "0.00".
     const c = claims();
     const d1 = cardHtml({ m: c, w: wallet({ deposited: 3n, entitlement: 3n }) });
     expect(lt(seen(d1))).toContain("You can claim <0.01 KA KAIRO");
     expect(d1).toMatch(/<button[^>]*data-testid="action"[^>]*data-action="claim"/);
     const late = { kind: "ok", limit: S, available: S, capped: false, eligibility: [] } as LateState;
     const d4 = cardHtml({ m: c, w: wallet({ oldBalance: 9n }), late });
-    expect(d4).toContain('data-state="D4"');
-    expect(lt(seen(d4))).toContain("You can claim <0.01 KA KAIRO");
-    expect(d4).toMatch(/<button[^>]*data-testid="action"[^>]*data-action="lateClaim"/);
-    for (const screen of [b5, b9, sending, d1, d4]) expect(seen(screen)).not.toMatch(/(^| )0\.00( |$)/);
+    expect(d4).toContain('data-state="D9"');
+    expect(d4).not.toContain('data-testid="action"');
+    // Exactly 0.01 counts.
+    const cent = cardHtml({ w: wallet({ oldBalance: 10n ** 16n }) });
+    expect(cent).toContain('data-state="B5"');
+    expect(seen(cent)).toContain("You can deposit 0.01 KA KAIRO");
+    expect(cent).toMatch(/<button[^>]*data-testid="action"[^>]*data-action="deposit"/);
+    for (const screen of [b5, b9, d1, d4, cent]) expect(seen(screen)).not.toMatch(/(^| )0\.00( |$)/);
   });
   test("a send for a true zero is drawn but can't be pressed, and says why", () => {
     const c = card({ w: wallet({ oldBalance: S }) });
@@ -313,9 +323,14 @@ describe("under the card", () => {
   });
   test("Questions: none open at first, and one answer at a time", () => {
     const qs = facts(migration()).questions;
-    expect(count(html(h(Questions, { questions: qs })), /class="answer"/g)).toBe(0);
+    // A closed answer is on the page, hidden and empty, so its question's aria-controls names an element that exists.
+    const OPEN = /class="answer" id="[^"]*">/g;
+    const closed = html(h(Questions, { questions: qs }));
+    expect(count(closed, OPEN)).toBe(0);
+    expect(count(closed, /class="answer" id="[^"]*" hidden=""><\/p>/g)).toBe(qs.length);
+    for (const [, id] of closed.matchAll(/aria-controls="([^"]*)"/g)) expect(closed).toContain(`id="${id}"`);
     const out = html(h(Questions, { questions: qs, initialOpen: 3 }));
-    expect(count(out, /class="answer"/g)).toBe(1);
+    expect(count(out, OPEN)).toBe(1);
     expect(count(out, /aria-expanded="true"/g)).toBe(1);
     expect(seen(out)).toContain("What if I don't deposit in time? You can still claim once the new token is available, at 75% of the depositors' rate.");
     expect(html(h(Questions, { questions: [] }))).toBe("");
@@ -329,7 +344,8 @@ describe("under the card", () => {
     expect(open).toMatch(/<button[^>]*class="btn btn-main btn-sell"[^>]*disabled=""/);
     expect(open).toContain('type="checkbox"');
     const armed = html(h(BurnSection, { ...base, confirmed: true, initialOpen: true }));
-    expect(armed).not.toMatch(/btn-sell"[^>]*disabled/);
+    expect(armed).not.toMatch(/btn-sell"[^>]* disabled=""/);
+    expect(armed).toMatch(/btn-sell"[^>]*aria-disabled="false"/);
     const f3 = burnView(claims({ phase: PHASE.Burned, now: BURN_AT }), { burnTx: TX })!;
     const done = html(h(BurnSection, { ...base, view: f3, txHref: `${EXPLORER}/tx/${TX}`, initialOpen: true }));
     expect(seen(done)).toBe("Burn what's left Everything left was burned View transaction");
@@ -415,8 +431,8 @@ describe("start screen", () => {
     expect(phone).toContain(".row { grid-template-columns: minmax(0, 1fr);");
     expect(phone).toMatch(/\.row-end \{ grid-column: 1; /);
     expect(block("max-width: 359px")).toContain(".row-end .btn-row { flex: 1 1 100%; }");
-    // There too a step's caption may wrap instead of running into the next step's.
-    expect(block("max-width: 359px")).toContain(".step-caption { white-space: normal; }");
+    // A step's caption wraps at any width it does not fit, instead of running into the next step's (it did from 360 to 385px).
+    expect(css).not.toContain(".step-caption { white-space: nowrap; }");
     // The media blocks come widest first, so the narrower one wins.
     expect(css.indexOf("@media (max-width: 1023px)")).toBeLessThan(css.indexOf("@media (max-width: 640px)"));
     expect(css.indexOf("@media (max-width: 640px)")).toBeLessThan(css.indexOf("@media (max-width: 359px)"));

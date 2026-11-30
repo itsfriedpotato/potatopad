@@ -5,11 +5,11 @@
  * all, so it draws none: nothing read from the contract is shown.
  */
 import type { MouseEvent, ReactNode } from "react";
-import { BACK, type BadgeDot, type DetailsData, type Question, type Step } from "../lib/copy";
+import { BACK, NAMES, type BadgeDot, type DetailsData, type Question, type Step } from "../lib/copy";
 import type { TokenLogo as Logo } from "../lib/logo";
 import type { Progress } from "../lib/page-data";
 import { ArrowLeftIcon } from "../ui/icons";
-import { Badge, Countdown, Steps, TokenLogo, type CountdownProps } from "../ui/parts";
+import { Badge, CopyButton, Countdown, Steps, TokenLogo, useArrivalFocus, type CountdownProps } from "../ui/parts";
 import { Details, ProgressCard, Questions } from "./Sections";
 import { WalletCard, type WalletCardProps } from "./WalletCard";
 
@@ -20,7 +20,7 @@ export interface MigrationPageProps {
    * build's own pinned ticker (lib/pinned.ts), never anything the contract returned; null when the build pins none.
    */
   title: { ticker: string; logo: Logo } | null;
-  /** Shown in the title's place when there is no ticker to show (none pinned): the migration's own address, shortened. */
+  /** Shown in the title's place when there is no ticker to show (none pinned): the migration's own address, in full, with a copy button. */
   titleFallback: string;
   badge: { text: string; dot: BadgeDot } | null;
   countdown: CountdownProps | null;
@@ -38,6 +38,7 @@ export interface MigrationPageProps {
 }
 
 export function MigrationPage(p: MigrationPageProps) {
+  const heading = useArrivalFocus<HTMLHeadingElement>();
   return (
     <main className="page column" data-testid="migration-page">
       <a className="back" href={p.back.href} onClick={p.back.onClick} data-testid="back">
@@ -45,11 +46,14 @@ export function MigrationPage(p: MigrationPageProps) {
         {BACK}
       </a>
       <div className="title-row">
-        <div className="title">
+        <div className={p.title ? "title" : "title title-address"}>
           {p.title && <TokenLogo logo={p.title.logo} size={40} />}
-          <h1 className={p.title ? undefined : "mono"} data-testid="title">
+          <h1 className={p.title ? undefined : "mono"} data-testid="title" ref={heading} tabIndex={-1}>
             {p.title ? `$${p.title.ticker}` : p.titleFallback}
           </h1>
+          {/* With no ticker to show, the title is the migration's own address in full, and it can be copied: it is the only thing on
+              the page that says which contract this is. */}
+          {!p.title && <CopyButton value={p.titleFallback} what={NAMES.migrationAddress} />}
           {p.badge && <Badge {...p.badge} />}
         </div>
         {p.countdown && <Countdown {...p.countdown} />}

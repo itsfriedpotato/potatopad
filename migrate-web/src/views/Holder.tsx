@@ -14,7 +14,7 @@ import { useWallet, type WalletApi } from "../hooks/useWallet";
 import { parseHolderAddress } from "../lib/address";
 import { ARC_CHAIN_ID } from "../lib/arc";
 import { CANT_VERIFY_BADGE, newTokenFlagged, showsProgress, STEP_LINE } from "../lib/copy";
-import { shortAddress, signedFigure } from "../lib/format";
+import { signedFigure } from "../lib/format";
 import { proofFreeAction } from "../lib/gating";
 import { verdictKind } from "../lib/late-state";
 import { imageGateway, logoFor } from "../lib/logo";
@@ -28,7 +28,7 @@ import { chainProblem } from "../lib/safety";
 import { browserStore, loadSent, saveSent } from "../lib/sent";
 import { BURN_WARNING_SECONDS } from "../lib/stage";
 import { newSymbolCheck, newTokenLabel, revealSymbol } from "../lib/token-label";
-import { burnView, cantVerify, isFresh, resolveWalletView, staleAfterMs, type SendAction, type Session, type Subject, type ViewInput, type WalletView } from "../lib/view";
+import { burnView, isFresh, resolveWalletView, staleAfterMs, type SendAction, type Session, type Subject, type ViewInput, type WalletView } from "../lib/view";
 import type { CountdownProps } from "../ui/parts";
 import { addressUrl, argusSiteUrl, explorerUrl, tradeUrl, txUrl } from "../ui/site";
 import { MigrationPage } from "./MigrationPage";
@@ -192,11 +192,14 @@ export function Holder({ read, chain, entry }: Props) {
   if (m && staleRead === m.now) input.fresh = false;
   const view = resolveWalletView(input);
   const hard = view.id === "B13";
+  // The Stop card inside a migration that was read (the owner check failed, or the snapshot file or this wallet's leaf was refused) is
+  // drawn like B13: the red badge and the card, with no countdown, steps, progress, Details or Questions around the warning.
+  const stopped = view.id === "STOP";
   const pd = m && !hard ? pageData({ m, migration: entry.address, file: engine.file, snapshotAt: extras.snapshotAt, cancelledAt: extras.cancelledAt, usdcMigrated: usdcMigratedShown(extras.usdcMigrated, entry.usdcMigrated) }) : null;
   const tokens = m && !hard ? tokensOf(m, extras, links) : null;
-  // "Can't verify": the contract is refused, or the snapshot file is and this wallet's card is the Stop card. A wallet that still has
-  // a claim or a refund, or whose answer is the chain's alone, keeps the stage's own badge.
-  const badge = hard || (view.id === "STOP" && cantVerify(input)) ? CANT_VERIFY_BADGE : (pd?.badge ?? null);
+  // "Can't verify": the contract is refused, or this wallet's card is the Stop card. A wallet that still has a claim or a refund, or
+  // whose answer is the chain's alone, never gets the Stop card, so it keeps the stage's own badge.
+  const badge = hard || stopped ? CANT_VERIFY_BADGE : (pd?.badge ?? null);
 
   const back = { href: START_PATH, onClick: (e: MouseEvent<HTMLAnchorElement>) => plainClick(e, START_PATH) };
   const ctx: SendContext | null = address ? { read, chain, wallet: wallet.wallet, account: address, migration: entry.address, deployTx: entry.deployTx } : null;
@@ -220,15 +223,15 @@ export function Holder({ read, chain, entry }: Props) {
     <MigrationPage
       back={back}
       title={m && tokens ? { ticker: m.old.symbol, logo: tokens.old.logo } : pinnedToken(entry)}
-      titleFallback={shortAddress(entry.address)}
+      titleFallback={entry.address}
       badge={badge}
-      countdown={pd && m ? countdownOf(pd, engine, m, refresh) : null}
-      steps={pd?.steps ?? null}
+      countdown={pd && m && !stopped ? countdownOf(pd, engine, m, refresh) : null}
+      steps={stopped ? null : (pd?.steps ?? null)}
       card={card}
       cardSlot={ctx ? <SendingCard key={address} card={card} view={view} m={m} engine={engine} ctx={ctx} onSent={onSent} onStale={onStale} /> : undefined}
-      progress={pd && showsProgress(pd.stage) ? pd.progress : undefined}
-      details={pd ? { data: pd.details, addressHref: links.addressHref } : null}
-      questions={pd?.questions ?? []}
+      progress={pd && !stopped && showsProgress(pd.stage) ? pd.progress : undefined}
+      details={pd && !stopped ? { data: pd.details, addressHref: links.addressHref } : null}
+      questions={stopped ? [] : (pd?.questions ?? [])}
       sections={
         m &&
         !hard && (

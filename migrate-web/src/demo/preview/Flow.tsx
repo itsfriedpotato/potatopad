@@ -6,16 +6,22 @@
  * press changes the SAMPLE state the next screen is resolved from, exactly as a mined transaction would change the chain's. Nothing
  * is read from a chain and no wallet is asked: "Connect wallet" connects the design's sample holder, and a send waits a moment and lands.
  *
+ * Each screen has its own address, as in the app: "/" the start screen, "/m/<migration>" the migration's page. Back and forward move
+ * between them, the row's link opens in a new tab, and a reload stays where it was (the sample state is kept for the tab's session).
+ * "Or check any address" answers for the one sample holder, and says of any other address that it is not in the snapshot.
+ *
  * Time does not pass here, so the strip carries the stages: Deposits open, Migrating, Claims open, Ended. In the real app the chain's
  * clock and the Argus Safe move a migration through them.
  */
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
+import type { Address } from "viem";
 import { PHASE } from "../../lib/abi";
-import { CANT_VERIFY_BADGE, showsProgress, STEP_LINE } from "../../lib/copy";
-import { shortAddress, signedFigure } from "../../lib/format";
+import { parseHolderAddress } from "../../lib/address";
+import { CANT_VERIFY_BADGE, showsProgress } from "../../lib/copy";
+import { markArrival } from "../../lib/route";
 import { pageData } from "../../lib/page-data";
 import type { Eligibility } from "../../lib/safety";
-import { burnView, resolveWalletView, rowButton, rowLine, type LateState, type Session, type ViewInput } from "../../lib/view";
+import { burnView, resolveWalletView, rowButton, rowLine, stepLineOf, type LateState, type Session, type ViewInput } from "../../lib/view";
 import { Shell } from "../../ui/Shell";
 import { addressUrl, DEFAULT_ARGUS_SITE, DEFAULT_EXPLORER, tradeUrl, txUrl } from "../../ui/site";
 import { WalletButton } from "../../ui/WalletButton";
@@ -43,8 +49,35 @@ export interface FlowState {
   /** It claimed: on time when it deposited, with the balance check when it did not. */
   claimed: boolean;
   burned: boolean;
+  /** The address typed into "Or check any address", while nobody is connected. */
+  checked: Address | null;
 }
-export const FLOW_START: FlowState = { stage: "deposits", connected: false, deposited: false, claimed: false, burned: false };
+export const FLOW_START: FlowState = { stage: "deposits", connected: false, deposited: false, claimed: false, burned: false, checked: null };
+
+/** The walk-through's two addresses, as the app's (lib/route.ts). */
+export const FLOW_PAGE_PATH = `/m/${MIGRATION}`;
+export type FlowScreen = "start" | "page";
+export const flowScreenOf = (pathname: string): FlowScreen => (pathname.replace(/\/+$/, "").toLowerCase() === FLOW_PAGE_PATH.toLowerCase() ? "page" : "start");
+
+/** The sample state, kept for this tab so a reload stays on the same screen in the same state. Anything unreadable is the start. */
+const KEPT = "argus-migrate-preview-flow";
+export function readKept(text: string | null): FlowState {
+  try {
+    const v = JSON.parse(text ?? "") as Partial<FlowState>;
+    if (!FLOW_STAGES.includes(v.stage as FlowStage)) return FLOW_START;
+    const checked = typeof v.checked === "string" ? parseHolderAddress(v.checked) : null;
+    return { stage: v.stage as FlowStage, connected: v.connected === true, deposited: v.deposited === true, claimed: v.claimed === true, burned: v.burned === true, checked: checked?.ok ? checked.holder : null };
+  } catch {
+    return FLOW_START;
+  }
+}
+const kept = (): FlowState => {
+  try {
+    return readKept(window.sessionStorage.getItem(KEPT));
+  } catch {
+    return FLOW_START;
+  }
+};
 
 const eligible: Eligibility = { kind: "eligible", snapshotBalance: S, proof: [] };
 
@@ -58,7 +91,9 @@ export function flowInput(s: FlowState): ViewInput {
         : s.stage === "claims"
           ? claims()
           : ended(s.burned ? { phase: PHASE.Burned } : {});
-  if (!s.connected) return input({ m, subject: { kind: "none" }, w: null, eligibility: null });
+  // A checked address that is not the sample holder: read, and not in the snapshot.
+  if (!s.connected && s.checked && s.checked.toLowerCase() !== HOLDER.toLowerCase()) return input({ m, subject: { kind: "checked", address: s.checked }, w: wallet({ address: s.checked }), eligibility: { kind: "not-in-snapshot" } });
+  if (!s.connected && !s.checked) return input({ m, subject: { kind: "none" }, w: null, eligibility: null });
   const late = s.stage === "claims" || s.stage === "ended";
   const onTime = s.deposited;
   const w = wallet({
@@ -75,7 +110,8 @@ export function flowInput(s: FlowState): ViewInput {
     ...(s.claimed && s.stage === "claims" ? (onTime ? { claimTx: TX } : { lateTx: TX }) : {}),
     ...(s.burned ? { burnTx: TX } : {}),
   };
-  return input({ m, subject: { kind: "connected", address: HOLDER }, w, eligibility: eligible, late: limit, session });
+  // The sample holder, connected, or its address checked with nobody connected: the same position, and the resolver draws the difference.
+  return input({ m, subject: s.connected ? { kind: "connected", address: HOLDER } : { kind: "checked", address: HOLDER }, w, eligibility: eligible, late: limit, session: s.connected ? session : {} });
 }
 
 /** What a landed send changes. A press the state does not offer changes nothing. */
@@ -109,8 +145,40 @@ function FlowBar({ s, onStage, onReset }: { s: FlowState; onStage: (stage: FlowS
 }
 
 export function Flow() {
-  const [s, setS] = useState<FlowState>(FLOW_START);
-  const [screen, setScreen] = useState<"start" | "page">("start");
+  const [s, setS] = useState<FlowState>(kept);
+  const [screen, setScreen] = useState<FlowScreen>(() => flowScreenOf(window.location.pathname));
+  const [checkText, setCheckText] = useState<string>(() => s.checked ?? "");
+  const [checkError, setCheckError] = useState<string | null>(null);
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(KEPT, JSON.stringify(s));
+    } catch {
+      // No storage in this browser: a reload starts over, and nothing else changes.
+    }
+  }, [s]);
+  // Back and forward are the browser's: the screen follows the address.
+  useEffect(() => {
+    const onPop = () => {
+      markArrival();
+      setScreen(flowScreenOf(window.location.pathname));
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  const go = (to: FlowScreen) => {
+    const path = to === "page" ? FLOW_PAGE_PATH : "/";
+    markArrival();
+    if (window.location.pathname !== path) window.history.pushState(null, "", path);
+    setScreen(to);
+    window.scrollTo(0, 0);
+  };
+  const onCheck = useCallback((text: string) => {
+    setCheckText(text);
+    const parsed = parseHolderAddress(text);
+    setCheckError(parsed.ok ? null : parsed.problem);
+    if (parsed.ok) setCheckText(parsed.holder);
+    setS((prev) => ({ ...prev, checked: parsed.ok ? parsed.holder : null }));
+  }, []);
   const [picked, setPicked] = useState<Tab | null>(null);
   const [busy, setBusy] = useState<null | "approve" | "send">(null);
   const [burnTick, setBurnTick] = useState(false);
@@ -124,7 +192,11 @@ export function Flow() {
   const view = resolveWalletView(i);
   const pd = pageData({ m, migration: MIGRATION, file: FILE, snapshotAt: SNAPSHOT_AT, cancelledAt: null, usdcMigrated: m.fresh ? USDC_MIGRATED : null });
   const t = tokens(i)!;
-  const connect = () => setS((prev) => ({ ...prev, connected: true }));
+  const connect = () => {
+    setCheckText("");
+    setCheckError(null);
+    setS((prev) => ({ ...prev, connected: true, checked: null }));
+  };
   const disconnect = () => setS((prev) => ({ ...prev, connected: false }));
   const toStage = (stage: FlowStage) => {
     if (busy || burning) return;
@@ -136,7 +208,9 @@ export function Flow() {
   const reset = () => {
     if (busy || burning) return;
     setS(FLOW_START);
-    setScreen("start");
+    setCheckText("");
+    setCheckError(null);
+    go("start");
     setPicked(null);
     setBurnTick(false);
   };
@@ -171,10 +245,11 @@ export function Flow() {
       explorerHref={s.connected ? addressUrl(DEFAULT_EXPLORER, HOLDER) : null}
     />
   );
+  // A plain left click changes the screen in place; a new tab or a modified click is the browser's, and the address opens the screen.
   const stop = (run: () => void) => (e: MouseEvent<HTMLAnchorElement>) => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
     run();
-    window.scrollTo(0, 0);
   };
 
   if (screen === "start") {
@@ -188,7 +263,7 @@ export function Flow() {
           <StartView active={active} counts={counts} onTab={setPicked} empty={active !== home}>
             {active === home && (
               <Row
-                link={{ href: `/m/${MIGRATION}`, onClick: stop(() => setScreen("page")) }}
+                link={{ href: FLOW_PAGE_PATH, onClick: stop(() => go("page")) }}
                 token={{ ticker: m.old.symbol, logo: t.old.logo }}
                 address={null}
                 badge={pd.badge}
@@ -206,7 +281,8 @@ export function Flow() {
   }
 
   const burn = burnView(m, i.session);
-  const stepLine = busy === "approve" && view.figure ? STEP_LINE.approve(signedFigure(view.figure.raw, m.old.decimals), m.old.symbol) : null;
+  // The line names what is being signed: the old tokens approved, then the deposit or the claim (lib/view.ts stepLineOf).
+  const stepLine = busy ? stepLineOf(view, busy, m.old) : null;
   const onBurn = () => {
     if (burning) return;
     setBurning(true);
@@ -220,9 +296,9 @@ export function Flow() {
       <FlowBar s={s} onStage={toStage} onReset={reset} />
       <Shell wallet={header} year={YEAR}>
         <MigrationPage
-          back={{ href: "/", onClick: stop(() => setScreen("start")) }}
+          back={{ href: "/", onClick: stop(() => go("start")) }}
           title={{ ticker: m.old.symbol, logo: t.old.logo }}
-          titleFallback={shortAddress(MIGRATION)}
+          titleFallback={MIGRATION}
           badge={pd.badge ?? CANT_VERIFY_BADGE}
           countdown={countdown(pd, i)}
           steps={pd.steps}
@@ -236,7 +312,8 @@ export function Flow() {
             stepLine,
             error: null,
             onAction,
-            // Checking an address reads the chain in the real app. Here there is one sample holder, so the field is left out.
+            // Checking an address reads the chain in the real app. Here it answers for the sample holder, and "not in the snapshot" for any other.
+            check: { value: checkText, error: checkError, onCheck },
           }}
           progress={showsProgress(pd.stage) ? pd.progress : undefined}
           details={{ data: pd.details, addressHref: (a) => addressUrl(DEFAULT_EXPLORER, a) }}

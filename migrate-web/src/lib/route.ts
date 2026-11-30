@@ -24,8 +24,24 @@ export function parseRoute(pathname: string, migrations: readonly MigrationEntry
 export const migrationPath = (entry: Pick<MigrationEntry, "address">) => `/m/${entry.address}`;
 export const START_PATH = "/";
 
+/**
+ * A screen change made inside the page (a row opened, the back link) removes the link that held the keyboard's focus. The screen that
+ * comes next asks once whether it was arrived at that way, and if so puts focus on its own heading, so Tab goes on from there and a
+ * screen reader says where it is. A first load, a reload and a typed address are not arrivals: the browser places focus itself.
+ */
+let arrived = false;
+export function markArrival(): void {
+  arrived = true;
+}
+export function takeArrival(): boolean {
+  const was = arrived;
+  arrived = false;
+  return was;
+}
+
 /** Go to a path of this page without a reload, and tell every listener. */
 export function navigate(path: string): void {
+  markArrival();
   if (window.location.pathname !== path) window.history.pushState(null, "", path);
   window.dispatchEvent(new Event("popstate"));
   window.scrollTo(0, 0);

@@ -55,3 +55,9 @@ test("routes: the index, a state, a state in the phone frame, and anything else"
 test("the notice is the one sentence, with no dash in it", () => {
   expect(PREVIEW_NOTICE).toBe("Preview: sample data. Nothing here is live.");
 });
+
+test("L9: the sample migration's own address opens the walk-through on its page; another migration's is not a screen", () => {
+  expect(route("/m/0xe7043B8095D51285734643E7a7811aDE60eF5F1D")).toEqual({ kind: "flow" });
+  expect(route("/m/0xe7043b8095d51285734643e7a7811ade60ef5f1d/")).toEqual({ kind: "flow" });
+  expect(route("/m/0x1111111111111111111111111111111111111111")).toEqual({ kind: "unknown" });
+});

@@ -23,6 +23,10 @@ export function Shell({ children, wallet, year = new Date().getFullYear() }: Pro
   const site = argusSiteUrl(buildEnv());
   return (
     <div className="shell">
+      {/* The first stop for a keyboard: past the header, to the page itself. Drawn only while it has focus. */}
+      <a className="skip-link" href="#content" data-testid="skip">
+        {NAMES.skip}
+      </a>
       <header className="site-header">
         <div className="site-header-inner">
           <a className="lockup" href={site} rel="noopener noreferrer" aria-label={NAMES.home} data-testid="argus-home">
@@ -31,7 +35,9 @@ export function Shell({ children, wallet, year = new Date().getFullYear() }: Pro
           {wallet && <div className="site-header-actions">{wallet}</div>}
         </div>
       </header>
-      <div className="site-body">{children}</div>
+      <div className="site-body" id="content" tabIndex={-1}>
+        {children}
+      </div>
       <footer className="site-footer">
         <div className="site-footer-inner">
           <div className="site-footer-brand">

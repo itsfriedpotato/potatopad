@@ -11,13 +11,12 @@
 import { createRoot } from "react-dom/client";
 import "../../styles/app.css";
 import "../../styles.css";
-import { CANT_VERIFY_BADGE, showsProgress, STEP_LINE } from "../../lib/copy";
-import { shortAddress, signedFigure } from "../../lib/format";
+import { CANT_VERIFY_BADGE, showsProgress } from "../../lib/copy";
 import { logoFor } from "../../lib/logo";
 import { pageData } from "../../lib/page-data";
 import { pinnedToken } from "../../lib/pinned";
 import { BURN_WARNING_SECONDS } from "../../lib/stage";
-import { burnView, cantVerify, resolveWalletView, rowButton, rowLine, type ViewInput } from "../../lib/view";
+import { burnView, resolveWalletView, rowButton, rowLine, stepLineOf, type ViewInput } from "../../lib/view";
 import type { CountdownProps } from "../../ui/parts";
 import { Shell } from "../../ui/Shell";
 import { addressUrl, DEFAULT_ARGUS_SITE, DEFAULT_EXPLORER, tradeUrl, txUrl } from "../../ui/site";
@@ -62,21 +61,22 @@ function PageState({ f }: { f: PageFixture }) {
   const view = resolveWalletView(i);
   const m = i.m;
   const hard = view.id === "B13";
+  const stopped = view.id === "STOP";
   const file = f.file === undefined ? FILE : f.file;
   const pd = m && !hard ? pageData({ m, migration: MIGRATION, file, snapshotAt: SNAPSHOT_AT, cancelledAt: f.cancelledAt ?? null, usdcMigrated: m.fresh ? (f.usdcMigrated === undefined ? USDC_MIGRATED : f.usdcMigrated) : null }) : null;
   const t = m && !hard ? tokens(i) : null;
-  const badge = hard || (view.id === "STOP" && cantVerify(i)) ? CANT_VERIFY_BADGE : (pd?.badge ?? null);
+  const badge = hard || stopped ? CANT_VERIFY_BADGE : (pd?.badge ?? null);
   const burn = m && !hard ? burnView(m, i.session) : null;
-  const stepLine = o.step === "approve" && view.figure && m ? STEP_LINE.approve(signedFigure(view.figure.raw, m.old.decimals), m.old.symbol) : null;
+  const stepLine = o.step && m ? stepLineOf(view, o.step, m.old) : null;
   return (
     <Shell wallet={header(i, o.menu)} year={YEAR}>
       <MigrationPage
         back={stay}
         title={m && t ? { ticker: m.old.symbol, logo: t.old.logo } : pinned(f)}
-        titleFallback={shortAddress(MIGRATION)}
+        titleFallback={MIGRATION}
         badge={badge}
-        countdown={pd ? countdown(pd, i) : null}
-        steps={pd?.steps ?? null}
+        countdown={pd && !stopped ? countdown(pd, i) : null}
+        steps={stopped ? null : (pd?.steps ?? null)}
         card={{
           view,
           old: t?.old ?? null,
@@ -89,9 +89,9 @@ function PageState({ f }: { f: PageFixture }) {
           check: { value: i.subject.kind === "checked" ? i.subject.address : "", error: null, onCheck: noop },
           tipOpen: o.tip,
         }}
-        progress={pd && showsProgress(pd.stage) ? pd.progress : undefined}
-        details={pd ? { data: pd.details, addressHref: (a) => addressUrl(DEFAULT_EXPLORER, a), initialOpen: o.details } : null}
-        questions={pd?.questions ?? []}
+        progress={pd && !stopped && showsProgress(pd.stage) ? pd.progress : undefined}
+        details={pd && !stopped ? { data: pd.details, addressHref: (a) => addressUrl(DEFAULT_EXPLORER, a), initialOpen: o.details } : null}
+        questions={stopped ? [] : (pd?.questions ?? [])}
         openQuestion={o.question ?? null}
         sections={
           m &&

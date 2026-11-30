@@ -98,7 +98,7 @@ describe("D15 when a file can't be fetched at all", () => {
     for (const late of [{ kind: "loading" }, { kind: "no-checkpoint" }] as LateState[]) expect(view({ m, w, late })).toMatchObject({ id: "D15", redLine: null });
     expect(view({ m, w, late: limit(S), fresh: false })).toMatchObject({ id: "D15", redLine: null });
     expect(view({ m, w, snapshot: { kind: "loading" }, eligibility: null })).toMatchObject({ id: "D15", redLine: null });
-    expect(view({ m, w, late: { kind: "error" } })).toMatchObject({ id: "D15", redLine: "The balance check couldn't be loaded. The page tries again by itself.", figure: null, button: null, signs: [] });
+    expect(view({ m, w, late: { kind: "error" } })).toMatchObject({ id: "D15", redLine: "The balance check couldn't be loaded.", figure: null, button: null, signs: [] });
     expect(view({ m, w, snapshot: { kind: "error", text: "The snapshot file couldn't be loaded: x" }, eligibility: null })).toMatchObject({ id: "D15", redLine: "The snapshot file couldn't be loaded: x", figure: null, button: null });
   });
 });

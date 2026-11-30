@@ -10,7 +10,7 @@ import { BUTTON, FIELD, LINK, NAMES, NEW_CONTRACT } from "../lib/copy";
 import type { TokenLogo as Logo } from "../lib/logo";
 import type { WalletView } from "../lib/view";
 import { ArrowUpRightIcon, CheckCircleIcon, SpinnerIcon } from "../ui/icons";
-import { CopyButton, ExplorerButton, InfoTip, TokenLogo } from "../ui/parts";
+import { Announce, CopyButton, ExplorerButton, InfoTip, TokenLogo, useKeepFocus } from "../ui/parts";
 
 export interface CardToken {
   symbol: string;
@@ -108,10 +108,14 @@ export function WalletCard(p: WalletCardProps) {
   // Why a drawn button can't be pressed is always said, also when a red line holds the note's usual place.
   const deadReason = dead && red && view.note ? view.note.text : null;
   const step = busy && !p.error ? (p.stepLine ?? null) : null;
+  // The card keeps the keyboard's place when its button is replaced by the result (parts.tsx useKeepFocus).
+  const card = useKeepFocus<HTMLElement>(view.id);
+  // For a screen reader: the step while a send waits, then the result. A red line is an alert of its own.
+  const said = busy && !p.error ? (step ?? NAMES.waitingForWallet) : view.label?.tone === "done" ? [view.label.text, view.figure?.text, token?.symbol].filter(Boolean).join(" ") : "";
 
   if (view.id === "WAIT") {
     return (
-      <section className="card wallet-card" data-testid="card" data-state={view.id} aria-busy="true">
+      <section className="card wallet-card" data-testid="card" data-state={view.id} aria-busy="true" ref={card} tabIndex={-1}>
         <div className="skeleton skeleton-label" />
         <div className="skeleton skeleton-figure" />
         <div className="skeleton skeleton-button" />
@@ -126,7 +130,8 @@ export function WalletCard(p: WalletCardProps) {
   }
 
   return (
-    <section className="card wallet-card" data-testid="card" data-state={view.id}>
+    <>
+    <section className="card wallet-card" data-testid="card" data-state={view.id} ref={card} tabIndex={-1}>
       {view.label && (
         <p className="card-label" data-tone={view.label.tone} data-testid="card-label">
           {view.label.tone === "done" && <CheckCircleIcon size={20} />}
@@ -156,7 +161,7 @@ export function WalletCard(p: WalletCardProps) {
       )}
       {view.show.newContract && p.fresh && <NewContractBox token={p.fresh} />}
       {b && b.kind !== "trade" && (
-        <button type="button" className="btn btn-main btn-primary" data-testid="action" data-kind={b.kind} data-action={b.kind === "send" ? b.action : undefined} data-busy={busy ? "true" : "false"} disabled={busy || dead} aria-busy={busy} onClick={dead ? undefined : p.onAction}>
+        <button type="button" className="btn btn-main btn-primary" data-testid="action" data-kind={b.kind} data-action={b.kind === "send" ? b.action : undefined} data-busy={busy ? "true" : "false"} disabled={dead} aria-disabled={busy || dead} aria-busy={busy} onClick={dead || busy ? undefined : p.onAction}>
           {busy ? (
             <>
               <SpinnerIcon size={16} />
@@ -179,7 +184,8 @@ export function WalletCard(p: WalletCardProps) {
         </p>
       )}
       {red ? (
-        <p className="red-line" data-testid="red-line" role="alert">
+        // D15's line sits under its headline, so it starts where the headline does; under a button it is centred like the note.
+        <p className={view.id === "D15" ? "red-line left" : "red-line"} data-testid="red-line" role="alert">
           {red}
         </p>
       ) : step ? (
@@ -202,5 +208,7 @@ export function WalletCard(p: WalletCardProps) {
         </a>
       )}
     </section>
+    <Announce text={said} testid="card-status" />
+    </>
   );
 }
